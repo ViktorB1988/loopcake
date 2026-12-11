@@ -1,0 +1,238 @@
+#pragma once
+
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "Sequencer.h"
+#include "Song.h"
+#include <functional>
+#include "EffectInfo.h"
+#include "FlatLook.h"
+#include "BottomTabs.h"
+#include "EffectsPanel.h"
+#include "InstrumentPicker.h"
+#include "MidiLearn.h"
+#include "MixerPanel.h"
+#include "PluginHost.h"
+#include <map>
+#include "PianoRollComponent.h"
+#include "ProjectFile.h"
+#include "TimelineComponent.h"
+
+// Main view: transport bar (play, record, click, tempo, filter) above the timeline.
+//   Space = play/stop, R = record, M = metronome, Home = rewind, Delete = remove selected clip,
+//   Enter / double-click clip = piano roll, Esc = close piano roll, Tab = next track, T = add track,
+//   I = instrument list, E = effects panel, D = duplicate clip, S = split clip at the playhead, Ctrl+Z / Ctrl+Y = undo / redo.
+class MainComponent : public juce::Component,
+                      private juce::MidiInputCallback,
+                      private juce::Timer
+{
+public:
+    MainComponent();
+    ~MainComponent() override;
+
+    void requestQuit();   // asks about unsaved changes, then quits the app
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed(const juce::KeyPress&) override;
+    void parentHierarchyChanged() override { grabKeyboardFocus(); }
+    void mouseDown(const juce::MouseEvent&) override;
+
+private:
+    void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
+    void timerCallback() override;
+    void rescanInputs();
+
+    void publishSong(const juce::String& coalesceKey = {});
+    void recordEdit(const juce::String& coalesceKey = {});   // push an undo step (merged while dragging)
+    juce::String lastEditKey;
+    juce::uint32 lastEditMs = 0;
+    void togglePlay();
+    void toggleRecord();
+    void startRecording();
+    void stopAll();
+    void finalizeRecording();
+    std::vector<Note> collectRecordedNotes(double endBeat) const;
+    void seek(double beat);
+    void deleteSelectedClip();
+    void openPianoRoll();
+    void closePianoRoll();
+
+    // Tracks
+    void setArmedTrack(int t);
+    void cycleArmedTrack();
+    void setTrackInstrument(int t, Instrument instrument);
+    void openInstrumentPicker(int t);
+
+    // Effects
+    void showEffectsPopup(int track);
+    void closeEffectsPopup();
+    void layoutEffectsPopup();
+    void toggleMixer();
+    void openEffectPicker(int t, bool belowHeader = false);
+    void addEffect(int t, EffectType type);
+    void syncEffects();   // push every track's effect chain to the audio engine
+
+    // VST3 plugins
+    void setTrackVst(int t, const juce::PluginDescription& d);
+    void addVstEffect(int t, const juce::PluginDescription& d);
+    void syncInstrumentPlugins();
+    void captureVstStates();                       // copy the live plugin states into `song` (before saving)
+    void openPluginWindow(juce::AudioPluginInstance* plugin, const juce::String& key, const juce::String& title);
+    void closePluginWindows();
+    void openInstrumentPluginWindow(int t);
+
+    // Clips
+    void moveClip(int fromTrack, int clip, int toTrack, double newStart);
+    void duplicateSelectedClip();
+    void toggleLoopSelectedClip();
+    void copySelectedClip();
+    void cutSelectedClip();
+    void pasteClip();
+    void trimClip(int t, int clip, double newStart, double newEnd);
+    Clip clipboardClip;
+    bool haveClipboardClip = false;
+    void splitSelectedClip();
+
+    // Undo / redo (whole-song snapshots; mixer settings like level, mute and filter are not undone)
+    void undo();
+    void redo();
+    void restoreSnapshot(Song s);
+    void resetHistory();
+    void addTrack();
+    void deleteTrack(int t);
+    void syncEngines();   // copy every track's settings into its synth and refresh the filter sliders
+    bool tracksLocked() const { return sequencer.isRecording() || finalizePending; }
+
+    // Projects
+    static juce::File dataDir();
+    static juce::File autosaveFile()    { return dataDir().getChildFile("autosave.dawproj"); }
+    static juce::File lastProjectFile() { return dataDir().getChildFile("last_project.txt"); }
+    juce::String projectTitle() const;
+    bool writeProject(const juce::File& f);
+    bool readProject(const juce::File& f);   // applies it to the app; false (and a message) on failure
+    void applyProject(Song s);
+    void rememberProject(const juce::File& f);
+    bool doSave(const juce::File& f);
+    void saveProject(bool saveAs, std::function<void()> then = {});
+    void openProject();
+    void newProject();
+    // App settings (remembered between sessions in %APPDATA%\CustomDAW\settings.xml)
+    void loadSettings();
+    void saveSettingsIfChanged();
+    juce::String settingsSnapshot() const;
+    juce::String lastSettings;
+    void openAudioSettings();
+    void openMidiSettings();
+    void scanPlugins(bool full);
+    bool manualScan = false;   // a scan the user asked for: report the result when it ends
+
+    // MIDI learn
+    void openMidiLearn();
+    void loadMidiMap();
+    void saveMidiMap() const;
+    bool isBoundMessage(const juce::String& device, const juce::MidiMessage&) const;   // any thread
+    void processControlMessage(const juce::String& device, const juce::String& deviceName, const juce::MidiMessage&);
+    void applyContinuous(int action, float value01);
+    void fireTrigger(int action);
+    MidiBinding midiBindings[MidiLearn::numActions];
+    mutable juce::CriticalSection bindingLock;
+    std::atomic<int> learningAction { -1 };
+    std::atomic<bool> monitorMidi { false };
+    bool triggerDown[MidiLearn::numActions] {};
+    juce::String lastMidiText;
+    std::function<void()> learnRefresh;
+    void loadMidiSettings();
+    void saveMidiSettings() const;
+    juce::StringArray disabledMidi;   // identifiers of MIDI inputs the user switched off
+    void saveAudioState();
+    struct AudioSaver : public juce::ChangeListener
+    {
+        explicit AudioSaver(MainComponent& o) : owner(o) {}
+        void changeListenerCallback(juce::ChangeBroadcaster*) override { owner.saveAudioState(); }
+        MainComponent& owner;
+    };
+    AudioSaver audioSaver { *this };
+    void exportMidi();
+    void exportWav();
+    bool writeMidiFile(const juce::File& f) const;
+    bool renderWavFile(const juce::File& f);
+    double songEndBeat() const;
+    void confirmDiscard(std::function<void()> proceed);
+    void restoreLastSession();
+
+    // Order matters: the song and engine must outlive the components that reference them.
+    Song song;
+    Sequencer sequencer;
+    juce::AudioDeviceManager deviceManager;
+    juce::AudioSourcePlayer player;
+
+    TimelineComponent timeline { song, sequencer };
+    PianoRollComponent pianoRoll { song, sequencer };
+    bool pianoRollOpen = false;
+    int clickRollTrack = -1, clickRollClip = -1;   // clip the roll showed before the current click
+    juce::uint32 lastSelectMs = 0;
+    PluginHost pluginHost;
+    std::string loadedInstrId[maxTracks];                 // plugin currently loaded per track ("" = none)
+    bool failedInstr[maxTracks] {};                       // loading failed; don't retry until the plugin scan finishes
+    int loadedFxKey[maxTracks][maxEffects] {};            // Song slot key of the plugin currently loaded in each effect slot
+    int failedFxKey[maxTracks][maxEffects] {};
+    int nextFxKey = 1;
+    std::map<juce::String, std::unique_ptr<PluginWindow>> pluginWindows;   // declared after the sequencer: destroyed before it
+    InstrumentPicker picker;
+    EffectsPanel fxPanel { song };
+    bool fxOpen = false;            // the effects popup is showing
+    bool fxJustOpened = false;
+    MixerPanel mixer { song, sequencer };
+    bool mixerOpen = false;
+    float meterLevels[maxTracks] {};
+    float masterMeter = 0.0f;
+    BottomTabs tabs;               // Notes | Effects tab strip above the bottom panel
+    int bottomH = 280;             // height of the bottom panel incl. tab strip (dragged by the user)
+    int bottomHAtDragStart = 280;
+    bool pickerJustOpened = false;   // set while the click that opened the picker is still being dispatched
+
+    Song committed;                    // the song as of the last published edit
+    std::vector<Song> undoStack, redoStack;
+
+    int armedTrack = 0;     // receives live MIDI; new recordings go here
+    int recTrack = 0;
+    FlatLook flatLook;   // must outlive the controls that use it
+    juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, countButton { "Count-in" }, quantizeButton { "Quantize" };
+    // Menu bar at the top of the window (File / Edit / Track / Transport / View).
+    struct AppMenu : public juce::MenuBarModel
+    {
+        explicit AppMenu(MainComponent& o) : owner(o) {}
+        juce::StringArray getMenuBarNames() override;
+        juce::PopupMenu getMenuForIndex(int index, const juce::String& name) override;
+        void menuItemSelected(int itemID, int topLevelMenuIndex) override;
+        MainComponent& owner;
+    };
+    AppMenu appMenu { *this };
+    juce::MenuBarComponent menuBar { &appMenu };
+    bool quantizeRec = false;   // snap recorded notes to the grid when the take ends
+    int quantizeIndex = 2;      // 0..3 = 1/4, 1/8, 1/16, 1/32
+    void updateQuantizeButton();
+    bool countIn = false;   // one-bar count-in before recording starts
+    juce::Slider bpmSlider;
+    juce::Label positionLabel;
+
+    std::vector<std::unique_ptr<juce::MidiInput>> inputs;
+    juce::String deviceNames;
+    int tick = 0;
+
+    juce::File currentFile;   // empty = untitled
+    bool dirty = false;
+    juce::String shownTitle;
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    // Recording state (message thread)
+    std::vector<RecEvent> recBuffer;
+    double recStartBeat = 0.0, recEndBeat = 0.0;
+    bool finalizePending = false;
+    double finalizeAtMs = 0.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
+};

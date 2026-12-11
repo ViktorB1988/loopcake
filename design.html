@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loopcake – design schema</title>
+<style>
+  :root{
+    --bg:#15171a; --lane:#1b1e23; --lane-armed:#20252c; --panel:#20242b; --card:#1d2127;
+    --track:#2a2e35; --edge:#2f343c; --grid-beat:#23272d; --grid-bar:#3a3f48;
+    --text:#e6e8eb; --dim:#8b93a0; --accent:#5ab0ff; --playhead:#ffb454; --rec:#ff5a5a; --rec-btn:#d9453f; --muted:#d9a43f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:48px 6vw 28px;border-bottom:1px solid var(--edge);display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+  header h1{margin:0;font-size:38px;letter-spacing:.5px}
+  header p{margin:4px 0 0;color:var(--dim);max-width:640px}
+  nav{position:sticky;top:0;background:rgba(21,23,26,.92);backdrop-filter:blur(6px);padding:10px 6vw;border-bottom:1px solid var(--edge);display:flex;gap:18px;flex-wrap:wrap;z-index:5}
+  nav a{color:var(--dim);text-decoration:none;font-size:13.5px}
+  nav a:hover{color:var(--accent)}
+  main{padding:10px 6vw 80px;max-width:1180px}
+  section{margin-top:54px}
+  h2{font-size:22px;margin:0 0 6px}
+  h3{font-size:16px;margin:26px 0 8px;color:var(--accent);font-weight:600}
+  p.lead{color:var(--dim);margin:0 0 18px;max-width:760px}
+  .grid{display:grid;gap:14px}
+  .swatches{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+  .sw{background:var(--card);border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+  .sw i{display:block;height:54px;border-bottom:1px solid var(--edge)}
+  .sw div{padding:8px 10px;font-size:12.5px}
+  .sw b{display:block;font-size:13.5px}
+  .sw code{color:var(--dim)}
+  code{font-family:Consolas,monospace;font-size:12.5px;background:var(--card);padding:1px 5px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+  th,td{text-align:left;padding:9px 13px;border-bottom:1px solid var(--edge);vertical-align:top;font-size:14px}
+  th{color:var(--dim);font-weight:600;font-size:12.5px;text-transform:uppercase;letter-spacing:.6px;background:#191c21}
+  tr:last-child td{border-bottom:0}
+  kbd{font:12px Consolas,monospace;background:var(--track);border:1px solid var(--grid-bar);border-bottom-width:2px;border-radius:4px;padding:1px 6px}
+  .tag{font-size:11.5px;padding:2px 8px;border-radius:99px;background:var(--track);color:var(--dim);white-space:nowrap}
+  .tag.now{background:#1d3b57;color:var(--accent)} .tag.next{background:#4a3a14;color:var(--playhead)} .tag.idea{background:#35243f;color:#c79bff}
+
+  /* ---------- window mock-up ---------- */
+  .mock{background:var(--bg);border:1px solid var(--edge);border-radius:10px;overflow:hidden;font-size:12px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+  .titlebar{height:30px;background:var(--bg);border-bottom:1px solid var(--edge);display:flex;align-items:center;padding:0 12px;color:var(--dim);font-size:12px}
+  .menubar{height:26px;display:flex;gap:18px;align-items:center;padding:0 14px;color:var(--text);border-bottom:1px solid var(--grid-beat)}
+  .transport{height:52px;display:flex;align-items:center;padding:0 12px;gap:8px;position:relative}
+  .transport .mid{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center}
+  .transport .right{margin-left:auto;display:flex;gap:14px;align-items:center}
+  .btn{height:30px;min-width:44px;padding:0 12px;border-radius:6px;background:var(--track);display:flex;align-items:center;justify-content:center;color:var(--text);font-size:12.5px}
+  .btn.on{background:#1d3b57} .btn.rec i{width:13px;height:13px;border-radius:50%;background:var(--rec-btn);display:block}
+  .btn.play i{border-left:13px solid var(--text);border-top:7px solid transparent;border-bottom:7px solid transparent;display:block;margin-left:3px}
+  .big{font:700 22px "Segoe UI";letter-spacing:.5px} .big small{font:11px "Segoe UI";color:var(--dim);margin-left:4px}
+  .tl{display:grid;grid-template-columns:120px 1fr;position:relative}
+  .hdr{background:var(--bg);border-right:1px solid var(--grid-bar)}
+  .hdr .add{height:28px;display:flex;align-items:center;padding-left:10px;color:var(--dim);border-bottom:1px solid var(--grid-bar)}
+  .trk{height:112px;padding:6px 8px;border-bottom:1px solid var(--grid-bar);position:relative}
+  .trk.armed{background:var(--lane-armed);box-shadow:inset 3px 0 var(--accent)}
+  .trk b{font-weight:600;font-size:13px} .trk em{display:block;color:var(--accent);font-style:normal;font-size:11px;opacity:.85}
+  .trk .m{position:absolute;right:8px;top:6px;width:22px;height:18px;border-radius:3px;background:var(--track);color:var(--dim);text-align:center;line-height:18px}
+  .bars{display:flex;gap:6px;margin-top:6px} .bar{height:8px;border-radius:3px;background:var(--track);position:relative;overflow:hidden}
+  .bar i{position:absolute;inset:0 auto 0 0;background:var(--accent)} .bar.pan i{left:50%;width:18%;background:rgba(90,176,255,.8)}
+  .fbar{height:14px;margin-top:4px;border-radius:3px;background:var(--track);position:relative;overflow:hidden;font-size:10.5px;line-height:14px;padding-left:5px}
+  .fbar i{position:absolute;inset:0 auto 0 0;background:rgba(90,176,255,.55)} .fbar span{position:relative}
+  .lanes{background:var(--lane)}
+  .ruler{height:28px;border-bottom:1px solid var(--grid-bar);display:flex;color:var(--dim);padding-left:6px;align-items:center;gap:0}
+  .ruler span{width:25%;font-size:11px}
+  .lane{height:112px;border-bottom:1px solid var(--grid-bar);position:relative;background:repeating-linear-gradient(90deg,transparent 0 59px,var(--grid-beat) 59px 60px)}
+  .clip{position:absolute;top:6px;bottom:6px;border:1px solid rgba(90,176,255,.7);background:rgba(90,176,255,.18);border-radius:4px}
+  .clip.sel{border:2px solid var(--text)} .clip u{position:absolute;height:4px;background:var(--accent);border-radius:1px;text-decoration:none}
+  .clip .lp{position:absolute;right:5px;top:2px;color:rgba(90,176,255,.7);font-size:10.5px}
+  .playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--playhead);left:36%}
+  .playhead::before{content:"";position:absolute;top:0;left:-6px;border:7px solid transparent;border-top-color:var(--playhead);border-bottom:0}
+  .bottom{border-top:1px solid var(--edge);background:var(--bg);height:150px;padding:10px 14px;color:var(--dim)}
+  .bottom .cards{display:flex;gap:8px;margin-top:8px}
+  .card{width:206px;height:104px;background:var(--card);border:1px solid var(--edge);border-radius:6px;padding:8px 10px;color:var(--text)}
+  .card.add{display:flex;align-items:center;justify-content:center;color:var(--dim);background:transparent}
+  .status{height:22px;border-top:1px solid var(--grid-beat);display:flex;justify-content:space-between;align-items:center;padding:0 12px;color:var(--dim);font-size:11.5px}
+  .annot{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-top:16px}
+  .annot div{background:var(--card);border:1px solid var(--edge);border-radius:8px;padding:10px 13px;font-size:13.5px}
+  .annot b{color:var(--playhead)}
+  .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+  .spec{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .box{background:var(--card);border:1px solid var(--edge);border-radius:8px;padding:14px 16px}
+  .box h4{margin:0 0 8px;font-size:14px;color:var(--text)}
+  .box ul{margin:0;padding-left:18px;color:var(--dim);font-size:13.5px}
+  .box li{margin:3px 0}
+  .alt{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+  .sketch{background:var(--bg);border:1px dashed var(--grid-bar);border-radius:8px;padding:10px;font:11.5px Consolas,monospace;color:var(--dim);white-space:pre;overflow:auto;line-height:1.35}
+  footer{padding:30px 6vw;color:var(--dim);border-top:1px solid var(--edge);font-size:13px}
+</style>
+</head>
+<body>
+
+<header>
+  <svg width="92" height="92" viewBox="0 0 512 512" aria-label="Loopcake icon">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20242a"/><stop offset="1" stop-color="#101216"/></linearGradient></defs>
+    <rect x="16" y="16" width="480" height="480" rx="110" fill="url(#g)"/>
+    <g stroke="#fff" stroke-opacity=".09" stroke-width="2"><path d="M50 100H462M50 190H462M50 280H462M50 370H462M50 460H462" transform="translate(0,-20)"/></g>
+    <rect x="75" y="332" width="105" height="42" rx="21" fill="#5ab0ff"/>
+    <rect x="190" y="288" width="100" height="42" rx="21" fill="#5ab0ff"/>
+    <rect x="308" y="242" width="82" height="42" rx="21" fill="#5ab0ff"/>
+    <rect x="405" y="196" width="45" height="42" rx="21" fill="#5ab0ff"/>
+    <rect x="294" y="82" width="10" height="342" rx="5" fill="#ff9632"/>
+    <path d="M280 82h38l-19 26z" fill="#ff9632"/>
+  </svg>
+  <div>
+    <h1>Loopcake</h1>
+    <p>Design schema and layout notes for a minimalist, controller-centric MIDI DAW for Windows. Dark, flat, keyboard-first. Written down so future changes stay consistent.</p>
+  </div>
+</header>
+
+<nav>
+  <a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
+  <a href="#layout">Layout</a><a href="#components">Components</a><a href="#keys">Shortcuts</a>
+  <a href="#files">Where things live</a><a href="#future">Future layout</a>
+</nav>
+
+<main>
+
+<section id="principles">
+  <h2>Design principles</h2>
+  <p class="lead">These come straight from the original brief: few menus and windows, no clutter, no fiddly editing, quick start.</p>
+  <div class="spec">
+    <div class="box"><h4>1. One window</h4><ul><li>Everything happens in the main window.</li><li>Only plugin editors and settings use their own windows.</li><li>Pickers drop down beside what they change instead of opening dialogs.</li></ul></div>
+    <div class="box"><h4>2. Keyboard and controller first</h4><ul><li>Every frequent action has a single key.</li><li>The same action is also in a menu and, where it makes sense, on a MIDI control.</li><li>Mouse works too, but is never the only way.</li></ul></div>
+    <div class="box"><h4>3. Flat and quiet</h4><ul><li>No gradients, shadows or outlines on controls.</li><li>Colour is used only for meaning: blue = content, orange = time, red = recording, amber = muted.</li></ul></div>
+    <div class="box"><h4>4. Direct manipulation</h4><ul><li>Drag a bar to set it, double-click to reset.</li><li>Drag a clip edge to trim, drag the orange line to move time.</li><li>Everything is undoable with Ctrl+Z.</li></ul></div>
+    <div class="box"><h4>5. Remembers everything</h4><ul><li>Project, devices, mappings, window and toggles are restored on start.</li><li>Autosave protects unsaved work.</li></ul></div>
+    <div class="box"><h4>6. No surprises</h4><ul><li>The view never jumps by itself.</li><li>Recording starts exactly at the position line.</li><li>Nothing is deleted without being undoable.</li></ul></div>
+  </div>
+</section>
+
+<section id="palette">
+  <h2>Colour</h2>
+  <p class="lead">Values are the ones used in the source (<code>0xffRRGGBB</code>). Keep new UI to this palette.</p>
+
+  <h3>Surfaces</h3>
+  <div class="grid swatches">
+    <div class="sw"><i style="background:#15171a"></i><div><b>Background</b><code>#15171a</code><br>window, header column, panels</div></div>
+    <div class="sw"><i style="background:#1b1e23"></i><div><b>Lane</b><code>#1b1e23</code><br>timeline lane background</div></div>
+    <div class="sw"><i style="background:#20252c"></i><div><b>Armed lane</b><code>#20252c</code><br>active track header</div></div>
+    <div class="sw"><i style="background:#1d2127"></i><div><b>Card</b><code>#1d2127</code><br>effect cards, dialogs</div></div>
+    <div class="sw"><i style="background:#20242b"></i><div><b>Popup</b><code>#20242b</code><br>menus, pickers</div></div>
+    <div class="sw"><i style="background:#2a2e35"></i><div><b>Control</b><code>#2a2e35</code><br>buttons, empty bars</div></div>
+    <div class="sw"><i style="background:#2f343c"></i><div><b>Edge</b><code>#2f343c</code><br>card outlines, dividers</div></div>
+    <div class="sw"><i style="background:#23272d"></i><div><b>Grid, beat</b><code>#23272d</code><br>beat lines</div></div>
+    <div class="sw"><i style="background:#3a3f48"></i><div><b>Grid, bar</b><code>#3a3f48</code><br>bar lines, header separators</div></div>
+  </div>
+
+  <h3>Text</h3>
+  <div class="grid swatches">
+    <div class="sw"><i style="background:#e6e8eb"></i><div><b>Text</b><code>#e6e8eb</code><br>primary</div></div>
+    <div class="sw"><i style="background:#8b93a0"></i><div><b>Dim</b><code>#8b93a0</code><br>labels, hints, inactive</div></div>
+  </div>
+
+  <h3>Meaning colours</h3>
+  <div class="grid swatches">
+    <div class="sw"><i style="background:#5ab0ff"></i><div><b>Accent (blue)</b><code>#5ab0ff</code><br>clips, notes, value fills, active toggle (darkened 40%: <code>#1d3b57</code>)</div></div>
+    <div class="sw"><i style="background:#ffb454"></i><div><b>Playhead (orange)</b><code>#ffb454</code><br>the position line, count-in highlights</div></div>
+    <div class="sw"><i style="background:#ff5a5a"></i><div><b>Recording (red)</b><code>#ff5a5a</code><br>take being recorded, countdown</div></div>
+    <div class="sw"><i style="background:#d9453f"></i><div><b>Record button</b><code>#d9453f</code><br>record dot</div></div>
+    <div class="sw"><i style="background:#d9a43f"></i><div><b>Muted (amber)</b><code>#d9a43f</code><br>mute button when on</div></div>
+  </div>
+</section>
+
+<section id="type">
+  <h2>Type, shape and spacing</h2>
+  <div class="spec">
+    <div class="box"><h4>Typeface</h4><ul><li>System UI font (Segoe UI on Windows). No custom fonts.</li><li>Menu 14 pt, buttons 13.5 pt, track names 14 pt, labels 11–12.5 pt.</li><li>Position and tempo: 22 pt bold.</li><li>Count-in: 80 pt bold, red.</li></ul></div>
+    <div class="box"><h4>Shape</h4><ul><li>Buttons and cards: 6 px radius. Bars and chips: 3 px.</li><li>Clips: 4 px radius, 1 px outline (2 px when selected, white).</li><li>No drop shadows; one hairline per boundary.</li></ul></div>
+    <div class="box"><h4>Spacing</h4><ul><li>Top bar 52 px, menu 26 px, status 22 px.</li><li>Track header 120 px wide; ruler 28 px; lanes 40–180 px.</li><li>Controls separated by 8 px, groups by 16 px.</li></ul></div>
+    <div class="box"><h4>States</h4><ul><li>Hover: +12% brightness. Pressed: +25%.</li><li>On: accent darkened 40%.</li><li>Disabled: 50% alpha.</li><li>Muted track: 40% alpha clips.</li></ul></div>
+  </div>
+</section>
+
+<section id="layout">
+  <h2>Layout (current)</h2>
+  <p class="lead">Top to bottom: title bar, menu bar, transport, timeline with track headers, optional piano roll and effects strip, status line.</p>
+
+  <div class="mock">
+    <div class="titlebar">Untitled * - Loopcake</div>
+    <div class="menubar"><span>File</span><span>Edit</span><span>Track</span><span>Transport</span><span>View</span></div>
+    <div class="transport">
+      <div class="mid">
+        <div class="btn play"><i></i></div><div class="btn rec"><i></i></div>
+        <div class="btn on" style="min-width:92px">Metronome</div><div class="btn" style="min-width:80px">Count-in</div><div class="btn on" style="min-width:84px">Quantize 1/16</div>
+      </div>
+      <div class="right"><div class="big">130<small>BPM</small></div><div class="big">003:2</div></div>
+    </div>
+    <div class="tl">
+      <div class="hdr">
+        <div class="add">+ Add track</div>
+        <div class="trk armed"><b>Track 1</b><em>Synth</em><span class="m">M</span>
+          <div class="bars"><div class="bar" style="width:62px"><i style="width:75%"></i></div><div class="bar pan" style="width:34px"></div></div>
+          <div class="fbar"><i style="width:65%"></i><span>Cutoff</span></div><div class="fbar"><i style="width:12%"></i><span>Res</span></div></div>
+        <div class="trk"><b>Track 2</b><em>Helm</em><span class="m">M</span>
+          <div class="bars"><div class="bar" style="width:62px"><i style="width:55%"></i></div><div class="bar pan" style="width:34px"></div></div></div>
+      </div>
+      <div class="lanes">
+        <div class="ruler"><span>1</span><span>2</span><span>3</span><span>4</span></div>
+        <div class="lane"><div class="clip sel" style="left:2%;width:30%"><u style="left:6%;width:12%;top:60%"></u><u style="left:22%;width:14%;top:48%"></u><u style="left:44%;width:10%;top:36%"></u><u style="left:62%;width:16%;top:48%"></u></div>
+          <div class="clip" style="left:34%;width:42%"><span class="lp">loop</span><u style="left:6%;width:10%;top:55%"></u><u style="left:28%;width:10%;top:40%"></u><u style="left:56%;width:10%;top:55%"></u><u style="left:78%;width:10%;top:40%"></u></div></div>
+        <div class="lane" style="opacity:.95"><div class="clip" style="left:8%;width:24%"><u style="left:8%;width:20%;top:50%"></u><u style="left:40%;width:20%;top:35%"></u></div></div>
+        <div class="playhead" style="top:0"></div>
+      </div>
+    </div>
+    <div class="bottom">Effects on Track 1 (play order, left to right)
+      <div class="cards"><div class="card">1 &nbsp;Delay<br><span style="color:var(--dim)">Time · Feedback · Mix</span></div><div class="card">2 &nbsp;Reverb</div><div class="card add">+ Add effect</div></div></div>
+    <div class="status"><span>MIDI: Felucca</span><span>Space play &nbsp; R rec &nbsp; T track &nbsp; I instrument &nbsp; E effects &nbsp; J find line</span></div>
+  </div>
+
+  <div class="annot">
+    <div><b>Menu bar</b> – File, Edit, Track, Transport, View. Everything has a menu entry with its shortcut shown.</div>
+    <div><b>Transport</b> – play/stop and record icons, then Metronome, Count-in, Quantize. Tempo and position (bar:beat) sit on the right.</div>
+    <div><b>Track header</b> – name (double-click or F2 to rename), instrument (click to change), M, level bar, pan bar, cutoff/res bars when the lane is tall enough.</div>
+    <div><b>Timeline</b> – drag the orange line to move time; edges of clips trim, the middle moves; the wheel scrolls.</div>
+    <div><b>Bottom panel</b> – piano roll for the selected clip (Enter / double-click) and the effects strip (E). Both can be open at once.</div>
+    <div><b>Status line</b> – connected MIDI input and a shortcut reminder.</div>
+  </div>
+</section>
+
+<section id="components">
+  <h2>Components</h2>
+  <table>
+    <tr><th>Component</th><th>Behaviour</th><th>Details</th></tr>
+    <tr><td>Icon buttons</td><td>Play ▶ turns into ■ while playing; Record ● turns white while recording.</td><td>Flat 6 px rounded rect, no outline.</td></tr>
+    <tr><td>Toggle buttons</td><td>Metronome, Count-in, Quantize (grid shown on the button).</td><td>On = accent darkened 40%.</td></tr>
+    <tr><td>Tempo / position</td><td>Tempo: drag or double-click to type. Position: bar:beat.</td><td>22 pt bold, dim unit label.</td></tr>
+    <tr><td>Value bar</td><td>Level, pan, cutoff/res, effect parameters. Drag to set, double-click to reset.</td><td>Pan fills from a centre mark and snaps to centre.</td></tr>
+    <tr><td>Clip</td><td>Drag to move (also across tracks); drag an edge to trim; L loops it; S splits; D duplicates.</td><td>Blue fill 18%, notes as short bars, "loop" mark with dividers.</td></tr>
+    <tr><td>Position line</td><td>Orange, with a small triangle head. Drag it anywhere; J brings it into view.</td><td>Never moves the view on its own.</td></tr>
+    <tr><td>Picker</td><td>Searchable list opened beside what it changes (instrument under the name, effects above the strip).</td><td>Type to filter, ↑↓ Enter, Esc. Lists built-ins and VST3 plugins together.</td></tr>
+    <tr><td>Effect card</td><td>ON/OFF pill, remove ×, three bars or "Open plugin window" for VST3.</td><td>Up to 4 per track, left to right in play order.</td></tr>
+    <tr><td>Piano roll</td><td>Add, move, resize, delete notes; Q quantize; L equal length; Snap button.</td><td>Drum tracks show pad names.</td></tr>
+    <tr><td>Countdown</td><td>Large red 3-2-1 over the lanes while counting in.</td><td>80 pt, 85% background plate.</td></tr>
+    <tr><td>Dialogs</td><td>Audio settings, MIDI input devices, MIDI learn – plain, dark, one purpose each.</td><td>Native title bar, dark caption.</td></tr>
+  </table>
+</section>
+
+<section id="keys">
+  <h2>Shortcuts</h2>
+  <div class="spec">
+    <div class="box"><h4>Transport</h4><ul>
+      <li><kbd>Space</kbd> play / stop</li><li><kbd>R</kbd> record</li><li><kbd>M</kbd> metronome</li>
+      <li><kbd>Home</kbd> / <kbd>End</kbd> start / end of active track</li><li><kbd>Ctrl</kbd>+<kbd>Home</kbd> song start</li><li><kbd>J</kbd> show position line</li></ul></div>
+    <div class="box"><h4>Tracks</h4><ul>
+      <li><kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Tab</kbd> change track</li><li><kbd>T</kbd> add track</li><li><kbd>I</kbd> instrument</li>
+      <li><kbd>E</kbd> effects panel</li><li><kbd>P</kbd> plugin window</li><li><kbd>F2</kbd> rename</li></ul></div>
+    <div class="box"><h4>Clips</h4><ul>
+      <li><kbd>Enter</kbd> piano roll / <kbd>Esc</kbd> close</li><li><kbd>D</kbd> duplicate</li><li><kbd>S</kbd> split at line</li><li><kbd>L</kbd> loop</li>
+      <li><kbd>Del</kbd> delete</li><li><kbd>Ctrl</kbd>+<kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> cut / copy / paste</li></ul></div>
+    <div class="box"><h4>Piano roll</h4><ul>
+      <li><kbd>Q</kbd> quantize</li><li><kbd>L</kbd> equal length</li><li><kbd>Ctrl</kbd>+<kbd>A</kbd> select all</li><li>arrows move / transpose</li></ul></div>
+    <div class="box"><h4>Project</h4><ul>
+      <li><kbd>Ctrl</kbd>+<kbd>N</kbd> <kbd>O</kbd> <kbd>S</kbd> new / open / save</li><li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as</li>
+      <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> undo / redo</li><li><kbd>Ctrl</kbd>+<kbd>,</kbd> audio settings</li></ul></div>
+  </div>
+</section>
+
+<section id="files">
+  <h2>Where things live</h2>
+  <table>
+    <tr><th>What</th><th>Where</th></tr>
+    <tr><td>Source code</td><td><code>Source/</code> – <code>MainComponent</code> (window, menus, project), <code>TimelineComponent</code>, <code>PianoRollComponent</code>, <code>EffectsPanel</code>, <code>Sequencer</code> (audio thread), <code>PluginHost</code>, <code>MidiLearn</code></td></tr>
+    <tr><td>Colours</td><td>Each UI file has an anonymous namespace at the top with the palette above.</td></tr>
+    <tr><td>Project files</td><td><code>.dawproj</code> – readable JSON.</td></tr>
+    <tr><td>App data</td><td><code>%APPDATA%\CustomDAW\</code> – settings, window, audio, MIDI, plugin cache, autosave, last project. (Folder keeps its old name so existing settings carry over.)</td></tr>
+    <tr><td>Icon</td><td><code>assets/icon.png</code>, <code>assets/icon.ico</code></td></tr>
+  </table>
+</section>
+
+<section id="future">
+  <h2>Future layout suggestions</h2>
+  <p class="lead">Ideas to refine the look and usability. Tags show how well each fits the current design: <span class="tag now">small change</span> <span class="tag next">medium</span> <span class="tag idea">bigger idea</span></p>
+
+  <table>
+    <tr><th>Suggestion</th><th>Why</th><th>Size</th></tr>
+    <tr><td><b>Tabbed bottom panel</b> (Notes | Effects) with a draggable divider</td><td>The piano roll and effects strip both take height from the timeline. One panel, one tab at a time, gives the timeline more room.</td><td><span class="tag next">medium</span></td></tr>
+    <tr><td><b>Track colours</b></td><td>Every track gets its own hue for clips and notes, so many tracks are easier to tell apart. Blue stays the default.</td><td><span class="tag now">small</span></td></tr>
+    <tr><td><b>Collapsible track headers</b></td><td>With 5+ tracks the filter bars are hidden. A compact one-line header and an expanded header (click to toggle) would keep controls reachable.</td><td><span class="tag next">medium</span></td></tr>
+    <tr><td><b>Shortcut cheat sheet</b> (F1 / ?)</td><td>Replaces the dense status line with an overlay; the status line keeps only the MIDI device.</td><td><span class="tag now">small</span></td></tr>
+    <tr><td><b>Zoom controls</b></td><td>Ctrl+wheel to zoom time, plus fit-to-song on a key. Currently only scrolling is available.</td><td><span class="tag now">small</span></td></tr>
+    <tr><td><b>Mixer strip view</b> (toggle)</td><td>Vertical faders, pan, meters and effect slots for all tracks side by side, for balancing a finished arrangement.</td><td><span class="tag idea">idea</span></td></tr>
+    <tr><td><b>Level meters</b></td><td>A thin meter beside each track's level bar and one master meter in the transport bar.</td><td><span class="tag next">medium</span></td></tr>
+    <tr><td><b>Master volume</b></td><td>A single output fader next to tempo, with a clip warning when it overloads.</td><td><span class="tag now">small</span></td></tr>
+    <tr><td><b>Mini overview bar</b></td><td>A thin strip above the ruler showing the whole song, with the visible part highlighted, for fast jumping in long songs.</td><td><span class="tag next">medium</span></td></tr>
+    <tr><td><b>Velocity lane</b> in the piano roll</td><td>Bars under the notes to edit loudness by dragging.</td><td><span class="tag next">medium</span></td></tr>
+    <tr><td><b>Note copy and paste</b> in the piano roll</td><td>Ctrl+C / Ctrl+V for selected notes; today only whole clips can be copied.</td><td><span class="tag now">small</span></td></tr>
+    <tr><td><b>Humanize</b> and velocity keys</td><td><kbd>H</kbd> adds small timing/velocity variation; <kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>A</kbd> change velocity of the selection.</td><td><span class="tag now">small</span></td></tr>
+    <tr><td><b>Controller page</b> in settings</td><td>MIDI learn, input devices and per-device profiles in one tabbed dialog instead of three menu entries.</td><td><span class="tag next">medium</span></td></tr>
+    <tr><td><b>Light theme option</b></td><td>The palette is small enough to swap. Only worth it if you ever share the app.</td><td><span class="tag idea">idea</span></td></tr>
+  </table>
+
+  <h3>Layout alternatives to consider</h3>
+  <div class="alt">
+    <div class="box"><h4>A · Current</h4>
+<div class="sketch">+--------------------------------+
+| menu                           |
+| transport      tempo  position |
++------+-------------------------+
+| trk  |  timeline               |
+| trk  |                         |
++------+-------------------------+
+| piano roll / effects (both)    |
++--------------------------------+</div></div>
+    <div class="box"><h4>B · Tabbed bottom panel</h4>
+<div class="sketch">+--------------------------------+
+| menu                           |
+| transport      tempo  position |
++------+-------------------------+
+| trk  |  timeline  (taller)     |
+| trk  |                         |
++------+-------------------------+
+| [Notes][Effects][Mixer]  ^ drag|
+|  one panel at a time           |
++--------------------------------+</div></div>
+    <div class="box"><h4>C · Side inspector</h4>
+<div class="sketch">+---------------------+----------+
+| menu                |          |
+| transport           | selected |
++------+--------------+ track:   |
+| trk  |  timeline    | filter   |
+| trk  |              | effects  |
+|      |              | plugin   |
++------+--------------+----------+
+| piano roll                     |
++--------------------------------+</div></div>
+  </div>
+  <p class="lead" style="margin-top:14px">Recommendation: B. It keeps the one-window feel, frees vertical space, and gives the planned mixer view a natural home as a third tab. C is more capable but adds permanent clutter.</p>
+</section>
+
+</main>
+
+<footer>Loopcake · design schema · generated from the current source. Update the palette and component tables when the UI changes.</footer>
+</body>
+</html>

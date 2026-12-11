@@ -1,0 +1,127 @@
+#pragma once
+
+#include <functional>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "Sequencer.h"
+#include "Song.h"
+
+// Linear timeline: bar ruler, one lane per track (header with name, instrument, mute and level),
+// clips with a note preview, the take being recorded, held keys, and the playhead.
+//   Drag a clip to move it (snaps to beats, can change track). Double-click a track name to rename it.
+//   Click the instrument name under a track name to change the instrument.
+class TimelineComponent : public juce::Component
+{
+public:
+    TimelineComponent(const Song& s, Sequencer& q);
+
+    std::function<void(double beat)> onSeek;
+    std::function<void()> onOpenClip;                  // double-click on a clip
+    std::function<void(int track, int clip)> onSelect; // a track was armed and/or a clip selected (clip -1 = none)
+    std::function<void(int track, bool mute)> onSetMute;
+    std::function<void(int track, float volume)> onSetVolume;
+    std::function<void(float volume)> onSetMaster;
+    std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
+    std::function<void(int track)> onDeleteTrack;
+    std::function<void()> onAddTrack;
+    std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
+    std::function<void(int track)> onPickInstrument;
+    std::function<void(int track)> onPickEffect;   // opens the add-effect dropdown
+    std::function<void(int track, const juce::String& name)> onRenameTrack;
+    std::function<void(int fromTrack, int clip, int toTrack, double newStart)> onMoveClip;
+    std::function<void(int track, int clip, double newStart, double newEnd)> onTrimClip;   // dragged a clip's left or right edge
+
+    float meterLevels[maxTracks] {};   // 0 .. 1, set by the owner ~30 times a second
+    void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
+
+    int armedTrack = 0;         // receives live MIDI and new recordings
+    int selectedClipTrack = 0;  // track of the selected clip
+    int selectedClip = -1;      // -1 = none
+
+    // Take being recorded right now (absolute beats), drawn in the armed track while recording.
+    bool showLive = false;
+    double liveStart = 0.0;
+    std::vector<Note> liveNotes;
+
+    void followPlayhead();
+    int countdown = 0;         // 3, 2, 1 during a count-in, otherwise 0 (drawn large over the lanes)
+    juce::Point<int> effectAnchor(int t) const { return { headerW - 44, laneTop(t) + 36 }; }
+    juce::Point<int> instrumentAnchor(int t) const { return { 8, laneTop(t) + (laneH() >= 56 ? 36 : 24) }; }   // just under the instrument name
+    void startRename(int t) { beginRename(t); }   // F2 / menu
+    void scrollToPlayhead();   // bring the position line into view (J key)
+    void resetView() { viewStart = 0.0; }
+
+    // Zoom keeps the playhead (if visible) or the middle of the view in place. factor 0 = back to the default.
+    void zoomBy(double factor)
+    {
+        const double visible = (getWidth() - headerW) / ppb;
+        const double head = sequencer.getPositionBeats();
+        const double anchor = (head >= viewStart && head <= viewStart + visible) ? head : viewStart + visible * 0.5;
+        const double frac = (anchor - viewStart) / visible;
+        ppb = factor == 0.0 ? 40.0 : juce::jlimit(minPpb, 240.0, ppb * factor);
+        viewStart = juce::jmax(minViewStart, anchor - frac * (getWidth() - headerW) / ppb);
+        repaint();
+    }
+
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+private:
+    static constexpr int headerW = 120, rulerH = 28;
+    static constexpr double minViewStart = -4.0, minPpb = 2.0;
+
+    int numTracks() const { return (int) song.tracks.size(); }
+    int laneH() const     { return juce::jlimit(40, 180, (getHeight() - rulerH) / juce::jmax(1, numTracks())); }
+    int laneTop(int t) const { return rulerH + t * laneH(); }
+    int trackAt(int y) const { return y < rulerH ? -1 : (y - rulerH) / laneH(); }
+
+    juce::Rectangle<int> nameRect(int t) const       { return { 10, laneTop(t) + 4, headerW - 46, 18 }; }
+    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 58, 14 }; }
+    juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
+    juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 6, 22, 18 }; }
+    juce::Rectangle<int> volumeRect(int t) const     { return { 8, laneTop(t) + juce::jmin(38, laneH() - 14), 62, 8 }; }
+    juce::Rectangle<int> panRect(int t) const        { return { 78, laneTop(t) + juce::jmin(38, laneH() - 14), headerW - 86, 8 }; }
+    void setPanFromX(int track, int x);
+    int panDragTrack = -1;
+    juce::Rectangle<int> filterRect(int t, int which) const { return { 8, laneTop(t) + 54 + which * 18, headerW - 16, 14 }; }
+    bool showFilters() const { return laneH() >= 88; }
+    bool showFilters(int t) const { return showFilters() && song.tracks[(size_t) t].instrument != Instrument::vst; }   // plugins have their own controls
+    void setFilterFromX(int t, int which, int x);
+    void setVolumeFromX(int track, int x);
+    juce::Rectangle<int> masterRect() const { return { headerW - 50, 9, 42, 10 }; }
+    int filterDragTrack = -1, filterDragWhich = 0;
+
+    float beatToX(double beat) const { return (float) (headerW + (beat - viewStart) * ppb); }
+    double xToBeat(float x) const    { return viewStart + (x - headerW) / ppb; }
+    void seekTo(float x, double grid = 1.0);
+    bool nearPlayhead(int x, int y) const;
+    bool draggingHead = false;
+
+    void beginRename(int t);
+    void commitRename();
+
+    const Song& song;
+    Sequencer& sequencer;
+    double viewStart = 0.0;
+    double ppb = 40.0;   // pixels per beat
+    int volumeDragTrack = -1;
+    bool masterDrag = false;
+
+    // clip dragging
+    int dragTrack = -1, dragClip = -1;
+    double dragGrab = 0.0;            // beats between the clip start and where it was grabbed
+    bool dragMoving = false;
+    int trimMode = 0;                 // 0 none, 1 dragging the left edge, 2 the right edge
+    double trimStart = 0.0, trimEnd = 0.0;
+    int edgeAt(int x, int y, int& track, int& clip) const;   // 1 / 2 if (x,y) is on a clip's left / right edge
+    int ghostTrack = 0;
+    double ghostStart = 0.0;
+    juce::Point<int> downPos;
+
+    juce::TextEditor nameEditor;
+    int renamingTrack = -1;
+};

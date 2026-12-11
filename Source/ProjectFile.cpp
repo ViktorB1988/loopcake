@@ -1,0 +1,180 @@
+#include "ProjectFile.h"
+#include "EffectInfo.h"
+
+namespace ProjectFile
+{
+    juce::String toJson(const Song& song)
+    {
+        auto* root = new juce::DynamicObject();
+        root->setProperty("version", 2);
+        root->setProperty("bpm", song.bpm);
+        root->setProperty("master", (double) song.masterVolume);
+
+        juce::Array<juce::var> tracks;
+        for (auto& track : song.tracks)
+        {
+            juce::Array<juce::var> clips;
+            for (auto& clip : track.clips)
+            {
+                juce::Array<juce::var> notes;
+                for (auto& n : clip.notes)
+                {
+                    juce::Array<juce::var> note;
+                    note.add(n.start);
+                    note.add(n.length);
+                    note.add(n.pitch);
+                    note.add((double) n.velocity);
+                    notes.add(juce::var(note));
+                }
+                auto* c = new juce::DynamicObject();
+                c->setProperty("start", clip.start);
+                c->setProperty("length", clip.length);
+                if (clip.patternLength > 0.0)
+                    c->setProperty("loop", clip.patternLength);
+                c->setProperty("notes", juce::var(notes));
+                clips.add(juce::var(c));
+            }
+            auto* t = new juce::DynamicObject();
+            t->setProperty("name", juce::String(track.name));
+            t->setProperty("instrument", track.instrument == Instrument::drums ? "drums"
+                                         : track.instrument == Instrument::piano ? "piano"
+                                         : track.instrument == Instrument::vst ? "vst" : "synth");
+            if (track.instrument == Instrument::vst)
+            {
+                t->setProperty("vstId", juce::String(track.vstId));
+                t->setProperty("vstName", juce::String(track.vstName));
+                t->setProperty("vstState", juce::String(track.vstState));
+            }
+            t->setProperty("cutoff", (double) track.cutoff);
+            t->setProperty("resonance", (double) track.resonance);
+            t->setProperty("volume", (double) track.volume);
+            t->setProperty("pan", (double) track.pan);
+            t->setProperty("mute", track.mute);
+
+            juce::Array<juce::var> effects;
+            for (auto& e : track.effects)
+            {
+                juce::Array<juce::var> params;
+                for (float v : e.p)
+                    params.add((double) v);
+                auto* eo = new juce::DynamicObject();
+                eo->setProperty("type", juce::String(effectInfo(e.type).name).toLowerCase());
+                if (e.type == EffectType::vst)
+                {
+                    eo->setProperty("vstId", juce::String(e.vstId));
+                    eo->setProperty("vstName", juce::String(e.vstName));
+                    eo->setProperty("vstState", juce::String(e.vstState));
+                }
+                eo->setProperty("bypass", e.bypass);
+                eo->setProperty("p", juce::var(params));
+                effects.add(juce::var(eo));
+            }
+            t->setProperty("effects", juce::var(effects));
+            t->setProperty("clips", juce::var(clips));
+            tracks.add(juce::var(t));
+        }
+        root->setProperty("tracks", juce::var(tracks));
+        return juce::JSON::toString(juce::var(root));
+    }
+
+    bool fromJson(const juce::String& json, Song& song)
+    {
+        const auto parsed = juce::JSON::parse(json);
+        auto* root = parsed.getDynamicObject();
+        if (root == nullptr || !root->hasProperty("tracks"))
+            return false;
+
+        Song s;
+        const double bpm = root->getProperty("bpm");
+        s.bpm = bpm > 0.0 ? juce::jlimit(40.0, 240.0, bpm) : 120.0;
+        if (root->hasProperty("master"))
+            s.masterVolume = juce::jlimit(0.0f, 1.0f, (float) (double) root->getProperty("master"));
+
+        // Version 1 stored one filter setting for the whole song.
+        auto unit = [](const juce::var& v, float fallback)
+        { return v.isVoid() ? fallback : juce::jlimit(0.0f, 1.0f, (float) (double) v); };
+        const float legacyCutoff = unit(root->getProperty("cutoff"), 0.65f);
+        const float legacyRes = unit(root->getProperty("resonance"), 0.1f);
+
+        s.tracks.clear();
+        if (auto* tracks = root->getProperty("tracks").getArray())
+            for (auto& tv : *tracks)
+            {
+                if ((int) s.tracks.size() >= maxTracks)
+                    break;
+
+                Track track;
+                track.name = tv.getProperty("name", "Track " + juce::String((int) s.tracks.size() + 1)).toString().toStdString();
+                const auto instrumentName = tv.getProperty("instrument", "synth").toString();
+                track.instrument = instrumentName == "drums" ? Instrument::drums
+                                 : instrumentName == "piano" ? Instrument::piano
+                                 : instrumentName == "vst" ? Instrument::vst : Instrument::synth;
+                track.vstId = tv.getProperty("vstId", "").toString().toStdString();
+                track.vstName = tv.getProperty("vstName", "").toString().toStdString();
+                track.vstState = tv.getProperty("vstState", "").toString().toStdString();
+                if (track.instrument == Instrument::vst && track.vstId.empty())
+                    track.instrument = Instrument::synth;
+                track.cutoff = unit(tv.getProperty("cutoff", {}), legacyCutoff);
+                track.resonance = unit(tv.getProperty("resonance", {}), legacyRes);
+                track.volume = unit(tv.getProperty("volume", {}), 0.8f);
+                track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
+                track.mute = (bool) tv.getProperty("mute", false);
+
+                if (auto* effects = tv.getProperty("effects", {}).getArray())
+                    for (auto& ev : *effects)
+                    {
+                        if ((int) track.effects.size() >= maxEffects)
+                            break;
+                        const auto typeName = ev.getProperty("type", "").toString();
+                        EffectSlot slot;
+                        slot.type = EffectType::none;
+                        for (auto candidate : { EffectType::delay, EffectType::reverb, EffectType::chorus,
+                                                EffectType::distortion, EffectType::compressor, EffectType::vst })
+                            if (typeName == juce::String(effectInfo(candidate).name).toLowerCase())
+                                slot.type = candidate;
+                        if (slot.type == EffectType::none)
+                            continue;   // unknown effect: skip it
+                        if (slot.type == EffectType::vst)
+                        {
+                            slot.vstId = ev.getProperty("vstId", "").toString().toStdString();
+                            slot.vstName = ev.getProperty("vstName", "").toString().toStdString();
+                            slot.vstState = ev.getProperty("vstState", "").toString().toStdString();
+                            if (slot.vstId.empty())
+                                continue;
+                        }
+                        slot.bypass = (bool) ev.getProperty("bypass", false);
+                        if (auto* params = ev.getProperty("p", {}).getArray())
+                            for (int k = 0; k < 3 && k < params->size(); ++k)
+                                slot.p[k] = juce::jlimit(0.0f, 1.0f, (float) (double) (*params)[k]);
+                        track.effects.push_back(slot);
+                    }
+
+                if (auto* clips = tv.getProperty("clips", {}).getArray())
+                    for (auto& cv : *clips)
+                    {
+                        Clip clip;
+                        clip.start = juce::jmax(0.0, (double) cv.getProperty("start", 0.0));
+                        clip.length = juce::jmax(1.0, (double) cv.getProperty("length", 4.0));
+                        clip.patternLength = juce::jmax(0.0, (double) cv.getProperty("loop", 0.0));
+                        if (auto* notes = cv.getProperty("notes", {}).getArray())
+                            for (auto& nv : *notes)
+                                if (auto* a = nv.getArray(); a != nullptr && a->size() >= 4)
+                                {
+                                    Note n;
+                                    n.start = juce::jmax(0.0, (double) (*a)[0]);
+                                    n.length = juce::jmax(0.0625, (double) (*a)[1]);
+                                    n.pitch = juce::jlimit(0, 127, (int) (*a)[2]);
+                                    n.velocity = juce::jlimit(0.0f, 1.0f, (float) (double) (*a)[3]);
+                                    clip.notes.push_back(n);
+                                }
+                        track.clips.push_back(std::move(clip));
+                    }
+                s.tracks.push_back(std::move(track));
+            }
+        if (s.tracks.empty())
+            s.tracks.resize(1);
+
+        song = std::move(s);
+        return true;
+    }
+}
