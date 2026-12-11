@@ -38,15 +38,15 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class Drag { none, move, resize, rubber, key };
+    enum class Drag { none, move, resize, rubber, key, playhead };
 
-    static constexpr int keyW = 60, rulerH = 22, rowH = 14;
+    static constexpr int keyW = 44, rulerH = 22;   // keyW: slim label gutter (no keyboard drawing)
 
     Clip* clip();
     const Clip* clip() const;
     double ppb() const;
-    float xOf(double beat) const { return (float) (keyW + beat * ppb()); }
-    double beatAt(float x) const { return (x - keyW) / ppb(); }
+    float xOf(double beat) const { return (float) (keyW + (beat - viewStart) * ppb()); }
+    double beatAt(float x) const { return viewStart + (x - keyW) / ppb(); }
     int pitchAt(float y) const   { return topPitch - (int) std::floor((y - rulerH) / (float) rowH); }
     float yOf(int pitch) const   { return (float) (rulerH + (topPitch - pitch) * rowH); }
     int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH) / rowH); }
@@ -58,6 +58,9 @@ private:
     void centreOnNotes();
     void finishEdit();
     void audition(int pitch);
+    void seekToX(float x);
+    void zoomXAt(double factor, float anchorX);
+    void zoomYBy(double factor);
     void deleteSelected();
     void quantize();
 
@@ -70,6 +73,10 @@ private:
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
     juce::TextButton snapButton, equalButton { "Equal length" };
+
+    // Zoom: horizontal is a multiple of "whole clip fits"; vertical is the row height in pixels.
+    double zoomX = 1.0, viewStart = 0.0;   // viewStart = first visible beat of the clip
+    int rowH = 14;
 
     int topPitch = 84;
     bool needsCentre = false;

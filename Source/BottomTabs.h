@@ -20,7 +20,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        const juce::Colour bg(0xff15171a), edge(0xff2f343c), text(0xffe6e8eb), dim(0xff8b93a0), accent(0xff5ab0ff);
+        const juce::Colour bg(0xff2b1f38), edge(0xff5a4670), text(0xfffbeef8), dim(0xffb9a3c4), accent(0xffff85bd);
         g.fillAll(bg);
         g.setColour(edge);
         g.drawHorizontalLine(0, 0.0f, (float) getWidth());

@@ -1,18 +1,20 @@
 #include "TimelineComponent.h"
+#include "Palette.h"
 
 namespace
 {
-    const juce::Colour bg       { 0xff15171a };
-    const juce::Colour laneBg   { 0xff1b1e23 };
-    const juce::Colour laneArm  { 0xff20252c };
-    const juce::Colour text     { 0xffe6e8eb };
-    const juce::Colour dim      { 0xff8b93a0 };
-    const juce::Colour track    { 0xff2a2e35 };
-    const juce::Colour gridBeat { 0xff23272d };
-    const juce::Colour gridBar  { 0xff3a3f48 };
-    const juce::Colour accent   { 0xff5ab0ff };
-    const juce::Colour play     { 0xffffb454 };
-    const juce::Colour rec      { 0xffff5a5a };
+    const juce::Colour bg       { 0xff2b1f38 };
+    const juce::Colour laneBg   { 0xff36294a };
+    const juce::Colour laneArm  { 0xff40305a };
+    const juce::Colour text     { 0xfffbeef8 };
+    const juce::Colour dim      { 0xffb9a3c4 };
+    const juce::Colour track    { 0xff473659 };
+    const juce::Colour gridBeat { 0xff7a62a0 };
+    const juce::Colour gridSub  { 0xff5f4a82 };
+    const juce::Colour gridBar  { 0xffb89ad8 };
+    const juce::Colour accent   { 0xffff85bd };
+    const juce::Colour play     { 0xfffff0b8 };
+    const juce::Colour rec      { 0xffff6b6b };
     const juce::Colour muted    { 0xffd9a43f };
 }
 
@@ -92,6 +94,15 @@ void TimelineComponent::paint(juce::Graphics& g)
         const auto last = (juce::int64) std::ceil(xToBeat((float) w));
         const int labelStep = juce::jmax(1, (int) std::ceil(36.0 / (4.0 * ppb)));   // keep bar numbers from overlapping
         g.setFont(12.0f);
+        // Finer grid (the snap setting) between the beats when there is room for it.
+        if (clipSnap < 1.0 && clipSnap * ppb >= 7.0)
+        {
+            g.setColour(gridSub);
+            for (double b = (double) first; b <= (double) last; b += clipSnap)
+                if (std::abs(b - std::round(b)) > 1.0e-6)
+                    g.drawVerticalLine((int) beatToX(b), (float) rulerH, (float) bottom);
+        }
+
         for (auto b = first; b <= last; ++b)
         {
             const float x = beatToX((double) b);
@@ -142,28 +153,45 @@ void TimelineComponent::paint(juce::Graphics& g)
                 const bool beingMoved = dragMoving && t == dragTrack && i == dragClip;
                 const float alpha = (song.tracks[(size_t) t].mute ? 0.4f : 1.0f) * (beingMoved ? 0.4f : 1.0f);
 
-                g.setColour(accent.withAlpha(0.18f * alpha));
+                const auto tc = Palette::trackColour(t);
+                g.setColour(tc.withAlpha(0.18f * alpha));
                 g.fillRoundedRectangle(r, 4.0f);
-                g.setColour(selected ? text : accent.withAlpha(0.7f * alpha));
+                g.setColour(selected ? text : tc.withAlpha(0.7f * alpha));
                 g.drawRoundedRectangle(r, 4.0f, selected ? 2.0f : 1.0f);
 
                 if (clip.patternLength > 0.0)
                 {
                     // Looped clip: faint dividers where the pattern repeats, and a loop mark.
-                    g.setColour(accent.withAlpha(0.35f * alpha));
+                    g.setColour(tc.withAlpha(0.35f * alpha));
                     for (double b = clip.patternLength; b < clip.length - 1.0e-9; b += clip.patternLength)
                         g.drawVerticalLine((int) beatToX(clip.start + b), r.getY() + 2.0f, r.getBottom() - 2.0f);
-                    g.setFont(11.0f);
-                    g.drawText("loop", r.reduced(5.0f, 2.0f), juce::Justification::topRight);
+
+                    // Frosting: a drip edge along the top of the clip says "this one loops".
+                    juce::Path icing;
+                    const float left = juce::jmax(r.getX() + 4.0f, (float) headerW), right = r.getRight() - 4.0f;
+                    const float step = 12.0f;
+                    icing.startNewSubPath(left, r.getY() + 1.0f);
+                    float x = left;
+                    for (int k = 0; x < right && k < 400; ++k)
+                    {
+                        const float xe = juce::jmin(x + step, right);
+                        const float drip = (k % 3 == 1) ? 7.0f : 4.0f;
+                        icing.quadraticTo((x + xe) * 0.5f, r.getY() + 1.0f + drip * 2.0f, xe, r.getY() + 1.0f);
+                        x = xe;
+                    }
+                    icing.closeSubPath();
+                    g.setColour(tc.brighter(0.2f).withAlpha(0.75f * alpha));
+                    g.fillPath(icing);
                 }
 
                 forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
                 {
                     const bool sounding = playing && !song.tracks[(size_t) t].mute && head >= ns && head < ns + nlen;
                     const float ny = noteY(note.pitch, t);
-                    g.setColour(sounding ? juce::Colours::white : accent.withAlpha(alpha));
-                    g.fillRect(beatToX(ns), sounding ? ny - 1.0f : ny,
-                               juce::jmax(2.0f, (float) (nlen * ppb)), sounding ? 6.0f : 4.0f);
+                    g.setColour(sounding ? juce::Colours::white : Palette::pitchColour(note.pitch).withAlpha(alpha));
+                    const float thick = (sounding ? 6.0f : 3.0f) + 3.0f * note.velocity;   // louder = chunkier sprinkle
+                    const float w = juce::jmax(3.0f, (float) (nlen * ppb));
+                    g.fillRoundedRectangle(beatToX(ns), ny - thick * 0.5f + 2.0f, w, thick, juce::jmin(thick, w) * 0.5f);
                 });
             }
         }
@@ -243,7 +271,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         {
             g.setColour(laneArm);
             g.fillRect(0, top, headerW - 1, lh - 1);
-            g.setColour(sequencer.isRecording() ? rec : accent);
+            g.setColour(sequencer.isRecording() ? rec : Palette::trackColour(t));
             g.fillRect(0, top, 3, lh - 1);   // arm marker
         }
 
@@ -256,7 +284,7 @@ void TimelineComponent::paint(juce::Graphics& g)
 
         if (lh >= 56)
         {
-            g.setColour(accent.withAlpha(0.8f));
+            g.setColour(Palette::trackColour(t).withAlpha(0.9f));
             g.setFont(11.5f);
             g.drawText(tr.instrument == Instrument::vst ? juce::String(tr.vstName)
                            : tr.instrument == Instrument::drums ? "Drum machine" : tr.instrument == Instrument::piano ? "Piano" : "Synth",
@@ -283,14 +311,14 @@ void TimelineComponent::paint(juce::Graphics& g)
         const auto v = volumeRect(t);
         g.setColour(track);
         g.fillRoundedRectangle(v.toFloat(), 3.0f);
-        g.setColour(tr.mute ? dim.withAlpha(0.5f) : accent);
+        g.setColour(tr.mute ? dim.withAlpha(0.5f) : Palette::trackColour(t));
         g.fillRoundedRectangle(v.toFloat().withWidth(v.getWidth() * tr.volume), 3.0f);
 
         // Pan: fills from the centre towards the side it is turned to.
         const auto pr = panRect(t).toFloat();
         g.setColour(track);
         g.fillRoundedRectangle(pr, 3.0f);
-        g.setColour(tr.mute ? dim.withAlpha(0.5f) : accent.withAlpha(0.8f));
+        g.setColour(tr.mute ? dim.withAlpha(0.5f) : Palette::trackColour(t).withAlpha(0.8f));
         const float cx = pr.getCentreX(), px = cx + tr.pan * pr.getWidth() * 0.5f;
         g.fillRect(juce::Rectangle<float>(juce::jmin(cx, px), pr.getY(), juce::jmax(2.0f, std::abs(px - cx)), pr.getHeight()));
         g.setColour(text.withAlpha(0.6f));
@@ -306,7 +334,7 @@ void TimelineComponent::paint(juce::Graphics& g)
                 const auto f = filterRect(t, k);
                 g.setColour(track);
                 g.fillRoundedRectangle(f.toFloat(), 3.0f);
-                g.setColour(accent.withAlpha(tr.mute ? 0.25f : 0.55f));
+                g.setColour(Palette::trackColour(t).withAlpha(tr.mute ? 0.25f : 0.55f));
                 g.fillRoundedRectangle(f.toFloat().withWidth(f.getWidth() * vals[k]), 3.0f);
                 g.setColour(text);
                 g.setFont(11.0f);
@@ -320,7 +348,7 @@ void TimelineComponent::paint(juce::Graphics& g)
             const juce::Rectangle<float> mr(8.0f, (float) (top + lh - 6), (float) headerW - 18.0f, 3.0f);
             g.setColour(track);
             g.fillRoundedRectangle(mr, 1.5f);
-            g.setColour(lv > 0.95f ? rec : lv > 0.7f ? muted : accent);
+            g.setColour(lv > 0.95f ? rec : lv > 0.7f ? muted : Palette::trackColour(t));
             g.fillRoundedRectangle(mr.withWidth(mr.getWidth() * lv), 1.5f);
         }
 
@@ -333,12 +361,28 @@ void TimelineComponent::paint(juce::Graphics& g)
     if (countdown > 0)
     {
         const auto area = juce::Rectangle<int>(headerW, rulerH, getWidth() - headerW, getHeight() - rulerH);
-        const auto box = area.withSizeKeepingCentre(120, 120).toFloat();
-        g.setColour(bg.withAlpha(0.85f));
-        g.fillRoundedRectangle(box, 16.0f);
+        const auto box = area.withSizeKeepingCentre(150, 150).toFloat();
+        // Kitchen-timer dial: three arcs, one per count; the ones already counted are filled.
+        g.setColour(bg.withAlpha(0.88f));
+        g.fillEllipse(box);
+        g.setColour(gridBar);
+        g.drawEllipse(box.reduced(2.0f), 3.0f);
+        const auto ring = box.reduced(12.0f);
+        for (int k = 0; k < 3; ++k)
+        {
+            juce::Path arc;
+            const float a0 = juce::MathConstants<float>::twoPi * (float) k / 3.0f + 0.12f;
+            const float a1 = juce::MathConstants<float>::twoPi * (float) (k + 1) / 3.0f - 0.12f;
+            arc.addCentredArc(ring.getCentreX(), ring.getCentreY(), ring.getWidth() * 0.5f, ring.getHeight() * 0.5f, 0.0f, a0, a1, true);
+            g.setColour(k >= 3 - countdown ? juce::Colour(0xffffb877) : gridBeat);   // 3 -> all arcs lit... counted ones stay dim
+            g.strokePath(arc, juce::PathStrokeType(6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
         g.setColour(rec);
-        g.setFont(juce::Font(juce::FontOptions(80.0f, juce::Font::bold)));
-        g.drawText(juce::String(countdown), box.toNearestInt(), juce::Justification::centred);
+        g.setFont(juce::Font(juce::FontOptions(72.0f, juce::Font::bold)));
+        g.drawText(juce::String(countdown), box.toNearestInt().translated(0, -6), juce::Justification::centred);
+        g.setColour(dim);
+        g.setFont(12.5f);
+        g.drawText("get ready to bake", box.toNearestInt().translated(0, 44), juce::Justification::centred);
     }
 
     if (numTracks() < maxTracks)
@@ -385,10 +429,18 @@ void TimelineComponent::setVolumeFromX(int t, int x)
         onSetVolume(t, juce::jlimit(0.0f, 1.0f, (float) (x - v.getX()) / (float) v.getWidth()));
 }
 
-void TimelineComponent::seekTo(float x, double grid)
+void TimelineComponent::seekTo(float x, double)
 {
+    // Fine grained: snap to the smallest step that is still about 2 pixels wide at the current zoom
+    // (down to 1/32 beat); zooming in makes it finer. Holding Ctrl turns snapping off.
+    double grid = 1.0;
+    for (double g : { 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125 })
+        if (g * ppb >= 2.0)
+            grid = g;
+    const double beat = xToBeat(x);
+    const bool free = juce::ModifierKeys::currentModifiers.isCtrlDown();
     if (onSeek)
-        onSeek(juce::jmax(0.0, std::round(xToBeat(x) / grid) * grid));
+        onSeek(juce::jmax(0.0, free ? beat : std::round(beat / grid) * grid));
 }
 
 bool TimelineComponent::nearPlayhead(int x, int y) const
@@ -607,9 +659,15 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 
     if (trimMode != 0)
     {
-        const double beat = std::round(xToBeat((float) e.x));   // snap to whole beats, at least one beat long
+        const double beat = std::round(xToBeat((float) e.x) / clipSnap) * clipSnap;   // snaps like the piano roll, at least one beat long
         if (trimMode == 1) trimStart = juce::jlimit(0.0, trimEnd - 1.0, beat);
         else               trimEnd = juce::jmax(trimStart + 1.0, beat);
+        if (dragTrack >= 0 && dragTrack < numTracks() && dragClip >= 0 && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
+        {
+            const double s0 = trimStart, e0 = trimEnd;
+            clampClipExtent(song.tracks[(size_t) dragTrack].clips, dragClip, trimStart, trimEnd);
+            if (trimEnd - trimStart < 1.0) { trimStart = s0 == trimStart ? trimStart : trimEnd - 1.0; trimEnd = e0 == trimEnd ? trimEnd : trimStart + 1.0; }
+        }
         repaint();
         return;
     }
@@ -617,8 +675,12 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     if (dragClip >= 0 && e.mouseWasDraggedSinceMouseDown() && downPos.getDistanceFrom(e.getPosition()) > 4)
     {
         dragMoving = true;
-        ghostStart = juce::jmax(0.0, std::round(xToBeat((float) e.x) - dragGrab));   // snap to whole beats
+        ghostStart = juce::jmax(0.0, std::round((xToBeat((float) e.x) - dragGrab) / clipSnap) * clipSnap);   // snaps like the piano roll
         ghostTrack = juce::jlimit(0, numTracks() - 1, trackAt(e.y));
+        if (dragTrack < numTracks() && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
+            ghostStart = freeClipStart(song.tracks[(size_t) ghostTrack].clips, ghostStart,
+                                       song.tracks[(size_t) dragTrack].clips[(size_t) dragClip].length,
+                                       ghostTrack == dragTrack ? dragClip : -1);   // never on top of another clip
         repaint();
         return;
     }

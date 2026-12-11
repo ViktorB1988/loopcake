@@ -44,8 +44,18 @@ public:
         }
         else if (id == "rec")
         {
+            const auto c = area.getCentre();
+            if (b.getToggleState())
+            {
+                // Oven light: a soft red glow around the lit button while recording.
+                juce::ColourGradient glow(juce::Colour(0x99ff6b6b), c.x, c.y, juce::Colour(0x00ff6b6b), c.x + 24.0f, c.y, true);
+                g.setGradientFill(glow);
+                g.fillEllipse(area.withSizeKeepingCentre(48.0f, 48.0f));
+            }
             g.setColour(b.getToggleState() ? juce::Colours::white : juce::Colour(0xffe05050));
             g.fillEllipse(area.withSizeKeepingCentre(14.0f, 14.0f));
+            g.setColour(juce::Colour(0xffe05050).withAlpha(b.getToggleState() ? 0.0f : 0.8f));
+            g.drawEllipse(area.withSizeKeepingCentre(22.0f, 22.0f), 1.5f);   // timer-dial ring
         }
         else
         {
@@ -71,10 +81,10 @@ public:
         }
         const auto alpha = s.isEnabled() ? 1.0f : 0.5f;
         auto r = s.getLocalBounds();
-        g.setColour(juce::Colour(0xffe6e8eb).withAlpha(alpha));
+        g.setColour(juce::Colour(0xfffbeef8).withAlpha(alpha));
         g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
         g.drawText(juce::String((int) s.getValue()), r.removeFromLeft(r.getWidth() - 40), juce::Justification::centredRight);
-        g.setColour(juce::Colour(0xff8a919c).withAlpha(alpha));
+        g.setColour(juce::Colour(0xffb9a3c4).withAlpha(alpha));
         g.setFont(11.0f);
         g.drawText("BPM", r.withTrimmedLeft(4), juce::Justification::centredLeft);
     }

@@ -30,6 +30,7 @@ public:
     std::function<void(int fromTrack, int clip, int toTrack, double newStart)> onMoveClip;
     std::function<void(int track, int clip, double newStart, double newEnd)> onTrimClip;   // dragged a clip's left or right edge
 
+    double clipSnap = 1.0;             // grid for moving / trimming clips, follows the piano roll's snap setting
     float meterLevels[maxTracks] {};   // 0 .. 1, set by the owner ~30 times a second
     void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
 

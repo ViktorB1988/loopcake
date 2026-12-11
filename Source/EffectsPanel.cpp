@@ -3,14 +3,14 @@
 
 namespace
 {
-    const juce::Colour bg     { 0xff15171a };
-    const juce::Colour card   { 0xff1d2127 };
-    const juce::Colour edge   { 0xff2f343c };
-    const juce::Colour text   { 0xffe6e8eb };
-    const juce::Colour dim    { 0xff8b93a0 };
-    const juce::Colour trackCol { 0xff2a2e35 };
-    const juce::Colour accent { 0xff5ab0ff };
-    const juce::Colour off    { 0xff5b616b };
+    const juce::Colour bg     { 0xff2b1f38 };
+    const juce::Colour card   { 0xff30243f };
+    const juce::Colour edge   { 0xff5a4670 };
+    const juce::Colour text   { 0xfffbeef8 };
+    const juce::Colour dim    { 0xffb9a3c4 };
+    const juce::Colour trackCol { 0xff473659 };
+    const juce::Colour accent { 0xffff85bd };
+    const juce::Colour off    { 0xff8f7a9e };
 }
 
 void EffectsPanel::paint(juce::Graphics& g)

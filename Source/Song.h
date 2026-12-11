@@ -25,6 +25,55 @@ struct Clip
     std::vector<Note> notes;
 };
 
+// Clips on one track never overlap. These helpers keep it that way.
+// freeClipStart: the start closest to the wanted one where a clip of this length fits between the other clips
+// (ignoring clip number `ignore`). With onlyAfter it never goes left of the wanted start.
+inline double freeClipStart(const std::vector<Clip>& clips, double start, double length, int ignore, bool onlyAfter = false)
+{
+    constexpr double eps = 1.0e-9;
+    start = std::max(0.0, start);
+    auto fits = [&](double s)
+    {
+        if (s < -eps || (onlyAfter && s < start - eps))
+            return false;
+        for (int i = 0; i < (int) clips.size(); ++i)
+            if (i != ignore && s < clips[(size_t) i].start + clips[(size_t) i].length - eps && s + length > clips[(size_t) i].start + eps)
+                return false;
+        return true;
+    };
+    if (fits(start))
+        return start;
+    double best = -1.0, bestDist = 1.0e18;
+    auto consider = [&](double s)
+    {
+        if (fits(s) && std::abs(s - start) < bestDist) { best = s; bestDist = std::abs(s - start); }
+    };
+    consider(0.0);
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        if (i == ignore) continue;
+        consider(clips[(size_t) i].start + clips[(size_t) i].length);   // right after it
+        consider(clips[(size_t) i].start - length);                      // right before it
+    }
+    return best >= 0.0 ? best : start;
+}
+
+// Limits a new extent [start, end] of clip `index` so that it does not run into its neighbours.
+inline void clampClipExtent(const std::vector<Clip>& clips, int index, double& start, double& end)
+{
+    const auto& c = clips[(size_t) index];
+    double prevEnd = 0.0, nextStart = 1.0e18;
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        if (i == index) continue;
+        const double s = clips[(size_t) i].start, e = s + clips[(size_t) i].length;
+        if (e <= c.start + 1.0e-9)              prevEnd = std::max(prevEnd, e);
+        if (s >= c.start + c.length - 1.0e-9)   nextStart = std::min(nextStart, s);
+    }
+    start = std::max(start, prevEnd);
+    end = std::min(end, nextStart);
+}
+
 // Calls f(absoluteStartBeat, lengthInBeats, note) for every note the clip plays, repeats of a looped clip included.
 template <class F>
 void forEachClipNote(const Clip& c, F&& f)

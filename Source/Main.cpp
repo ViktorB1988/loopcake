@@ -32,7 +32,7 @@ private:
     {
     public:
         explicit MainWindow(const juce::String& name)
-            : DocumentWindow(name, juce::Colour(0xff15171a), DocumentWindow::allButtons)
+            : DocumentWindow(name, juce::Colour(0xff2b1f38), DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar(true);
             setContentOwned(new MainComponent(), true);
@@ -52,7 +52,7 @@ private:
                 auto hwnd = (HWND) peer->getNativeHandle();
                 const BOOL dark = TRUE;
                 DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-                const COLORREF caption = RGB(0x15, 0x17, 0x1a), border = RGB(0x2a, 0x2e, 0x35), textCol = RGB(0xe6, 0xe8, 0xeb);
+                const COLORREF caption = RGB(0x2b, 0x1f, 0x38), border = RGB(0x47, 0x36, 0x59), textCol = RGB(0xfb, 0xee, 0xf8);
                 DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
                 DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
                 DwmSetWindowAttribute(hwnd, 36 /* DWMWA_TEXT_COLOR */, &textCol, sizeof(textCol));

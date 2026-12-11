@@ -96,7 +96,7 @@ std::unique_ptr<juce::AudioPluginInstance> PluginHost::create(const juce::Plugin
 // ---------------------------------------------------------------- window
 
 PluginWindow::PluginWindow(juce::AudioProcessor& processor, const juce::String& title, std::function<void()> onClose)
-    : DocumentWindow(title, juce::Colour(0xff15171a), DocumentWindow::closeButton), closeCallback(std::move(onClose))
+    : DocumentWindow(title, juce::Colour(0xff2b1f38), DocumentWindow::closeButton), closeCallback(std::move(onClose))
 {
     setUsingNativeTitleBar(true);
     juce::AudioProcessorEditor* editor = processor.hasEditor() ? processor.createEditorIfNeeded() : nullptr;

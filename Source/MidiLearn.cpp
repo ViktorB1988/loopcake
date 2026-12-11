@@ -2,7 +2,7 @@
 
 MidiLearnComponent::MidiLearnComponent()
 {
-    const juce::Colour text(0xffe6e8eb), dim(0xff8b93a0), button(0xff2a2e35);
+    const juce::Colour text(0xfffbeef8), dim(0xffb9a3c4), button(0xff473659);
 
     hint.setText("Click Learn, then move a knob / press a button on your controller. Mappings are remembered per device.",
                  juce::dontSendNotification);

@@ -14,6 +14,7 @@
 #include "InstrumentPicker.h"
 #include "MidiLearn.h"
 #include "MixerPanel.h"
+#include "CakeDial.h"
 #include "PluginHost.h"
 #include <map>
 #include "PianoRollComponent.h"
@@ -71,6 +72,7 @@ private:
     void closeEffectsPopup();
     void layoutEffectsPopup();
     void toggleMixer();
+    void confirmDeleteTrack(int track);
     void openEffectPicker(int t, bool belowHeader = false);
     void addEffect(int t, EffectType type);
     void syncEffects();   // push every track's effect chain to the audio engine
@@ -187,6 +189,7 @@ private:
     bool fxJustOpened = false;
     MixerPanel mixer { song, sequencer };
     bool mixerOpen = false;
+    CakeDial dial { song, sequencer };
     float meterLevels[maxTracks] {};
     float masterMeter = 0.0f;
     BottomTabs tabs;               // Notes | Effects tab strip above the bottom panel

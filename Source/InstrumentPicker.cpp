@@ -2,21 +2,21 @@
 
 namespace
 {
-    const juce::Colour panel   { 0xff20242b };
-    const juce::Colour edge    { 0xff3a3f48 };
-    const juce::Colour text    { 0xffe6e8eb };
-    const juce::Colour dim     { 0xff8b93a0 };
-    const juce::Colour hilite  { 0xff2d4a66 };
+    const juce::Colour panel   { 0xff3a2c4a };
+    const juce::Colour edge    { 0xff6d5688 };
+    const juce::Colour text    { 0xfffbeef8 };
+    const juce::Colour dim     { 0xffb9a3c4 };
+    const juce::Colour hilite  { 0xff7a2f55 };
 }
 
 InstrumentPicker::InstrumentPicker()
 {
     setSize(380, 160);
 
-    editor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff15171a));
+    editor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff2b1f38));
     editor.setColour(juce::TextEditor::textColourId, text);
     editor.setColour(juce::TextEditor::outlineColourId, edge);
-    editor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff5ab0ff));
+    editor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xffff85bd));
     editor.setFont(juce::FontOptions(16.0f));
     editor.onTextChange = [this] { refilter(); };
     editor.onKey = [this](const juce::KeyPress& k)

@@ -1,18 +1,19 @@
 #include "PianoRollComponent.h"
 #include "DrumKit.h"
+#include "Palette.h"
 
 namespace
 {
-    const juce::Colour bg       { 0xff15171a };
-    const juce::Colour rowWhite { 0xff1b1e23 };
-    const juce::Colour rowBlack { 0xff17191d };
-    const juce::Colour text     { 0xffe6e8eb };
-    const juce::Colour dim      { 0xff8b93a0 };
-    const juce::Colour gridSub  { 0xff1f2328 };
-    const juce::Colour gridBeat { 0xff2a2e35 };
-    const juce::Colour gridBar  { 0xff3d424b };
-    const juce::Colour accent   { 0xff5ab0ff };
-    const juce::Colour play     { 0xffffb454 };
+    const juce::Colour bg       { 0xff2b1f38 };
+    const juce::Colour rowWhite { 0xff36294a };
+    const juce::Colour rowBlack { 0xff231a2e };
+    const juce::Colour text     { 0xfffbeef8 };
+    const juce::Colour dim      { 0xffb9a3c4 };
+    const juce::Colour gridSub  { 0xff2f2340 };
+    const juce::Colour gridBeat { 0xff473659 };
+    const juce::Colour gridBar  { 0xff6e5a82 };
+    const juce::Colour accent   { 0xffff85bd };
+    const juce::Colour play     { 0xfffff0b8 };
 
     bool isBlackKey(int pitch)
     {
@@ -26,7 +27,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     snapButton.setButtonText(juce::String("Snap ") + snapNames[snapIndex]);
     snapButton.setWantsKeyboardFocus(false);
     snapButton.setMouseClickGrabsKeyboardFocus(false);
-    snapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a2e35));
+    snapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
     snapButton.setColour(juce::TextButton::textColourOffId, text);
     snapButton.onClick = [this]
     {
@@ -38,7 +39,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     equalButton.setWantsKeyboardFocus(false);
     equalButton.setMouseClickGrabsKeyboardFocus(false);
-    equalButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a2e35));
+    equalButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
     equalButton.setColour(juce::TextButton::textColourOffId, text);
     equalButton.setTooltip("Give the selected notes (or all) the length of the earliest one  [L]");
     equalButton.onClick = [this] { equalizeLengths(); };
@@ -64,7 +65,7 @@ const Clip* PianoRollComponent::clip() const
 double PianoRollComponent::ppb() const
 {
     const auto* c = clip();
-    return c ? juce::jmax(10.0, (getWidth() - keyW - 12) / c->length) : 40.0;
+    return c ? juce::jmax(10.0, (getWidth() - keyW - 12) / c->length) * zoomX : 40.0;
 }
 
 void PianoRollComponent::setClip(int track, int index)
@@ -74,6 +75,8 @@ void PianoRollComponent::setClip(int track, int index)
     selection.clear();
     drag = Drag::none;
     needsCentre = true;
+    zoomX = 1.0;
+    viewStart = 0.0;
     repaint();
 }
 
@@ -86,6 +89,30 @@ void PianoRollComponent::resized()
 void PianoRollComponent::clampView()
 {
     topPitch = juce::jlimit(visibleRows() - 1, 127, topPitch);
+    if (const auto* c = clip())
+    {
+        const double visible = (getWidth() - keyW - 12) / ppb();
+        viewStart = juce::jlimit(0.0, juce::jmax(0.0, c->length - visible), viewStart);
+    }
+}
+
+// Zoom in/out around a point of the time axis (keeps the beat under the mouse in place).
+void PianoRollComponent::zoomXAt(double factor, float anchorX)
+{
+    if (clip() == nullptr)
+        return;
+    const double anchor = beatAt(anchorX);
+    zoomX = factor == 0.0 ? 1.0 : juce::jlimit(1.0, 32.0, zoomX * factor);
+    viewStart = anchor - (anchorX - keyW) / ppb();
+    clampView();
+    repaint();
+}
+
+void PianoRollComponent::zoomYBy(double factor)
+{
+    rowH = factor == 0.0 ? 14 : juce::jlimit(8, 36, (int) std::round(rowH * factor));
+    clampView();
+    repaint();
 }
 
 void PianoRollComponent::centreOnNotes()
@@ -165,10 +192,12 @@ void PianoRollComponent::paint(juce::Graphics& g)
             const bool sel = selection.count(i) > 0;
             const double head = sequencer.getPositionBeats() - c->start;
             const bool sounding = sequencer.isPlaying() && head >= note.start && head < note.start + note.length;
-            g.setColour(sounding ? play : sel ? juce::Colour(0xffbfe0ff) : accent);
-            g.fillRoundedRectangle(r, 2.0f);
-            g.setColour(sel ? juce::Colours::white : accent.brighter(0.3f));
-            g.drawRoundedRectangle(r, 2.0f, 1.0f);
+            const auto sprinkle = Palette::pitchColour(note.pitch);
+            const float corner = juce::jmin(r.getHeight(), r.getWidth()) * 0.5f;   // sprinkle: fully rounded ends
+            g.setColour(sounding ? play : sel ? sprinkle.brighter(0.5f) : sprinkle.withAlpha(0.55f + 0.45f * note.velocity));
+            g.fillRoundedRectangle(r, corner);
+            g.setColour(sel ? juce::Colours::white : sprinkle.brighter(0.3f));
+            g.drawRoundedRectangle(r, corner, 1.0f);
         }
 
         if (drag == Drag::rubber)
@@ -190,6 +219,9 @@ void PianoRollComponent::paint(juce::Graphics& g)
     }
 
     // Ruler
+    {
+    juce::Graphics::ScopedSaveState rulerState(g);
+    g.reduceClipRegion(keyW, 0, w - keyW, rulerH);
     g.setColour(bg);
     g.fillRect(keyW, 0, w - keyW, rulerH);
     g.setFont(12.0f);
@@ -203,27 +235,61 @@ void PianoRollComponent::paint(juce::Graphics& g)
     }
     (void) scale;
 
-    // Piano keys
+    // Position line continues through the ruler, with a small handle.
+    {
+        const double head = sequencer.getPositionBeats() - c->start;
+        if (head >= 0.0 && head <= c->length)
+        {
+            const float px = xOf(head);
+            g.setColour(play);
+            g.drawVerticalLine((int) px, 0.0f, (float) rulerH);
+            juce::Path tri;
+            tri.addTriangle(px - 5.0f, 0.0f, px + 5.0f, 0.0f, px, 7.0f);
+            g.fillPath(tri);
+        }
+    }
+
+    }
+
+    // Pitch labels only (no keyboard): note names on every C, drum names on the drum pads.
+    // A key held on the controller lights up its row label; clicking the gutter still plays the note.
+    g.setColour(bg);
+    g.fillRect(0, rulerH, keyW - 1, h - rulerH);
+    const bool drumTrack = trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums;
     for (int p = topPitch; p >= 0; --p)
     {
         const float y = yOf(p);
         if (y > h) break;
-        g.setColour(sequencer.isNoteHeld(p) ? accent : isBlackKey(p) ? juce::Colour(0xff2a2e35) : juce::Colour(0xffd8dbe0));
-        g.fillRect(0.0f, y, (float) keyW - 1.0f, (float) rowH - 1.0f);
-        const bool drumTrack = trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums;
+        if (sequencer.isNoteHeld(p))
+        {
+            g.setColour(accent);
+            g.fillRect(0.0f, y, (float) keyW - 1.0f, (float) rowH - 1.0f);
+        }
+        g.setColour(sequencer.isNoteHeld(p) ? bg : dim);
         if (drumTrack && p >= drumFirstNote && p < drumFirstNote + drumPads)
         {
-            g.setColour(juce::Colour(0xff15171a));
             g.setFont(10.0f);
-            g.drawText(drumName(drumIndex(p)), 2, (int) y, keyW - 6, rowH, juce::Justification::centredLeft);
+            g.drawText(drumName(drumIndex(p)), 3, (int) y, keyW - 6, rowH, juce::Justification::centredLeft);
         }
         else if (!drumTrack && p % 12 == 0)
         {
-            g.setColour(juce::Colour(0xff15171a));
             g.setFont(11.0f);
             g.drawText(juce::MidiMessage::getMidiNoteName(p, true, true, 3), 0, (int) y, keyW - 6, rowH, juce::Justification::centredRight);
         }
     }
+    g.setColour(gridBar.withAlpha(0.6f));
+    g.drawVerticalLine(keyW - 1, (float) rulerH, (float) h);
+}
+
+void PianoRollComponent::seekToX(float x)
+{
+    const auto* c = clip();
+    if (c == nullptr)
+        return;
+    const double s = snap();
+    const double beat = c->start + std::round(beatAt(x) / s) * s;
+    sequencer.setPositionBeats(juce::jmax(0.0, beat));
+    repaint();
 }
 
 void PianoRollComponent::audition(int pitch)
@@ -240,10 +306,23 @@ void PianoRollComponent::audition(int pitch)
 void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
 {
     auto* c = clip();
-    if (c == nullptr || e.y < rulerH)
+    if (c == nullptr)
         return;
 
+    // The position line can be grabbed in the ruler or on the line itself (unless a note is in the way).
     dirty = false;
+    if (e.x >= keyW && !sequencer.isRecording())
+    {
+        const bool nearLine = std::abs((float) e.x - xOf(sequencer.getPositionBeats() - c->start)) <= 5.0f;
+        if (e.y < rulerH || (nearLine && hitNote((float) e.x, (float) e.y) < 0))
+        {
+            drag = Drag::playhead;
+            seekToX((float) e.x);
+            return;
+        }
+    }
+    if (e.y < rulerH)
+        return;
     if (e.x < keyW)
     {
         drag = Drag::key;
@@ -295,6 +374,11 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
     if (c == nullptr)
         return;
 
+    if (drag == Drag::playhead)
+    {
+        seekToX((float) e.x);
+        return;
+    }
     if (drag == Drag::move || drag == Drag::resize)
     {
         const double s = snap();
@@ -396,11 +480,26 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& e)
     repaint();
 }
 
-void PianoRollComponent::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+void PianoRollComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    topPitch += (int) std::round(wheel.deltaY * 6.0f);
-    clampView();
-    repaint();
+    if (e.mods.isCtrlDown() && e.mods.isShiftDown())
+        zoomYBy(wheel.deltaY > 0 ? 1.15 : 1.0 / 1.15);                          // taller / shorter rows
+    else if (e.mods.isCtrlDown())
+        zoomXAt(1.0 + wheel.deltaY * 0.8, (float) e.x);                         // time zoom around the mouse
+    else if (e.mods.isShiftDown() || wheel.deltaX != 0.0f)
+    {
+        const float d = wheel.deltaX != 0.0f ? -wheel.deltaX : wheel.deltaY;     // scroll in time
+        if (clip() != nullptr)
+            viewStart -= d * 6.0 * 40.0 / ppb();
+        clampView();
+        repaint();
+    }
+    else
+    {
+        topPitch += (int) std::round(wheel.deltaY * 6.0f);
+        clampView();
+        repaint();
+    }
 }
 
 void PianoRollComponent::finishEdit()
@@ -475,6 +574,13 @@ bool PianoRollComponent::handleKey(const juce::KeyPress& k)
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && !selection.empty())
     {
         deleteSelected();
+        return true;
+    }
+    if (ch == '+' || ch == '-' || ch == '0')
+    {
+        zoomXAt(ch == '+' ? 1.25 : ch == '-' ? 0.8 : 0.0, (float) (keyW + (getWidth() - keyW) / 2));
+        if (ch == '0')
+            zoomYBy(0.0);
         return true;
     }
     if (ch == 'l' || ch == 'L')

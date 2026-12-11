@@ -1,17 +1,18 @@
 #include "MixerPanel.h"
+#include "Palette.h"
 
 namespace
 {
-    const juce::Colour bg      { 0xff15171a };
-    const juce::Colour card    { 0xff1d2127 };
-    const juce::Colour armed   { 0xff20252c };
-    const juce::Colour edge    { 0xff2f343c };
-    const juce::Colour text    { 0xffe6e8eb };
-    const juce::Colour dim     { 0xff8b93a0 };
-    const juce::Colour control { 0xff2a2e35 };
-    const juce::Colour accent  { 0xff5ab0ff };
+    const juce::Colour bg      { 0xff1f1629 };
+    const juce::Colour card    { 0xff30243f };
+    const juce::Colour armed   { 0xff40305a };
+    const juce::Colour edge    { 0xff5a4670 };
+    const juce::Colour text    { 0xfffbeef8 };
+    const juce::Colour dim     { 0xffb9a3c4 };
+    const juce::Colour control { 0xff473659 };
+    const juce::Colour accent  { 0xffff85bd };
     const juce::Colour warn    { 0xffd9a43f };
-    const juce::Colour hot     { 0xffff5a5a };
+    const juce::Colour hot     { 0xffff6b6b };
     const juce::Colour muted   { 0xffd9a43f };
 }
 
@@ -26,7 +27,8 @@ void MixerPanel::paint(juce::Graphics& g)
 
         g.setColour(t == armedTrack ? armed : card);
         g.fillRoundedRectangle(s.toFloat(), 6.0f);
-        g.setColour(t == armedTrack ? accent : edge);
+        const auto tc = Palette::trackColour(t);
+        g.setColour(t == armedTrack ? tc : edge);
         g.drawRoundedRectangle(s.toFloat(), 6.0f, 1.0f);
 
         g.setColour(tr.mute ? dim : text);
@@ -36,7 +38,7 @@ void MixerPanel::paint(juce::Graphics& g)
         const juce::String inst = tr.instrument == Instrument::vst ? juce::String(tr.vstName)
                                 : tr.instrument == Instrument::drums ? "Drum machine"
                                 : tr.instrument == Instrument::piano ? "Piano" : "Synth";
-        g.setColour(accent.withAlpha(0.85f));
+        g.setColour(tc.withAlpha(0.9f));
         g.setFont(11.5f);
         g.drawText(inst, s.getX() + 8, s.getY() + 25, s.getWidth() - 16, 14, juce::Justification::centredLeft);
 
@@ -45,7 +47,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setColour(control);
         g.fillRoundedRectangle(p, 3.0f);
         const float cx = p.getCentreX(), px = cx + tr.pan * p.getWidth() * 0.5f;
-        g.setColour(accent.withAlpha(tr.mute ? 0.3f : 0.85f));
+        g.setColour(tc.withAlpha(tr.mute ? 0.3f : 0.85f));
         g.fillRect(juce::Rectangle<float>(juce::jmin(cx, px), p.getY(), juce::jmax(2.0f, std::abs(px - cx)), p.getHeight()));
         g.setColour(text.withAlpha(0.6f));
         g.fillRect(cx - 0.5f, p.getY() - 2.0f, 1.0f, p.getHeight() + 4.0f);
@@ -59,7 +61,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setColour(control);
         g.fillRoundedRectangle(f.toFloat().reduced(4.0f, 0.0f), 3.0f);
         const float fy = (float) f.getBottom() - tr.volume * (float) f.getHeight();
-        g.setColour(accent.withAlpha(tr.mute ? 0.3f : 0.8f));
+        g.setColour(tc.withAlpha(tr.mute ? 0.3f : 0.8f));
         g.fillRoundedRectangle(juce::Rectangle<float>((float) f.getX() + 4.0f, fy, (float) f.getWidth() - 8.0f, (float) f.getBottom() - fy), 3.0f);
         g.setColour(text);
         g.fillRoundedRectangle((float) f.getX() - 4.0f, fy - 4.0f, (float) f.getWidth() + 8.0f, 8.0f, 3.0f);
@@ -72,7 +74,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.fillRoundedRectangle(m, 2.0f);
         const float level = juce::jlimit(0.0f, 1.0f, levels[t]);
         const float mh = m.getHeight() * level;
-        g.setColour(level > 0.95f ? hot : level > 0.7f ? warn : accent);
+        g.setColour(level > 0.95f ? hot : level > 0.7f ? warn : tc);
         g.fillRect(m.getX(), m.getBottom() - mh, m.getWidth(), mh);
 
         // value

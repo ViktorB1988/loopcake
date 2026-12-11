@@ -3,11 +3,11 @@
 
 namespace
 {
-    const juce::Colour bg      { 0xff15171a };
-    const juce::Colour text    { 0xffe6e8eb };
-    const juce::Colour dim     { 0xff8b93a0 };
-    const juce::Colour track   { 0xff2a2e35 };
-    const juce::Colour accent  { 0xff5ab0ff };
+    const juce::Colour bg      { 0xff2b1f38 };
+    const juce::Colour text    { 0xfffbeef8 };
+    const juce::Colour dim     { 0xffb9a3c4 };
+    const juce::Colour track   { 0xff473659 };
+    const juce::Colour accent  { 0xffff85bd };
     const juce::Colour recRed  { 0xffd9453f };
 
     constexpr int topBarH = 52, statusH = 22, menuH = 26;
@@ -36,6 +36,17 @@ MainComponent::MainComponent()
     loadMidiMap();
     player.setSource(&sequencer);
     deviceManager.addAudioCallback(&player);
+
+    // A saved device (typically ASIO4ALL with nothing enabled in its panel) can fail to start:
+    // fall back to the normal Windows audio so the app is usable, instead of staying silent.
+    if (auto* dev = deviceManager.getCurrentAudioDevice(); dev == nullptr || !dev->isPlaying())
+    {
+        deviceManager.removeAudioCallback(&player);
+        deviceManager.closeAudioDevice();
+        deviceManager.setCurrentAudioDeviceType("Windows Audio", true);
+        deviceManager.initialiseWithDefaultDevices(0, 2);
+        deviceManager.addAudioCallback(&player);
+    }
 
     playButton.setComponentID("play");
     recButton.setComponentID("rec");
@@ -148,7 +159,7 @@ MainComponent::MainComponent()
         syncEngines();
         recordEdit("pan" + juce::String(t));
     };
-    timeline.onDeleteTrack = [this](int t) { deleteTrack(t); };
+    timeline.onDeleteTrack = [this](int t) { confirmDeleteTrack(t); };
     timeline.onPickInstrument = [this](int t) { openInstrumentPicker(t); };
     timeline.onPickEffect = [this](int t) { showEffectsPopup(t); };
     timeline.onMoveClip = [this](int from, int clip, int to, double start) { moveClip(from, clip, to, start); };
@@ -236,18 +247,20 @@ MainComponent::MainComponent()
         showEffectsPopup(t);
     };
     addChildComponent(mixer);
+    dial.onSeek = [this](double beat) { if (!sequencer.isRecording()) sequencer.setPositionBeats(beat); };
+    addAndMakeVisible(dial);
     tabs.onDragStart = [this] { bottomHAtDragStart = bottomH; };
     tabs.onDrag = [this](int dy) { bottomH = bottomHAtDragStart - dy; resized(); };
     addChildComponent(tabs);
 
-    getLookAndFeel().setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xff20242b));
+    getLookAndFeel().setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xff3a2c4a));
     getLookAndFeel().setColour(juce::PopupMenu::textColourId, text);
     getLookAndFeel().setColour(juce::PopupMenu::highlightedBackgroundColourId, accent.darker(0.4f));
     getLookAndFeel().setColour(juce::PopupMenu::highlightedTextColourId, text);
     getLookAndFeel().setColour(juce::PopupMenu::headerTextColourId, dim);
     for (auto* laf : { &flatLook })
     {
-        laf->setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xff20242b));
+        laf->setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xff3a2c4a));
         laf->setColour(juce::PopupMenu::textColourId, text);
         laf->setColour(juce::PopupMenu::highlightedBackgroundColourId, accent.darker(0.4f));
         laf->setColour(juce::PopupMenu::highlightedTextColourId, text);
@@ -576,7 +589,7 @@ void MainComponent::openMidiLearn()
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned(content);
     options.dialogTitle = "MIDI learn";
-    options.dialogBackgroundColour = juce::Colour(0xff1d2127);
+    options.dialogBackgroundColour = juce::Colour(0xff30243f);
     options.componentToCentreAround = this;
     options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = true;
@@ -1047,7 +1060,7 @@ namespace
             }
             info.setText(devices.isEmpty() ? "No MIDI input devices found. Plug in your keyboard and open this dialog again."
                                            : "Tick the devices that may play and record notes:", juce::dontSendNotification);
-            info.setColour(juce::Label::textColourId, juce::Colour(0xffe6e8eb));
+            info.setColour(juce::Label::textColourId, juce::Colour(0xfffbeef8));
             addAndMakeVisible(info);
             setSize(460, 90 + 34 * juce::jmax(1, devices.size()));
         }
@@ -1095,7 +1108,7 @@ void MainComponent::openMidiSettings()
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned(content);
     options.dialogTitle = "MIDI input devices";
-    options.dialogBackgroundColour = juce::Colour(0xff1d2127);
+    options.dialogBackgroundColour = juce::Colour(0xff30243f);
     options.componentToCentreAround = this;
     options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = true;
@@ -1111,7 +1124,7 @@ void MainComponent::openAudioSettings()
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned(selector);
     options.dialogTitle = "Audio settings";
-    options.dialogBackgroundColour = juce::Colour(0xff1d2127);
+    options.dialogBackgroundColour = juce::Colour(0xff30243f);
     options.componentToCentreAround = this;
     options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = true;
@@ -1331,7 +1344,9 @@ void MainComponent::finalizeRecording()
         clip.length = juce::jmax(4.0, std::ceil((last - clip.start) / 4.0) * 4.0);
         for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
 
-        song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips.push_back(std::move(clip));
+        auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
+        clip.start = freeClipStart(recClips, clip.start, clip.length, -1, true);   // recording over an existing clip: the take goes after it
+        recClips.push_back(std::move(clip));
         publishSong();
     }
 
@@ -1792,8 +1807,9 @@ void MainComponent::moveClip(int from, int clip, int to, double newStart)
 
     Clip moved = std::move(source[(size_t) clip]);
     source.erase(source.begin() + clip);
-    moved.start = juce::jmax(0.0, newStart);
+    // Never on top of another clip: nearest free spot (indices were shifted by the erase above).
     auto& target = song.tracks[(size_t) to].clips;
+    moved.start = freeClipStart(target, juce::jmax(0.0, newStart), moved.length, -1);
     target.push_back(std::move(moved));
 
     timeline.selectedClipTrack = to;
@@ -1812,6 +1828,9 @@ void MainComponent::trimClip(int t, int i, double newStart, double newEnd)
     if (i < 0 || i >= (int) clips.size() || newEnd - newStart < 1.0)
         return;
 
+    clampClipExtent(clips, i, newStart, newEnd);   // do not run into the neighbouring clips
+    if (newEnd - newStart < 1.0)
+        return;
     auto& clip = clips[(size_t) i];
     const double delta = newStart - clip.start;
     const double newLength = newEnd - newStart;
@@ -1890,6 +1909,7 @@ void MainComponent::pasteClip()
     if (copy.start < 0.0)
         copy.start = 0.0;
     auto& clips = song.tracks[(size_t) armedTrack].clips;
+    copy.start = freeClipStart(clips, copy.start, copy.length, -1, true);   // lands directly after an existing clip, never on top of it
     clips.push_back(std::move(copy));
     timeline.selectedClipTrack = armedTrack;
     timeline.selectedClip = (int) clips.size() - 1;
@@ -1906,7 +1926,7 @@ void MainComponent::duplicateSelectedClip()
         return;
 
     Clip copy = clips[(size_t) i];
-    copy.start += copy.length;   // right after the original
+    copy.start = freeClipStart(clips, copy.start + copy.length, copy.length, -1, true);   // right after the original, or the next free spot
     clips.push_back(std::move(copy));
     timeline.selectedClip = (int) clips.size() - 1;
     if (pianoRollOpen)
@@ -1983,6 +2003,23 @@ void MainComponent::addTrack()
     armedTrack = (int) song.tracks.size() - 1;
     publishSong();
     syncEngines();
+}
+
+void MainComponent::confirmDeleteTrack(int t)
+{
+    if (tracksLocked() || song.tracks.size() <= 1 || t < 0 || t >= (int) song.tracks.size())
+        return;
+    const auto& tr = song.tracks[(size_t) t];
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, "Delete track",
+        "Do you want to delete \"" + juce::String(tr.name) + "\"" + (tr.clips.empty() ? juce::String() : " and its " + juce::String((int) tr.clips.size()) + " clip(s)")
+            + "?\nYou can undo this with Ctrl+Z.",
+        "Delete", "Cancel", this,
+        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), t](int result)
+        {
+            if (result == 1 && safe != nullptr)
+                safe->deleteTrack(t);
+        }));
 }
 
 void MainComponent::deleteTrack(int t)
@@ -2064,7 +2101,11 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     }
     else if (k == juce::KeyPress::upKey)                                       setArmedTrack(juce::jmax(0, armedTrack - 1));
     else if (k == juce::KeyPress::downKey)                                     setArmedTrack(juce::jmin((int) song.tracks.size() - 1, armedTrack + 1));
-    else if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) deleteSelectedClip();
+    else if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+    {
+        if (timeline.selectedClip >= 0) deleteSelectedClip();   // a clip is selected: delete it
+        else                            confirmDeleteTrack(armedTrack);   // otherwise the selected (armed) track, after asking
+    }
     else return false;
     return true;
 }
@@ -2095,6 +2136,10 @@ void MainComponent::timerCallback()
     for (int t = 0; t < maxTracks; ++t)
         timeline.meterLevels[t] = meterLevels[t];
     timeline.repaintMeters();
+    {
+        static const double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
+        timeline.clipSnap = snaps[juce::jlimit(0, 3, pianoRoll.getSnapIndex())];
+    }
     layoutEffectsPopup();
     if (mixerOpen)
         mixer.setLevels(meterLevels, masterMeter);
@@ -2133,6 +2178,7 @@ void MainComponent::timerCallback()
 
     timeline.followPlayhead();
     timeline.repaint();
+    dial.repaint();
     if (pianoRollOpen)
         pianoRoll.repaint();
 }
@@ -2143,6 +2189,8 @@ void MainComponent::resized()
     menuBar.setBounds(r.removeFromTop(menuH));
     r.removeFromBottom(statusH);
     auto bar = r.removeFromTop(topBarH).reduced(10, 10);
+
+    dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
 
     // Transport in the middle, tempo and position on the right.
     const int transportW = 44 + 8 + 44 + 16 + 92 + 8 + 80 + 8 + 84;
@@ -2161,17 +2209,20 @@ void MainComponent::resized()
     const bool bottomOpen = pianoRollOpen || mixerOpen;
     tabs.setVisible(true);          // the tab strip is always there; panels open beneath it
     {
+        // The track view keeps its size: an open panel slides over its lower part instead of squeezing it.
+        auto whole = r;
         const int minH = mixerOpen ? 270 : 150;   // the mixer strips need some height
         bottomH = juce::jlimit(minH, juce::jmax(minH, r.getHeight() * 7 / 10), bottomH);
-        auto panel = r.removeFromBottom(bottomOpen ? bottomH : BottomTabs::height);
+        auto stripArea = r.removeFromBottom(BottomTabs::height);
+        auto panel = bottomOpen ? whole.removeFromBottom(bottomH) : stripArea;
         tabs.active = mixerOpen ? 1 : pianoRollOpen ? 0 : -1;
         tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen;
         tabs.setBounds(panel.removeFromTop(BottomTabs::height));
         tabs.repaint();
         pianoRoll.setBounds(panel);
         mixer.setBounds(panel);
+        timeline.setBounds(r);   // r is now everything above the tab strip
     }
-    timeline.setBounds(r);
     layoutEffectsPopup();
 }
 
