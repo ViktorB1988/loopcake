@@ -87,6 +87,13 @@
   .alt{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
   .sketch{background:var(--bg);border:1px dashed var(--grid-bar);border-radius:8px;padding:10px;font:11.5px Consolas,monospace;color:var(--dim);white-space:pre;overflow:auto;line-height:1.35}
   footer{padding:30px 6vw;color:var(--dim);border-top:1px solid var(--edge);font-size:13px}
+  .ideas{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;margin-top:14px}
+  .idea{background:var(--card);border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+  .idea svg{display:block;width:100%;height:150px;background:var(--lane);border-bottom:1px solid var(--edge)}
+  .idea div{padding:12px 14px}
+  .idea h4{margin:0 0 4px;font-size:15px}
+  .idea p{margin:0 0 8px;color:var(--dim);font-size:13.5px}
+  .idea .where{font-size:12.5px;color:var(--text)}
 </style>
 </head>
 <body>
@@ -112,7 +119,7 @@
 <nav>
   <a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
   <a href="#layout">Layout</a><a href="#components">Components</a><a href="#keys">Shortcuts</a>
-  <a href="#files">Where things live</a><a href="#future">Future layout</a>
+  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#identity">Identity ideas</a>
 </nav>
 
 <main>
@@ -327,6 +334,86 @@
 +--------------------------------+</div></div>
   </div>
   <p class="lead" style="margin-top:14px">Recommendation: B. It keeps the one-window feel, frees vertical space, and gives the planned mixer view a natural home as a third tab. C is more capable but adds permanent clutter.</p>
+</section>
+
+<section id="identity">
+  <h2>Visual identity ideas</h2>
+  <p class="lead">Five ways to make the look fit the name Loopcake without losing the flat, dark, minimal base. They can be mixed; the sketches are mock-ups, not the current UI. Suggested start: <b>1 + 3</b> (colour per track and sprinkle notes).</p>
+  <div class="ideas">
+
+    <div class="idea">
+      <svg viewBox="0 0 330 150" xmlns="http://www.w3.org/2000/svg">
+        <rect x="20" y="104" width="290" height="26" rx="6" fill="#f2a6c4"/>
+        <rect x="34" y="74" width="262" height="26" rx="6" fill="#ffd28a"/>
+        <rect x="48" y="44" width="234" height="26" rx="6" fill="#9be0c0"/>
+        <rect x="62" y="14" width="206" height="26" rx="6" fill="#a8c8ff"/>
+      </svg>
+      <div><h4>1 &middot; Layer cake</h4>
+      <p>Every track is a layer in its own soft pastel colour, stacked like a cake.</p>
+      <div class="where"><b>In the app:</b> a colour per track on the header edge, clips and notes; mixer strips tinted the same. <span class="tag now">small</span></div></div>
+    </div>
+
+    <div class="idea">
+      <svg viewBox="0 0 330 150" xmlns="http://www.w3.org/2000/svg">
+        <rect x="30" y="50" width="270" height="56" rx="10" fill="#2a3a4d" stroke="#5ab0ff"/>
+        <path d="M30 78c22-34 52-34 52 0s30 34 52 0 52-34 52 0 30 34 52 0 32-24 32 0" fill="none" stroke="#ffd28a" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="300" cy="78" r="9" fill="#ffb454"/>
+      </svg>
+      <div><h4>2 &middot; Frosting loop</h4>
+      <p>Loops are drawn as a glossy icing swirl instead of plain repeat marks.</p>
+      <div class="where"><b>In the app:</b> a rounded swirl at the right edge of a looped clip and on the loop range. <span class="tag next">medium</span></div></div>
+    </div>
+
+    <div class="idea">
+      <svg viewBox="0 0 330 150" xmlns="http://www.w3.org/2000/svg">
+        <rect x="30" y="30" width="26" height="9" rx="4.5" fill="#f2a6c4" transform="rotate(-8 43 34)"/>
+        <rect x="80" y="60" width="34" height="9" rx="4.5" fill="#ffd28a" transform="rotate(6 97 64)"/>
+        <rect x="130" y="90" width="22" height="9" rx="4.5" fill="#9be0c0"/>
+        <rect x="170" y="45" width="40" height="9" rx="4.5" fill="#a8c8ff" transform="rotate(-5 190 50)"/>
+        <rect x="225" y="75" width="28" height="9" rx="4.5" fill="#c79bff" transform="rotate(9 239 80)"/>
+        <rect x="268" y="35" width="24" height="9" rx="4.5" fill="#ff9d9d"/>
+        <rect x="60" y="112" width="30" height="9" rx="4.5" fill="#9be0c0"/>
+        <rect x="190" y="110" width="36" height="9" rx="4.5" fill="#ffd28a" transform="rotate(-6 208 114)"/>
+      </svg>
+      <div><h4>3 &middot; Sprinkles</h4>
+      <p>Notes become small rounded sprinkles, coloured by pitch; louder notes are slightly thicker.</p>
+      <div class="where"><b>In the app:</b> note colours in the timeline and piano roll follow a pitch palette. <span class="tag now">small</span></div></div>
+    </div>
+
+    <div class="idea">
+      <svg viewBox="0 0 330 150" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="165" cy="75" r="52" fill="#20242b" stroke="#3a3f48" stroke-width="3"/>
+        <circle cx="165" cy="75" r="44" fill="none" stroke="#ffb454" stroke-width="4" stroke-dasharray="190 400" transform="rotate(-90 165 75)"/>
+        <text x="165" y="72" text-anchor="middle" fill="#e6e8eb" font-size="20" font-family="Segoe UI" font-weight="bold">3</text>
+        <text x="165" y="92" text-anchor="middle" fill="#8b93a0" font-size="11" font-family="Segoe UI">bake</text>
+        <circle cx="90" cy="75" r="16" fill="#d9453f"/>
+      </svg>
+      <div><h4>4 &middot; Baking timer</h4>
+      <p>The transport reads like an oven timer: a round dial for the position, record as "bake", a warm glow while recording.</p>
+      <div class="where"><b>In the app:</b> round record button, count-in dial for 3-2-1, soft orange glow around the window edge while recording. <span class="tag next">medium</span></div></div>
+    </div>
+
+    <div class="idea">
+      <svg viewBox="0 0 330 150" xmlns="http://www.w3.org/2000/svg">
+        <g transform="translate(165 75)">
+          <path d="M0 0L0-56A56 56 0 0 1 39.6-39.6Z" fill="#a8c8ff"/>
+          <path d="M0 0L39.6-39.6A56 56 0 0 1 56 0Z" fill="#9be0c0"/>
+          <path d="M0 0L56 0A56 56 0 0 1 39.6 39.6Z" fill="#ffd28a"/>
+          <path d="M0 0L39.6 39.6A56 56 0 0 1 0 56Z" fill="#f2a6c4"/>
+          <path d="M0 0L0 56A56 56 0 0 1-39.6 39.6Z" fill="#2a2e35"/>
+          <path d="M0 0L-39.6 39.6A56 56 0 0 1-56 0Z" fill="#2a2e35"/>
+          <path d="M0 0L-56 0A56 56 0 0 1-39.6-39.6Z" fill="#2a2e35"/>
+          <path d="M0 0L-39.6-39.6A56 56 0 0 1 0-56Z" fill="#2a2e35"/>
+          <rect x="-3" y="-60" width="6" height="60" rx="3" fill="#ff9632"/>
+        </g>
+      </svg>
+      <div><h4>5 &middot; Cake slice loop</h4>
+      <p>A round overview of the loop seen from above: each slice is a bar, the playhead sweeps around.</p>
+      <div class="where"><b>In the app:</b> a small circular loop view next to the tempo, showing filled bars and the playhead. <span class="tag idea">idea</span></div></div>
+    </div>
+
+  </div>
+  <p class="lead" style="margin-top:14px">Recommendation: start with 1 and 3. They are cheap, they help readability with many tracks, and they keep the flat dark base. 4 is the most charming but changes the transport again; 2 and 5 are best added after the colour work.</p>
 </section>
 
 </main>
