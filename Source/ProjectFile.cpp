@@ -36,9 +36,9 @@ namespace ProjectFile
             }
             auto* t = new juce::DynamicObject();
             t->setProperty("name", juce::String(track.name));
-            t->setProperty("instrument", track.instrument == Instrument::drums ? "drums"
-                                         : track.instrument == Instrument::piano ? "piano"
-                                         : track.instrument == Instrument::vst ? "vst" : "synth");
+            t->setProperty("instrument", juce::String(instrumentLabel(track.instrument)).toLowerCase() == "drum machine" ? juce::String("drums")
+                                         : track.instrument == Instrument::vst ? juce::String("vst")
+                                         : juce::String(instrumentLabel(track.instrument)).toLowerCase());
             if (track.instrument == Instrument::vst)
             {
                 t->setProperty("vstId", juce::String(track.vstId));
@@ -106,9 +106,13 @@ namespace ProjectFile
                 Track track;
                 track.name = tv.getProperty("name", "Track " + juce::String((int) s.tracks.size() + 1)).toString().toStdString();
                 const auto instrumentName = tv.getProperty("instrument", "synth").toString();
-                track.instrument = instrumentName == "drums" ? Instrument::drums
-                                 : instrumentName == "piano" ? Instrument::piano
-                                 : instrumentName == "vst" ? Instrument::vst : Instrument::synth;
+                track.instrument = Instrument::synth;
+                for (int k = 0; k <= (int) Instrument::flute; ++k)
+                {
+                    const auto in = (Instrument) k;
+                    const juce::String key = in == Instrument::drums ? juce::String("drums") : juce::String(instrumentLabel(in)).toLowerCase();
+                    if (instrumentName == key) { track.instrument = in; break; }
+                }
                 track.vstId = tv.getProperty("vstId", "").toString().toStdString();
                 track.vstName = tv.getProperty("vstName", "").toString().toStdString();
                 track.vstState = tv.getProperty("vstState", "").toString().toStdString();

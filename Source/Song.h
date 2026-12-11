@@ -80,8 +80,13 @@ void forEachClipNote(const Clip& c, F&& f)
 {
     if (c.patternLength <= 0.0)
     {
+        // Notes outside the clip (after shrinking it) are kept in the data but are silent and not shown.
         for (const auto& n : c.notes)
-            f(c.start + n.start, n.length, n);
+        {
+            if (n.start < -1.0e-9 || n.start >= c.length - 1.0e-9)
+                continue;
+            f(c.start + n.start, std::min(n.length, c.length - n.start), n);
+        }
         return;
     }
     const int reps = (int) std::ceil(c.length / c.patternLength - 1.0e-9);
@@ -112,7 +117,40 @@ inline void bakeLoop(Clip& c)
     c.patternLength = 0.0;
 }
 
-enum class Instrument { synth, drums, piano, vst };   // vst = a hosted VST3 plugin (see Track::vstId)
+enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugin (see Track::vstId)
+                        bass, organ, pluck, strings, bell, lead,     // the extra built-in sounds (ToneEngine)
+                        subBass, acidBass, brass, sawLead, chip, warmPad, vibes, marimba, kalimba, harp, flute };
+
+inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
+
+inline const char* instrumentLabel(Instrument i)
+{
+    switch (i)
+    {
+        case Instrument::synth:   return "Synth";
+        case Instrument::drums:   return "Drum machine";
+        case Instrument::piano:   return "Piano";
+        case Instrument::vst:     return "VST3";
+        case Instrument::bass:    return "Bass";
+        case Instrument::organ:   return "Organ";
+        case Instrument::pluck:   return "Pluck";
+        case Instrument::strings: return "Strings";
+        case Instrument::bell:    return "Bell";
+        case Instrument::lead:    return "Lead";
+        case Instrument::subBass: return "Sub bass";
+        case Instrument::acidBass:return "Acid bass";
+        case Instrument::brass:   return "Brass";
+        case Instrument::sawLead: return "Saw lead";
+        case Instrument::chip:    return "Chip lead";
+        case Instrument::warmPad: return "Warm pad";
+        case Instrument::vibes:   return "Vibraphone";
+        case Instrument::marimba: return "Marimba";
+        case Instrument::kalimba: return "Kalimba";
+        case Instrument::harp:    return "Harp";
+        case Instrument::flute:   return "Flute";
+    }
+    return "Synth";
+}
 
 // Insert effects run in order on a track's sound, before its level and mute.
 enum class EffectType { none, delay, reverb, chorus, distortion, compressor, vst };

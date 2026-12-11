@@ -73,6 +73,8 @@ private:
     void layoutEffectsPopup();
     void toggleMixer();
     void confirmDeleteTrack(int track);
+    int defaultClipFor(int track) const;
+    void showNotesForTrack(int track);
     void openEffectPicker(int t, bool belowHeader = false);
     void addEffect(int t, EffectType type);
     void syncEffects();   // push every track's effect chain to the audio engine
@@ -188,6 +190,7 @@ private:
     bool fxOpen = false;            // the effects popup is showing
     bool fxJustOpened = false;
     MixerPanel mixer { song, sequencer };
+    std::vector<std::pair<int, float>> heldAtRecStart;   // keys already down when recording started (pitch, velocity)
     bool mixerOpen = false;
     CakeDial dial { song, sequencer };
     float meterLevels[maxTracks] {};
@@ -203,7 +206,7 @@ private:
     int armedTrack = 0;     // receives live MIDI; new recordings go here
     int recTrack = 0;
     FlatLook flatLook;   // must outlive the controls that use it
-    juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, countButton { "Count-in" }, quantizeButton { "Quantize" };
+    juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, quantizeButton { "Quantize" };
     // Menu bar at the top of the window (File / Edit / Track / Transport / View).
     struct AppMenu : public juce::MenuBarModel
     {

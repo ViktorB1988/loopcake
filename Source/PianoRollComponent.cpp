@@ -44,6 +44,20 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     equalButton.setTooltip("Give the selected notes (or all) the length of the earliest one  [L]");
     equalButton.onClick = [this] { equalizeLengths(); };
     addAndMakeVisible(equalButton);
+
+    gapButton.setWantsKeyboardFocus(false);
+    gapButton.setMouseClickGrabsKeyboardFocus(false);
+    gapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    gapButton.setColour(juce::TextButton::textColourOffId, text);
+    gapButton.setTooltip("Same gap (one snap step) between all notes, keeping their lengths  [G]");
+    gapButton.onClick = [this] { evenGaps(); };
+    addAndMakeVisible(gapButton);
+
+    closeGapToggle.setWantsKeyboardFocus(false);
+    closeGapToggle.setMouseClickGrabsKeyboardFocus(false);
+    closeGapToggle.setColour(juce::ToggleButton::textColourId, text);
+    closeGapToggle.setTooltip("When a note is deleted, move all later notes back so no gap remains");
+    addAndMakeVisible(closeGapToggle);
 }
 
 Clip* PianoRollComponent::clip()
@@ -82,8 +96,10 @@ void PianoRollComponent::setClip(int track, int index)
 
 void PianoRollComponent::resized()
 {
-    snapButton.setBounds(getWidth() - 96, 1, 90, rulerH - 2);
-    equalButton.setBounds(getWidth() - 206, 1, 104, rulerH - 2);
+    snapButton.setBounds(getWidth() - 96, 1, 90, toolH - 3);
+    equalButton.setBounds(getWidth() - 206, 1, 104, toolH - 3);
+    gapButton.setBounds(getWidth() - 306, 1, 94, toolH - 3);
+    closeGapToggle.setBounds(getWidth() - 406, 1, 96, toolH - 3);
 }
 
 void PianoRollComponent::clampView()
@@ -136,11 +152,14 @@ juce::Rectangle<float> PianoRollComponent::noteRect(const Note& n) const
     return { xOf(n.start), yOf(n.pitch) + 1.0f, juce::jmax(3.0f, (float) (n.length * ppb())), (float) rowH - 2.0f };
 }
 
+// Notes cut off by shrinking the clip are kept but not shown or editable until the clip is longer again.
+static bool outsideClip(const Note& n, const Clip& c) { return n.start < -1.0e-9 || n.start >= c.length - 1.0e-9; }
+
 int PianoRollComponent::hitNote(float x, float y) const
 {
     if (auto* c = clip())
         for (int i = (int) c->notes.size(); --i >= 0;)
-            if (noteRect(c->notes[(size_t) i]).contains(x, y))
+            if (!outsideClip(c->notes[(size_t) i], *c) && noteRect(c->notes[(size_t) i]).contains(x, y))
                 return i;
     return -1;
 }
@@ -184,10 +203,18 @@ void PianoRollComponent::paint(juce::Graphics& g)
             g.drawVerticalLine((int) xOf(b), (float) rulerH, (float) h);
         }
 
+        // Song bars: a clip often starts between beats (recording starts at the position line),
+        // so the bar lines are placed by song position, not by the clip's own grid.
+        g.setColour(gridBar);
+        for (double B = std::ceil((c->start - 1e-9) / 4.0) * 4.0; B <= c->start + c->length + 1e-9; B += 4.0)
+            g.drawVerticalLine((int) xOf(B - c->start), (float) rulerH, (float) h);
+
         // Notes
         for (int i = 0; i < (int) c->notes.size(); ++i)
         {
             const auto& note = c->notes[(size_t) i];
+            if (outsideClip(note, *c))
+                continue;
             const auto r = noteRect(note);
             const bool sel = selection.count(i) > 0;
             const double head = sequencer.getPositionBeats() - c->start;
@@ -220,18 +247,22 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
     // Ruler
     {
+    const int rh = rulerH - toolH;
     juce::Graphics::ScopedSaveState rulerState(g);
-    g.reduceClipRegion(keyW, 0, w - keyW, rulerH);
     g.setColour(bg);
-    g.fillRect(keyW, 0, w - keyW, rulerH);
+    g.fillRect(keyW, 0, w - keyW, rulerH);                    // toolbar strip + ruler background
+    g.reduceClipRegion(keyW, toolH, w - keyW, rulerH - toolH);
+    g.addTransform(juce::AffineTransform::translation(0.0f, (float) toolH));
     g.setFont(12.0f);
-    for (double b = 0.0; b <= c->length + 1e-9; b += 1.0)
+    // Ruler marks and bar numbers follow the song position (whole beats and bars), not the clip's start.
+    for (double B = std::ceil(c->start - 1e-9); B <= c->start + c->length + 1e-9; B += 1.0)
     {
-        const bool bar = std::fmod(c->start + b, 4.0) < 1e-9;
-        g.setColour(bar ? dim : gridBeat);
-        g.drawVerticalLine((int) xOf(b), bar ? 2.0f : (float) rulerH - 6.0f, (float) rulerH);
+        const bool bar = std::fmod(B, 4.0) < 1e-9;
+        const float x = xOf(B - c->start);
+        g.setColour(bar ? dim : gridBeat.brighter(0.4f));
+        g.drawVerticalLine((int) x, bar ? 2.0f : (float) rh - 7.0f, (float) rh);
         if (bar)
-            g.drawText(juce::String((int) ((c->start + b) / 4.0) + 1), (int) xOf(b) + 4, 2, 40, 16, juce::Justification::left);
+            g.drawText(juce::String((int) std::round(B / 4.0) + 1), (int) x + 4, 2, 40, 16, juce::Justification::left);
     }
     (void) scale;
 
@@ -242,7 +273,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         {
             const float px = xOf(head);
             g.setColour(play);
-            g.drawVerticalLine((int) px, 0.0f, (float) rulerH);
+            g.drawVerticalLine((int) px, 0.0f, (float) rh);
             juce::Path tri;
             tri.addTriangle(px - 5.0f, 0.0f, px + 5.0f, 0.0f, px, 7.0f);
             g.fillPath(tri);
@@ -279,6 +310,46 @@ void PianoRollComponent::paint(juce::Graphics& g)
     }
     g.setColour(gridBar.withAlpha(0.6f));
     g.drawVerticalLine(keyW - 1, (float) rulerH, (float) h);
+}
+
+bool PianoRollComponent::onNoteEnd(const Note& n, float x) const
+{
+    const auto r = noteRect(n);
+    const float grab = juce::jlimit(4.0f, 10.0f, r.getWidth() * 0.35f);   // also works on short notes
+    return x >= r.getRight() - grab;
+}
+
+void PianoRollComponent::mouseMove(const juce::MouseEvent& e)
+{
+    const int hit = e.x >= keyW && e.y >= rulerH ? hitNote((float) e.x, (float) e.y) : -1;
+    if (hit >= 0 && onNoteEnd(clip()->notes[(size_t) hit], (float) e.x))
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);   // drag to change the note's length
+    else
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
+void PianoRollComponent::nudgeLengths(int direction)
+{
+    auto* c = clip();
+    if (c == nullptr)
+        return;
+    const double s = snap();
+    bool any = false;
+    for (int i = 0; i < (int) c->notes.size(); ++i)
+    {
+        if (!selection.empty() && !selection.count(i))
+            continue;
+        auto& n = c->notes[(size_t) i];
+        if (n.start < -1.0e-9 || n.start >= c->length - 1.0e-9)
+            continue;
+        n.length = juce::jmax(s, n.length + direction * s);
+        any = true;
+    }
+    if (any)
+    {
+        finishEdit();
+        repaint();
+    }
 }
 
 void PianoRollComponent::seekToX(float x)
@@ -351,8 +422,7 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
         for (int i : selection)
             original.emplace_back(i, c->notes[(size_t) i]);
 
-        const auto r = noteRect(c->notes[(size_t) hit]);
-        drag = (r.getWidth() > 14.0f && e.x > r.getRight() - 6.0f) ? Drag::resize : Drag::move;
+        drag = onNoteEnd(c->notes[(size_t) hit], (float) e.x) ? Drag::resize : Drag::move;
         downBeat = beatAt((float) e.x);
         downPitch = lastPitch = pitchAt((float) e.y);
         if (drag == Drag::move)
@@ -429,7 +499,7 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
         if (!e.mods.isShiftDown())
             selection.clear();
         for (int i = 0; i < (int) c->notes.size(); ++i)
-            if (noteRect(c->notes[(size_t) i]).intersects(rr))
+            if (!outsideClip(c->notes[(size_t) i], *c) && noteRect(c->notes[(size_t) i]).intersects(rr))
                 selection.insert(i);
     }
     repaint();
@@ -457,7 +527,7 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& e)
     const int hit = hitNote((float) e.x, (float) e.y);
     if (hit >= 0)
     {
-        c->notes.erase(c->notes.begin() + hit);
+        removeNotes({ hit });
         selection.clear();
     }
     else
@@ -508,19 +578,80 @@ void PianoRollComponent::finishEdit()
     {
         double end = 0.0;
         for (auto& n : c->notes)
-            end = juce::jmax(end, n.start + n.length);
+            if (n.start >= -1.0e-9 && n.start < c->length - 1.0e-9)   // notes hidden outside the clip do not grow it
+                end = juce::jmax(end, n.start + n.length);
         c->length = juce::jmax(c->length, std::ceil(end / 4.0) * 4.0);   // clips grow in whole bars
     }
     if (onChanged)
         onChanged();
 }
 
+void PianoRollComponent::removeNotes(std::vector<int> indices)
+{
+    auto* c = clip();
+    if (c == nullptr) return;
+    std::sort(indices.begin(), indices.end());
+    std::vector<Note> removed;
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it)
+    {
+        removed.push_back(c->notes[(size_t) *it]);
+        c->notes.erase(c->notes.begin() + *it);
+    }
+    if (closeGapToggle.getToggleState())
+    {
+        closeGapsAfter(removed);
+        return;
+    }
+    if (askedAboutGap)
+        return;
+    askedAboutGap = true;
+    juce::MessageManager::callAsync([this, removed]
+    {
+        juce::Component::SafePointer<PianoRollComponent> safe(this);
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                                         .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                         .withTitle("Close the gap?")
+                                         .withMessage("Move later notes back?\nAlways: tick \"Close gap\" above.")
+                                         .withButton("Yes")
+                                         .withButton("No"),
+                                     [safe, removed](int result)
+                                     {
+                                         if (safe == nullptr || result != 1)
+                                             return;
+                                         safe->closeGapToggle.setToggleState(true, juce::dontSendNotification);   // Yes also switches the setting on
+                                         safe->closeGapsAfter(removed);
+                                         safe->finishEdit();
+                                         safe->repaint();
+                                     });
+    });
+}
+
+void PianoRollComponent::closeGapsAfter(std::vector<Note> removed)
+{
+    auto* c = clip();
+    if (c == nullptr) return;
+    std::sort(removed.begin(), removed.end(), [](const Note& a, const Note& b) { return a.start > b.start; });
+    for (const auto& d : removed)
+    {
+        // Later notes move back by the deleted note's length plus the pause up to the next note.
+        double next = 1.0e18;
+        for (const auto& n : c->notes)
+            if (n.start >= d.start + d.length - 1.0e-6)
+                next = juce::jmin(next, n.start);
+        if (next > 1.0e17)
+            continue;
+        const double shift = next - d.start;
+        for (auto& n : c->notes)
+            if (n.start >= d.start + d.length - 1.0e-6)
+                n.start = juce::jmax(d.start, n.start - shift);
+    }
+}
+
 void PianoRollComponent::deleteSelected()
 {
     auto* c = clip();
     if (c == nullptr) return;
-    for (auto it = selection.rbegin(); it != selection.rend(); ++it)
-        c->notes.erase(c->notes.begin() + *it);
+    removeNotes(std::vector<int>(selection.begin(), selection.end()));
     selection.clear();
     finishEdit();
     repaint();
@@ -539,6 +670,80 @@ void PianoRollComponent::quantize()
         n.start = juce::jmax(0.0, std::round(n.start / s) * s);
         n.length = juce::jmax(s, std::round(n.length / s) * s);
     }
+    finishEdit();
+    repaint();
+}
+
+// Keeps the first note (or chord) where it is and every note's length; each following note or chord
+// starts exactly one snap step after the previous one has ended. Notes that start together stay together.
+void PianoRollComponent::evenGaps()
+{
+    auto* c = clip();
+    if (c == nullptr || c->notes.empty())
+        return;
+
+    std::vector<int> order;
+    for (int i = 0; i < (int) c->notes.size(); ++i)
+        if (selection.empty() || selection.count(i))
+            order.push_back(i);
+    if (order.size() < 2)
+        return;
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return c->notes[(size_t) a].start < c->notes[(size_t) b].start; });
+
+    const double gap = snap();
+    auto notes = c->notes;   // work on a copy so nothing changes if it does not fit
+    double prevEnd = 0.0, maxEnd = 0.0;
+    size_t k = 0;
+    bool first = true;
+    while (k < order.size())
+    {
+        const double groupStart = notes[(size_t) order[k]].start;
+        size_t j = k;
+        double groupEnd = 0.0;
+        const double newStart = first ? groupStart : prevEnd + gap;
+        while (j < order.size() && std::abs(notes[(size_t) order[j]].start - groupStart) < 1.0e-6)
+        {
+            auto& n = notes[(size_t) order[j]];
+            n.start = newStart + (n.start - groupStart);
+            groupEnd = std::max(groupEnd, n.start + n.length);
+            ++j;
+        }
+        prevEnd = groupEnd;
+        maxEnd = std::max(maxEnd, groupEnd);
+        first = false;
+        k = j;
+    }
+
+    // Make room: grow the clip to whole bars if the notes now run past its end (but not into the next clip).
+    const bool looped = c->patternLength > 0.0;
+    double limit = looped ? c->patternLength : c->length;
+    double newLength = c->length;
+    if (maxEnd > limit + 1.0e-9)
+    {
+        if (looped)
+        {
+            limit = -1.0;
+        }
+        else
+        {
+            const double wantedEnd = c->start + std::ceil(maxEnd / 4.0) * 4.0;
+            double s0 = c->start, e0 = wantedEnd;
+            clampClipExtent(song.tracks[(size_t) trackIndex].clips, clipIndex, s0, e0);
+            newLength = e0 - c->start;
+            if (newLength < maxEnd - 1.0e-9)
+                limit = -1.0;
+        }
+        if (limit < 0.0)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Even gaps",
+                                                   "There is not enough room: with these gaps the notes would run past the end of the clip. Make the clip longer (or the snap step smaller) and try again.");
+            return;
+        }
+    }
+
+    c->notes = std::move(notes);
+    c->length = newLength;
+    selection.clear();
     finishEdit();
     repaint();
 }
@@ -586,6 +791,16 @@ bool PianoRollComponent::handleKey(const juce::KeyPress& k)
     if (ch == 'l' || ch == 'L')
     {
         equalizeLengths();
+        return true;
+    }
+    if (ch == '[' || ch == ']')
+    {
+        nudgeLengths(ch == ']' ? 1 : -1);
+        return true;
+    }
+    if (ch == 'g' || ch == 'G')
+    {
+        evenGaps();
         return true;
     }
     if (ch == 'q' || ch == 'Q')

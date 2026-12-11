@@ -50,7 +50,7 @@ MainComponent::MainComponent()
 
     playButton.setComponentID("play");
     recButton.setComponentID("rec");
-    for (auto* b : { &playButton, &recButton, &clickButton, &countButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton })
     {
         b->setLookAndFeel(&flatLook);
         b->setWantsKeyboardFocus(false);
@@ -63,12 +63,10 @@ MainComponent::MainComponent()
     playButton.onClick  = [this] { togglePlay(); };
     recButton.onClick   = [this] { toggleRecord(); };
     clickButton.onClick = [this] { sequencer.setMetronome(!sequencer.isMetronomeOn()); };
-    countButton.onClick = [this] { countIn = !countIn; };
     quantizeButton.onClick = [this] { quantizeRec = !quantizeRec; updateQuantizeButton(); };
     quantizeButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     quantizeButton.setTooltip("Snap recorded notes to the grid (grid: Transport menu)");
     updateQuantizeButton();
-    countButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     recButton.setColour(juce::TextButton::buttonOnColourId, recRed);
     clickButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     playButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
@@ -126,11 +124,13 @@ MainComponent::MainComponent()
             clickRollClip  = pianoRollOpen ? pianoRoll.getClip()  : -1;
         }
         lastSelectMs = now;
-        tabs.notesEnabled = clip >= 0 || pianoRollOpen;
+        tabs.notesEnabled = clip >= 0 || pianoRollOpen || defaultClipFor(t) >= 0;
         tabs.repaint();
         setArmedTrack(t);
         if (pianoRollOpen && clip >= 0)
             pianoRoll.setClip(t, clip);
+        else if (pianoRollOpen)
+            showNotesForTrack(t);   // a track was selected: its notes fill the Notes area right away
     };
     timeline.onSetMute = [this](int t, bool mute)
     {
@@ -316,7 +316,7 @@ MainComponent::~MainComponent()
     deviceManager.removeChangeListener(&audioSaver);
     stopTimer();
     closePluginWindows();
-    for (auto* b : { &playButton, &recButton, &clickButton, &countButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton })
         b->setLookAndFeel(nullptr);
     bpmSlider.setLookAndFeel(nullptr);
     menuBar.setLookAndFeel(nullptr);
@@ -973,7 +973,7 @@ bool MainComponent::renderWavFile(const juce::File& f)
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), bottomH })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, bottomH })
         v << x << ",";
     return v;
 }
@@ -988,6 +988,7 @@ void MainComponent::loadSettings()
         quantizeRec = xml->getBoolAttribute("quantizeRec", false);
         quantizeIndex = juce::jlimit(0, 3, xml->getIntAttribute("quantizeGrid", 2));
         pianoRoll.setSnapIndex(xml->getIntAttribute("pianoSnap", 2));
+        pianoRoll.setCloseGap(xml->getBoolAttribute("closeGap", false));
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
         updateQuantizeButton();
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
@@ -1009,6 +1010,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("quantizeRec", quantizeRec);
     xml.setAttribute("quantizeGrid", quantizeIndex);
     xml.setAttribute("pianoSnap", pianoRoll.getSnapIndex());
+    xml.setAttribute("closeGap", pianoRoll.getCloseGap());
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("bottomHeight", bottomH);
     const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
@@ -1248,6 +1250,10 @@ void MainComponent::startRecording()
 
     recTrack = armedTrack;
     recStartBeat = sequencer.getPositionBeats();
+    heldAtRecStart.clear();   // a key that is already down when recording starts is recorded from the start
+    for (int p = 0; p < 128; ++p)
+        if (sequencer.isNoteHeld(p))
+            heldAtRecStart.emplace_back(p, sequencer.lastVelocity(p) > 0.0f ? sequencer.lastVelocity(p) : 0.8f);
     if (countIn && !sequencer.isPlaying())
     {
         sequencer.setCountInEnd(recStartBeat);                     // three clicks, then recording
@@ -1281,13 +1287,20 @@ std::vector<Note> MainComponent::collectRecordedNotes(double endBeat) const
     struct Held { double start; float velocity; };
     std::map<int, Held> held;
     std::vector<Note> notes;
+    for (auto& [pitch, vel] : heldAtRecStart)
+        held[pitch] = { recStartBeat, vel };
 
     for (auto& e : recBuffer)
     {
         const juce::MidiMessage m(e.data, 3);
         const double beat = (double) e.samplePos / spb;
         if (beat < recStartBeat)
-            continue;   // count-in
+        {
+            // During the count-in: a key that is let go is not part of the take; one pressed now and still held starts at the take's start.
+            if (m.isNoteOn())       held[m.getNoteNumber()] = { recStartBeat, m.getFloatVelocity() };
+            else if (m.isNoteOff()) held.erase(m.getNoteNumber());
+            continue;
+        }
 
         if (m.isNoteOn())
         {
@@ -1341,7 +1354,7 @@ void MainComponent::finalizeRecording()
 
         Clip clip;
         clip.start = juce::jmin(recStartBeat, first);                     // the clip begins exactly where recording was started
-        clip.length = juce::jmax(4.0, std::ceil((last - clip.start) / 4.0) * 4.0);
+        clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // the clip ends exactly where recording was stopped
         for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
 
         auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
@@ -1350,7 +1363,7 @@ void MainComponent::finalizeRecording()
         publishSong();
     }
 
-    sequencer.setPositionBeats(recStartBeat);   // back to where the take started, ready to listen
+    // The position line stays where recording ended.
 }
 
 void MainComponent::seek(double beat)
@@ -1361,9 +1374,15 @@ void MainComponent::seek(double beat)
 
 void MainComponent::openPianoRoll()
 {
-    const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
+    int t = timeline.selectedClipTrack, i = timeline.selectedClip;
     if (t < 0 || t >= (int) song.tracks.size() || i < 0 || i >= (int) song.tracks[(size_t) t].clips.size())
-        return;
+    {
+        // Only a track is selected: open the notes of its clip under (or next to) the position line.
+        t = armedTrack;
+        i = defaultClipFor(t);
+        if (i < 0)
+            return;
+    }
     pianoRoll.setClip(t, i);
     fxOpen = false;                 // one panel at a time: the tabs switch between them
     fxPanel.setVisible(false);
@@ -1431,6 +1450,45 @@ void MainComponent::setArmedTrack(int t)
         return;
     armedTrack = t;
     syncEngines();
+    showNotesForTrack(t);
+}
+
+// The clip of a track that the Notes area shows when only the track is selected:
+// the one under the position line, else the next one after it, else the last one.
+int MainComponent::defaultClipFor(int t) const
+{
+    if (t < 0 || t >= (int) song.tracks.size())
+        return -1;
+    const auto& clips = song.tracks[(size_t) t].clips;
+    if (clips.empty())
+        return -1;
+    const double head = sequencer.getPositionBeats();
+    int best = -1;
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        const auto& c = clips[(size_t) i];
+        if (head >= c.start && head < c.start + c.length)
+            return i;
+        if (c.start >= head && (best < 0 || c.start < clips[(size_t) best].start))
+            best = i;
+    }
+    if (best >= 0)
+        return best;
+    best = 0;
+    for (int i = 1; i < (int) clips.size(); ++i)
+        if (clips[(size_t) i].start > clips[(size_t) best].start)
+            best = i;
+    return best;
+}
+
+void MainComponent::showNotesForTrack(int t)
+{
+    if (!pianoRollOpen || t < 0 || t >= (int) song.tracks.size())
+        return;
+    if (pianoRoll.getTrack() == t && pianoRoll.getClip() >= 0 && pianoRoll.getClip() < (int) song.tracks[(size_t) t].clips.size())
+        return;   // already showing a clip of this track
+    // Only the Notes area changes; the track stays "selected" (Del still means delete the track, not a clip).
+    pianoRoll.setClip(t, defaultClipFor(t));
 }
 
 void MainComponent::setTrackInstrument(int t, Instrument instrument)
@@ -1449,6 +1507,16 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         case Instrument::drums: tr.cutoff = 1.0f;  tr.resonance = 0.5f; break;   // tone open / normal decay
         case Instrument::piano: tr.cutoff = 0.5f;  tr.resonance = 0.5f; break;   // tone / decay
         case Instrument::vst:   break;
+        case Instrument::bass:    tr.cutoff = 0.45f; tr.resonance = 0.4f; break;   // tone / decay
+        case Instrument::organ:   tr.cutoff = 0.6f;  tr.resonance = 0.5f; break;
+        case Instrument::pluck:   tr.cutoff = 0.7f;  tr.resonance = 0.6f; break;
+        case Instrument::strings: tr.cutoff = 0.6f;  tr.resonance = 0.5f; break;
+        case Instrument::bell:    tr.cutoff = 0.5f;  tr.resonance = 0.5f; break;
+        case Instrument::lead:    tr.cutoff = 0.7f;  tr.resonance = 0.3f; break;
+        case Instrument::subBass: case Instrument::acidBass: case Instrument::brass: case Instrument::sawLead:
+        case Instrument::chip:    case Instrument::warmPad:  case Instrument::vibes: case Instrument::marimba:
+        case Instrument::kalimba: case Instrument::harp:     case Instrument::flute:
+            tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
     }
     syncEngines();
     recordEdit();
@@ -1461,14 +1529,31 @@ void MainComponent::openInstrumentPicker(int t)
     setArmedTrack(t);
 
     std::vector<InstrumentPicker::Item> items = {
-        { "Synth",        "Subtractive: saw oscillator, low-pass filter",  "synth subtractive saw lead pad bass filter",  (int) Instrument::synth },
-        { "Piano",        "Electric piano, FM style",                       "piano keys electric ep rhodes tine",          (int) Instrument::piano },
-        { "Drum machine", "16 synthesized pads, notes C1 and up",           "drum drums kit beat percussion kick snare",   (int) Instrument::drums },
+        { "Synth", "Subtractive: saw oscillator, low-pass filter", "synth subtractive saw filter", (int) Instrument::synth, "Classic" },
+        { "Piano", "Electric piano, FM style", "piano keys electric ep rhodes tine", (int) Instrument::piano, "Classic" },
+        { "Drum machine", "16 synthesized pads, notes C1 and up", "drum drums kit beat percussion kick snare", (int) Instrument::drums, "Classic" },
+        { "Organ", "Drawbar organ: sustained, no decay", "organ drawbar hammond church keys", (int) Instrument::organ, "Keys" },
+        { "Bass", "Punchy saw plus sub-octave, low-pass filtered", "bass sub low 808 bassline", (int) Instrument::bass, "Bass" },
+        { "Sub bass", "Pure low sine, very deep", "sub bass sine deep low 808", (int) Instrument::subBass, "Bass" },
+        { "Acid bass", "Resonant saw with a filter sweep on every note", "acid bass 303 resonant squelch sweep", (int) Instrument::acidBass, "Bass" },
+        { "Lead", "Square lead with pulse-width movement", "lead square pulse melody solo", (int) Instrument::lead, "Leads and winds" },
+        { "Saw lead", "Two detuned saws with vibrato", "saw lead supersaw detuned trance solo", (int) Instrument::sawLead, "Leads and winds" },
+        { "Chip lead", "25 % pulse wave, 8-bit game sound", "chip chiptune 8-bit game pulse square", (int) Instrument::chip, "Leads and winds" },
+        { "Brass", "Saw section whose filter opens after the attack", "brass trumpet horn section stab", (int) Instrument::brass, "Leads and winds" },
+        { "Flute", "Soft sine with breath noise and vibrato", "flute wind breath recorder woodwind", (int) Instrument::flute, "Leads and winds" },
+        { "Strings", "Warm detuned pad with a slow attack", "strings pad ensemble warm ambient orchestra", (int) Instrument::strings, "Pads and strings" },
+        { "Warm pad", "Slow, dark and wide pad", "pad warm ambient soft atmosphere", (int) Instrument::warmPad, "Pads and strings" },
+        { "Pluck", "Plucked string (Karplus-Strong)", "pluck guitar string acoustic karplus", (int) Instrument::pluck, "Plucked and mallets" },
+        { "Harp", "Bright, long ringing string", "harp string pluck ring", (int) Instrument::harp, "Plucked and mallets" },
+        { "Bell", "FM bell, rings and fades", "bell chime glockenspiel fm", (int) Instrument::bell, "Plucked and mallets" },
+        { "Vibraphone", "Soft mallet tone with tremolo", "vibraphone vibes mallet tremolo jazz", (int) Instrument::vibes, "Plucked and mallets" },
+        { "Marimba", "Short, woody mallet", "marimba xylophone mallet wood", (int) Instrument::marimba, "Plucked and mallets" },
+        { "Kalimba", "Plinky thumb piano", "kalimba thumb piano mbira pluck", (int) Instrument::kalimba, "Plucked and mallets" },
     };
     const auto vsts = pluginHost.instruments();
     for (size_t k = 0; k < vsts.size(); ++k)
         items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
-                          vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k });
+                          vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k, "VST3 plugins" });
     // Drop down directly beneath the track's instrument name.
     const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
     picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
@@ -1847,16 +1932,10 @@ void MainComponent::trimClip(int t, int i, double newStart, double newEnd)
     }
 
     // Notes keep their place on the timeline; those cut off by the new edges are removed, the last one is shortened.
-    std::vector<Note> kept;
-    for (auto n : clip.notes)
-    {
+    // Nothing is deleted: notes outside the new extent stay in the clip (silent and hidden) and come back
+    // when the clip is made longer again.
+    for (auto& n : clip.notes)
         n.start -= delta;
-        if (n.start < -1.0e-9 || n.start >= newLength - 1.0e-9)
-            continue;
-        n.length = juce::jmin(n.length, newLength - n.start);
-        kept.push_back(n);
-    }
-    clip.notes = std::move(kept);
     clip.start = newStart;
     clip.length = newLength;
 
@@ -2007,8 +2086,14 @@ void MainComponent::addTrack()
 
 void MainComponent::confirmDeleteTrack(int t)
 {
-    if (tracksLocked() || song.tracks.size() <= 1 || t < 0 || t >= (int) song.tracks.size())
+    if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
         return;
+    if (song.tracks.size() <= 1)
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Delete track",
+                                               "A project needs at least one track, so the last track cannot be deleted. Add another track first (T).");
+        return;
+    }
     const auto& tr = song.tracks[(size_t) t];
     juce::AlertWindow::showOkCancelBox(
         juce::MessageBoxIconType::QuestionIcon, "Delete track",
@@ -2152,7 +2237,6 @@ void MainComponent::timerCallback()
         playButton.setToggleState(playing && !recording, juce::dontSendNotification);
     recButton.setToggleState(recording, juce::dontSendNotification);
     clickButton.setToggleState(sequencer.isMetronomeOn(), juce::dontSendNotification);
-    countButton.setToggleState(countIn, juce::dontSendNotification);
     quantizeButton.setToggleState(quantizeRec, juce::dontSendNotification);
     bpmSlider.setEnabled(!playing && !finalizePending);
 
@@ -2165,17 +2249,19 @@ void MainComponent::timerCallback()
 
     // Show the take as it is being played (notes still held grow up to the playhead).
     timeline.countdown = (recording && beat < recStartBeat) ? juce::jlimit(1, 3, (int) std::ceil(recStartBeat - beat - 1.0e-9)) : 0;
-    timeline.showLive = recording;
-    if (recording)
+    // After stopping, the take stays visible until it has been turned into a clip (no flicker in between).
+    timeline.showLive = recording || finalizePending;
+    if (recording || finalizePending)
     {
         timeline.liveStart = recStartBeat;
-        timeline.liveNotes = collectRecordedNotes(beat);
+        timeline.liveNotes = collectRecordedNotes(recording ? beat : recEndBeat);
     }
     else
     {
         timeline.liveNotes.clear();
     }
 
+    timeline.trackHeldNotes();
     timeline.followPlayhead();
     timeline.repaint();
     dial.repaint();
@@ -2193,13 +2279,13 @@ void MainComponent::resized()
     dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
 
     // Transport in the middle, tempo and position on the right.
-    const int transportW = 44 + 8 + 44 + 16 + 92 + 8 + 80 + 8 + 84;
+    const int transportW = 44 + 8 + 44 + 16 + 92;
     auto transport = bar.withSizeKeepingCentre(transportW, bar.getHeight());
     playButton.setBounds(transport.removeFromLeft(44));  transport.removeFromLeft(8);
     recButton.setBounds(transport.removeFromLeft(44));   transport.removeFromLeft(16);
-    clickButton.setBounds(transport.removeFromLeft(92)); transport.removeFromLeft(8);
-    countButton.setBounds(transport.removeFromLeft(80)); transport.removeFromLeft(8);
-    quantizeButton.setBounds(transport);
+    clickButton.setBounds(transport.removeFromLeft(92));
+    quantizeButton.setBounds(bar.removeFromRight(96));   // far right
+    bar.removeFromRight(16);
 
     positionLabel.setBounds(bar.removeFromRight(86));
     bar.removeFromRight(8);
@@ -2216,7 +2302,7 @@ void MainComponent::resized()
         auto stripArea = r.removeFromBottom(BottomTabs::height);
         auto panel = bottomOpen ? whole.removeFromBottom(bottomH) : stripArea;
         tabs.active = mixerOpen ? 1 : pianoRollOpen ? 0 : -1;
-        tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen;
+        tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen || defaultClipFor(armedTrack) >= 0;
         tabs.setBounds(panel.removeFromTop(BottomTabs::height));
         tabs.repaint();
         pianoRoll.setBounds(panel);
@@ -2264,6 +2350,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(51, "Scan for VST3 plugins (new ones)");
             m.addItem(52, "Full rescan of VST3 plugins");
             m.addItem(50, "MIDI learn...");
+            m.addItem(34, "Count-in before recording", true, o.countIn);
             m.addSeparator();
             m.addItem(6, "Export MIDI file...");
             m.addItem(7, "Export WAV (audio)...");
@@ -2300,7 +2387,6 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(36, "Show position line\tJ");
             m.addSeparator();
             m.addItem(33, "Metronome click\tM", true, o.sequencer.isMetronomeOn());
-            m.addItem(34, "Count-in before recording", true, o.countIn);
             m.addItem(37, "Quantize while recording", true, o.quantizeRec);
             {
                 juce::PopupMenu grid;

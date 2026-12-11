@@ -1,4 +1,5 @@
 #include "InstrumentPicker.h"
+#include <algorithm>
 
 namespace
 {
@@ -23,8 +24,8 @@ InstrumentPicker::InstrumentPicker()
     {
         if (k == juce::KeyPress::escapeKey)  { close(); return true; }
         if (k == juce::KeyPress::returnKey)  { choose(highlight); return true; }
-        if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); repaint(); return true; }
-        if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); repaint(); return true; }
+        if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
+        if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
         return false;
     };
     addAndMakeVisible(editor);
@@ -42,6 +43,7 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
     for (int i = 0; i < (int) shown.size(); ++i)
         if (items[(size_t) shown[(size_t) i]].id == currentId)
             highlight = i;   // start on the current choice
+    ensureHighlightVisible();
     setVisible(true);
     toFront(false);
     editor.grabKeyboardFocus();
@@ -63,15 +65,84 @@ void InstrumentPicker::refilter()
     shown.clear();
     for (int i = 0; i < (int) items.size(); ++i)
     {
-        const auto hay = (items[(size_t) i].name + " " + items[(size_t) i].keywords).toLowerCase();
+        const auto hay = (items[(size_t) i].name + " " + items[(size_t) i].keywords + " " + items[(size_t) i].group).toLowerCase();
         bool all = true;
         for (auto& w : words)
             if (!hay.contains(w)) { all = false; break; }
         if (all)
             shown.push_back(i);
     }
+
+    // Keep the groups together, in the order they first appear.
+    std::vector<juce::String> order;
+    for (int i : shown)
+        if (std::find(order.begin(), order.end(), items[(size_t) i].group) == order.end())
+            order.push_back(items[(size_t) i].group);
+    std::stable_sort(shown.begin(), shown.end(), [&](int a, int b)
+    {
+        const auto ia = std::find(order.begin(), order.end(), items[(size_t) a].group) - order.begin();
+        const auto ib = std::find(order.begin(), order.end(), items[(size_t) b].group) - order.begin();
+        return ia < ib;
+    });
+
     highlight = 0;
-    setSize(getWidth(), headerH + juce::jmax(1, (int) shown.size()) * rowH + 10);
+    scrollY = 0;
+    layoutLines();
+    int maxH = maxHeight;
+    if (auto* p = getParentComponent())
+        maxH = juce::jmin(maxHeight, juce::jmax(200, p->getHeight() - 16));
+    setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, contentH) + 10));
+    if (auto* p = getParentComponent())   // stay inside the window
+        setTopLeftPosition(getX(), juce::jlimit(0, juce::jmax(0, p->getHeight() - getHeight()), getY()));
+    repaint();
+}
+
+void InstrumentPicker::layoutLines()
+{
+    lines.clear();
+    int y = 0;
+    juce::String lastGroup = "\x01";
+    for (int i = 0; i < (int) shown.size(); ++i)
+    {
+        const auto& g = items[(size_t) shown[(size_t) i]].group;
+        if (g.isNotEmpty() && g != lastGroup)
+        {
+            lines.push_back({ -1, y, groupH, g });
+            y += groupH;
+        }
+        lastGroup = g;
+        lines.push_back({ i, y, rowH, {} });
+        y += rowH;
+    }
+    contentH = y;
+}
+
+int InstrumentPicker::rowAt(int y) const
+{
+    const int yy = y - headerH + scrollY;
+    for (auto& l : lines)
+        if (l.item >= 0 && yy >= l.y && yy < l.y + l.h)
+            return l.item;
+    return -1;
+}
+
+void InstrumentPicker::ensureHighlightVisible()
+{
+    for (auto& l : lines)
+        if (l.item == highlight)
+        {
+            // include the heading above the first entry of a group
+            const int top = l.y > 0 ? l.y - 0 : 0;
+            if (top < scrollY) scrollY = top;
+            if (l.y + l.h > scrollY + listHeight()) scrollY = l.y + l.h - listHeight();
+            if (highlight == 0) scrollY = 0;
+        }
+    scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
+}
+
+void InstrumentPicker::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY - (int) (w.deltaY * 220.0f));
     repaint();
 }
 
@@ -94,7 +165,7 @@ void InstrumentPicker::resized()
 void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 {
     const int row = rowAt(e.y);
-    if (e.y >= headerH && row >= 0 && row < (int) shown.size() && row != highlight)
+    if (e.y >= headerH && row >= 0 && row != highlight)
     {
         highlight = row;
         repaint();
@@ -124,11 +195,23 @@ void InstrumentPicker::paint(juce::Graphics& g)
         return;
     }
 
-    for (int i = 0; i < (int) shown.size(); ++i)
+    juce::Graphics::ScopedSaveState state(g);
+    g.reduceClipRegion(0, headerH, getWidth(), getHeight() - headerH - 6);
+    for (auto& l : lines)
     {
-        const auto& item = items[(size_t) shown[(size_t) i]];
-        const juce::Rectangle<int> r(6, headerH + i * rowH, getWidth() - 12, rowH - 2);
-        if (i == highlight)
+        const int y = headerH + l.y - scrollY;
+        if (y + l.h < headerH || y > getHeight())
+            continue;
+        if (l.item < 0)
+        {
+            g.setColour(juce::Colour(0xffff85bd));
+            g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
+            g.drawText(l.title.toUpperCase(), 16, y + 4, getWidth() - 32, 16, juce::Justification::left);
+            continue;
+        }
+        const auto& item = items[(size_t) shown[(size_t) l.item]];
+        const juce::Rectangle<int> r(6, y, getWidth() - 12, rowH - 2);
+        if (l.item == highlight)
         {
             g.setColour(hilite);
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
@@ -139,5 +222,15 @@ void InstrumentPicker::paint(juce::Graphics& g)
         g.setColour(dim);
         g.setFont(11.5f);
         g.drawText(item.detail, r.getX() + 10, r.getY() + 20, r.getWidth() - 20, 14, juce::Justification::left);
+    }
+
+    // scroll bar when the list is longer than the window
+    if (contentH > listHeight())
+    {
+        const float trackH = (float) listHeight();
+        const float thumbH = juce::jmax(24.0f, trackH * (float) listHeight() / (float) contentH);
+        const float thumbY = (float) headerH + (trackH - thumbH) * (float) scrollY / (float) (contentH - listHeight());
+        g.setColour(dim.withAlpha(0.45f));
+        g.fillRoundedRectangle((float) getWidth() - 7.0f, thumbY, 3.0f, thumbH, 1.5f);
     }
 }

@@ -30,8 +30,23 @@ public:
     std::function<void(int fromTrack, int clip, int toTrack, double newStart)> onMoveClip;
     std::function<void(int track, int clip, double newStart, double newEnd)> onTrimClip;   // dragged a clip's left or right edge
 
+    double heldSince[128] {}, heldStartBeat[128] {};
     double clipSnap = 1.0;             // grid for moving / trimming clips, follows the piano roll's snap setting
     float meterLevels[maxTracks] {};   // 0 .. 1, set by the owner ~30 times a second
+    // Keys held on the controller grow as a note from where they were pressed until they are released.
+    void trackHeldNotes()
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        for (int p = 0; p < 128; ++p)
+        {
+            if (sequencer.isNoteHeld(p))
+            {
+                if (heldSince[p] == 0.0) { heldSince[p] = now; heldStartBeat[p] = sequencer.getPositionBeats(); }
+            }
+            else
+                heldSince[p] = 0.0;
+        }
+    }
     void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
 
     int armedTrack = 0;         // receives live MIDI and new recordings
@@ -73,7 +88,7 @@ public:
 
 private:
     static constexpr int headerW = 120, rulerH = 28;
-    static constexpr double minViewStart = -4.0, minPpb = 2.0;
+    static constexpr double minViewStart = 0.0, minPpb = 2.0;
 
     int numTracks() const { return (int) song.tracks.size(); }
     int laneH() const     { return juce::jlimit(40, 180, (getHeight() - rulerH) / juce::jmax(1, numTracks())); }
@@ -83,7 +98,7 @@ private:
     juce::Rectangle<int> nameRect(int t) const       { return { 10, laneTop(t) + 4, headerW - 46, 18 }; }
     juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 58, 14 }; }
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
-    juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 6, 22, 18 }; }
+    juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 3, 22, 16 }; }
     juce::Rectangle<int> volumeRect(int t) const     { return { 8, laneTop(t) + juce::jmin(38, laneH() - 14), 62, 8 }; }
     juce::Rectangle<int> panRect(int t) const        { return { 78, laneTop(t) + juce::jmin(38, laneH() - 14), headerW - 86, 8 }; }
     void setPanFromX(int track, int x);

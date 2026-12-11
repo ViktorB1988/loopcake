@@ -30,6 +30,8 @@ target_sources(CustomDAW PRIVATE
     Source/Song.h
     Source/Effects.cpp
     Source/Effects.h
+    Source/ToneEngine.cpp
+    Source/ToneEngine.h
     Source/MixerPanel.cpp
     Source/MixerPanel.h
     Source/MidiLearn.cpp

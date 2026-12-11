@@ -118,7 +118,7 @@ void TimelineComponent::paint(juce::Graphics& g)
             }
         }
 
-        const double head = sequencer.getPositionBeats();
+        const double head = countdown > 0 ? liveStart : sequencer.getPositionBeats();   // the count-in does not move the playhead
         const bool playing = sequencer.isPlaying();
 
         // One pitch scale for everything in the lanes (clips, the take being recorded, held keys),
@@ -148,7 +148,7 @@ void TimelineComponent::paint(juce::Graphics& g)
             {
                 const auto& clip = clips[(size_t) i];
                 const float x0 = beatToX(clip.start), x1 = beatToX(clip.start + clip.length);
-                const juce::Rectangle<float> r(x0, (float) laneTop(t) + 6.0f, x1 - x0, (float) lh - 13.0f);
+                const juce::Rectangle<float> r(x0, (float) laneTop(t), x1 - x0, (float) lh - 5.0f);
                 const bool selected = (t == selectedClipTrack && i == selectedClip);
                 const bool beingMoved = dragMoving && t == dragTrack && i == dragClip;
                 const float alpha = (song.tracks[(size_t) t].mute ? 0.4f : 1.0f) * (beingMoved ? 0.4f : 1.0f);
@@ -199,8 +199,8 @@ void TimelineComponent::paint(juce::Graphics& g)
         // Clip edge being trimmed: outline of the new extent.
         if (trimMode != 0 && dragTrack < n)
         {
-            const juce::Rectangle<float> r(beatToX(trimStart), (float) laneTop(dragTrack) + 6.0f,
-                                           (float) ((trimEnd - trimStart) * ppb), (float) lh - 13.0f);
+            const juce::Rectangle<float> r(beatToX(trimStart), (float) laneTop(dragTrack),
+                                           (float) ((trimEnd - trimStart) * ppb), (float) lh - 5.0f);
             g.setColour(text.withAlpha(0.15f));
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(text);
@@ -211,8 +211,8 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (dragMoving && dragTrack < n && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
         {
             const auto& clip = song.tracks[(size_t) dragTrack].clips[(size_t) dragClip];
-            const juce::Rectangle<float> r(beatToX(ghostStart), (float) laneTop(ghostTrack) + 6.0f,
-                                           (float) (clip.length * ppb), (float) lh - 13.0f);
+            const juce::Rectangle<float> r(beatToX(ghostStart), (float) laneTop(ghostTrack),
+                                           (float) (clip.length * ppb), (float) lh - 5.0f);
             g.setColour(text.withAlpha(0.15f));
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(text);
@@ -222,8 +222,8 @@ void TimelineComponent::paint(juce::Graphics& g)
         // Take being recorded: grows with the playhead, notes appear as you play them.
         if (showLive && head >= liveStart && armedTrack < n)
         {
-            const juce::Rectangle<float> r(beatToX(liveStart), (float) laneTop(armedTrack) + 6.0f,
-                                           beatToX(head) - beatToX(liveStart), (float) lh - 13.0f);
+            const juce::Rectangle<float> r(beatToX(liveStart), (float) laneTop(armedTrack),
+                                           beatToX(head) - beatToX(liveStart), (float) lh - 5.0f);
             g.setColour(rec.withAlpha(0.12f));
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(rec.withAlpha(0.7f));
@@ -241,10 +241,25 @@ void TimelineComponent::paint(juce::Graphics& g)
         // Keys currently held on the controller, shown at the playhead in the armed track.
         if (armedTrack < n)
         {
-            g.setColour(juce::Colours::white);
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
             for (int p = 0; p < 128; ++p)
                 if (sequencer.isNoteHeld(p))
-                    g.fillRoundedRectangle(px - 7.0f, noteY(p, armedTrack) - 1.0f, 14.0f, 6.0f, 2.0f);
+                {
+                    if (sequencer.isRecording() || heldSince[p] == 0.0)
+                    {
+                        g.setColour(juce::Colours::white);
+                        g.fillRoundedRectangle(px - 7.0f, noteY(p, armedTrack) - 1.0f, 14.0f, 6.0f, 2.0f);
+                    }
+                    else
+                    {
+                        // Not recording: the note grows to the right for as long as the key is held, then disappears.
+                        const double beats = (nowMs - heldSince[p]) / 1000.0 * song.bpm / 60.0;
+                        const float x0 = beatToX(heldStartBeat[p]);
+                        const float w = juce::jmax(6.0f, (float) (beats * ppb));
+                        g.setColour(Palette::pitchColour(p));
+                        g.fillRoundedRectangle(x0, noteY(p, armedTrack) - 1.0f, w, 6.0f, 3.0f);
+                    }
+                }
         }
 
         g.setColour(sequencer.isRecording() ? rec : play);
@@ -286,8 +301,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         {
             g.setColour(Palette::trackColour(t).withAlpha(0.9f));
             g.setFont(11.5f);
-            g.drawText(tr.instrument == Instrument::vst ? juce::String(tr.vstName)
-                           : tr.instrument == Instrument::drums ? "Drum machine" : tr.instrument == Instrument::piano ? "Piano" : "Synth",
+            g.drawText(tr.instrument == Instrument::vst ? juce::String(tr.vstName) : juce::String(instrumentLabel(tr.instrument)),
                        instrumentRect(t), juce::Justification::left);
         }
 
@@ -352,8 +366,15 @@ void TimelineComponent::paint(juce::Graphics& g)
             g.fillRoundedRectangle(mr.withWidth(mr.getWidth() * lv), 1.5f);
         }
 
-        g.setColour(gridBar);
-        g.drawHorizontalLine(top + lh - 1, 0.0f, (float) headerW);
+    }
+    // Clear separation between tracks: a dark band (with a thin edge) under every lane and header.
+    for (int t = 0; t < n; ++t)
+    {
+        const int y = laneTop(t) + lh - 5;
+        g.setColour(bg.darker(0.5f));
+        g.fillRect(0, y, w, 5);
+        g.setColour(gridBar.withAlpha(0.5f));
+        g.drawHorizontalLine(y, 0.0f, (float) w);
     }
     g.setColour(gridBar);
     g.drawVerticalLine(headerW - 1, 0.0f, (float) getHeight());

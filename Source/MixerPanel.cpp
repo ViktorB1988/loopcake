@@ -36,8 +36,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::centredLeft);
 
         const juce::String inst = tr.instrument == Instrument::vst ? juce::String(tr.vstName)
-                                : tr.instrument == Instrument::drums ? "Drum machine"
-                                : tr.instrument == Instrument::piano ? "Piano" : "Synth";
+                                : juce::String(instrumentLabel(tr.instrument));
         g.setColour(tc.withAlpha(0.9f));
         g.setFont(11.5f);
         g.drawText(inst, s.getX() + 8, s.getY() + 25, s.getWidth() - 16, 14, juce::Justification::centredLeft);

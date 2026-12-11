@@ -21,11 +21,14 @@ public:
     int getClip() const { return clipIndex; }
     int getTrack() const { return trackIndex; }
     int getSnapIndex() const { return snapIndex; }
+    bool getCloseGap() const { return closeGapToggle.getToggleState(); }
+    void setCloseGap(bool b) { closeGapToggle.setToggleState(b, juce::dontSendNotification); }
     void setSnapIndex(int i)
     {
         snapIndex = juce::jlimit(0, 3, i);
         snapButton.setButtonText(juce::String("Snap ") + snapNames[snapIndex]);
     }
+    void evenGaps();          // same gap (the snap grid step) between all notes / chords, in time order
     void equalizeLengths();   // give the selected notes (or all) the length of the earliest one
     bool handleKey(const juce::KeyPress&);
 
@@ -33,6 +36,7 @@ public:
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
@@ -40,7 +44,7 @@ public:
 private:
     enum class Drag { none, move, resize, rubber, key, playhead };
 
-    static constexpr int keyW = 44, rulerH = 22;   // keyW: slim label gutter (no keyboard drawing)
+    static constexpr int keyW = 44, toolH = 22, rulerH = 44;   // keyW: slim label gutter (no keyboard drawing)
 
     Clip* clip();
     const Clip* clip() const;
@@ -59,6 +63,8 @@ private:
     void finishEdit();
     void audition(int pitch);
     void seekToX(float x);
+    bool onNoteEnd(const Note& n, float x) const;   // is x on the right-edge (length) handle of the note?
+    void nudgeLengths(int direction);              // [ and ] : shorter / longer by one snap step
     void zoomXAt(double factor, float anchorX);
     void zoomYBy(double factor);
     void deleteSelected();
@@ -72,7 +78,11 @@ private:
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
-    juce::TextButton snapButton, equalButton { "Equal length" };
+    juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" };
+    juce::ToggleButton closeGapToggle { "Close gap" };   // deleting a note pulls the later notes back
+    void removeNotes(std::vector<int> indices);
+    void closeGapsAfter(std::vector<Note> removed);
+    bool askedAboutGap = false;   // the "fill the gap?" question is shown once per session
 
     // Zoom: horizontal is a multiple of "whole clip fits"; vertical is the row height in pixels.
     double zoomX = 1.0, viewStart = 0.0;   // viewStart = first visible beat of the clip

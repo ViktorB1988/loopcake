@@ -8,6 +8,7 @@
 #include "DrumEngine.h"
 #include "Effects.h"
 #include "PianoEngine.h"
+#include "ToneEngine.h"
 #include "Song.h"
 #include "SynthEngine.h"
 
@@ -29,14 +30,19 @@ public:
     SynthEngine synths[maxTracks];
     DrumEngine drums[maxTracks];   // each track plays through one of the three engines,
     PianoEngine pianos[maxTracks]; // chosen by setInstrument
+    ToneEngine tones[maxTracks];   // bass, organ, pluck, strings, bell, lead
 
     // --- message thread API
+    float lastVelocity(int pitch) const { return heldVelocity[pitch & 127].load(); }
     bool isNoteHeld(int pitch) const { return (held[pitch >> 6].load() >> (pitch & 63)) & 1u; }
 
     void addLiveMidi(juce::MidiMessage m)
     {
         if (m.isNoteOn())
+        {
+            heldVelocity[m.getNoteNumber()] = m.getFloatVelocity();
             held[m.getNoteNumber() >> 6].fetch_or(1ull << (m.getNoteNumber() & 63));
+        }
         else if (m.isNoteOff())
             held[m.getNoteNumber() >> 6].fetch_and(~(1ull << (m.getNoteNumber() & 63)));
 
@@ -98,6 +104,7 @@ private:
     double samplesPerBeat() const { return 60.0 / bpm.load() * sampleRate.load(); }
 
     juce::MidiMessageCollector collector;
+    std::atomic<float> heldVelocity[128] {};   // velocity of the last note-on per key
     std::atomic<juce::uint64> held[2] { 0, 0 };   // live keys currently down (bit per MIDI note)
 
     std::atomic<bool> playing { false }, recording { false }, metronome { true };
@@ -129,6 +136,7 @@ private:
     juce::MidiBuffer emptyMidi;
     juce::AudioBuffer<float> scratch;
     bool wasPlaying = false;
+    std::atomic<bool> jumped { false };
     int clickPos = -1;
     double clickFreq = 1000.0;
 };

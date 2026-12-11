@@ -7,6 +7,7 @@ Sequencer::Sequencer()
     {
         drums[t].setParams(&synths[t].params);   // volume/mute/tone/decay are shared per track
         pianos[t].setParams(&synths[t].params);
+        tones[t].setParams(&synths[t].params);
     }
 }
 
@@ -105,6 +106,7 @@ double Sequencer::getPositionBeats() const
 void Sequencer::setPositionBeats(double beats)
 {
     position = (juce::int64) std::llround(beats * samplesPerBeat());
+    jumped = true;
 }
 
 void Sequencer::drainRecorded(std::vector<RecEvent>& dest)
@@ -140,6 +142,8 @@ void Sequencer::prepareToPlay(int, double sr)
         d.prepare(sr);
     for (auto& p : pianos)
         p.prepare(sr);
+    for (auto& tn : tones)
+        tn.prepare(sr);
     {
         const juce::SpinLock::ScopedLockType sl(fxLock);
         for (auto& chain : effects)
@@ -169,9 +173,11 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 
     const bool isPlaying = playing.load();
     const bool isRecording = recording.load();
+    const bool justStarted = isPlaying && !wasPlaying;
+    const bool jumpedNow = jumped.exchange(false);   // the position was moved: notes that sound at the new position must start
 
     const bool panic = releaseAll.exchange(false);
-    const bool silence = panic || (wasPlaying && !isPlaying) || (songChanged.exchange(false) && isPlaying);
+    const bool silence = panic || (wasPlaying && !isPlaying) || (songChanged.exchange(false) && isPlaying) || (jumpedNow && isPlaying);
     if (silence)
     {
         for (auto& syn : synths)
@@ -180,6 +186,8 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             d.allNotesOff();
         for (auto& p : pianos)
             p.allNotesOff();
+        for (auto& tn : tones)
+            tn.allNotesOff();
     }
     wasPlaying = isPlaying;
 
@@ -236,10 +244,12 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             {
                 if (clip.start + clip.length < b0 || clip.start >= b1)
                     continue;
-                forEachClipNote(clip, [&](double start, double, const Note& note)
+                forEachClipNote(clip, [&](double start, double length, const Note& note)
                 {
                     if (start >= b0 && start < b1)
                         trackMidi[t].addEvent(juce::MidiMessage::noteOn(1, note.pitch, note.velocity), offsetOf(start));
+                    else if ((justStarted || jumpedNow) && start < b0 && start + length > b0)
+                        trackMidi[t].addEvent(juce::MidiMessage::noteOn(1, note.pitch, note.velocity), 0);   // playback starts inside this note
                 });
             }
 
@@ -291,6 +301,9 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         synths[t].render(scratch, chosen == Instrument::synth ? trackMidi[t] : emptyMidi, 0, n);
         drums[t].render(scratch, chosen == Instrument::drums ? trackMidi[t] : emptyMidi, 0, n);
         pianos[t].render(scratch, chosen == Instrument::piano ? trackMidi[t] : emptyMidi, 0, n);
+        if (isToneInstrument(chosen))
+            tones[t].setKind(chosen);
+        tones[t].render(scratch, isToneInstrument(chosen) ? trackMidi[t] : emptyMidi, 0, n);
 
         // Hosted VST3 instrument: renders into a work buffer and is mixed into the track.
         if (fxGuard.isLocked() && chosen == Instrument::vst && pluginInstr[t] != nullptr && n <= PluginEffect::maxBlock)

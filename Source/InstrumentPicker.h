@@ -12,6 +12,7 @@ public:
     {
         juce::String name, detail, keywords;
         int id = 0;
+        juce::String group;   // optional heading the item is listed under
     };
 
     InstrumentPicker();
@@ -27,6 +28,7 @@ public:
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseMove(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
     struct FilterEditor : juce::TextEditor
@@ -35,11 +37,20 @@ private:
         bool keyPressed(const juce::KeyPress& k) override { return (onKey && onKey(k)) || juce::TextEditor::keyPressed(k); }
     };
 
-    static constexpr int rowH = 38, headerH = 54;
+    static constexpr int rowH = 38, groupH = 24, headerH = 54, maxHeight = 560;
+
+    // One line of the list: a group heading (item < 0) or an entry (item = index into `shown`).
+    struct Line { int item = -1; int y = 0, h = 0; juce::String title; };
 
     void refilter();
     void choose(int row);
-    int rowAt(int y) const { return (y - headerH) / rowH; }
+    void layoutLines();
+    void ensureHighlightVisible();
+    int rowAt(int y) const;
+    int listHeight() const { return getHeight() - headerH - 10; }
+
+    std::vector<Line> lines;
+    int contentH = 0, scrollY = 0;
 
     std::vector<Item> items;
     std::vector<int> shown;   // indices into items
