@@ -157,7 +157,7 @@ namespace ProjectFile
                 track.name = tv.getProperty("name", "Track " + juce::String((int) s.tracks.size() + 1)).toString().toStdString();
                 const auto instrumentName = tv.getProperty("instrument", "synth").toString();
                 track.instrument = Instrument::synth;
-                for (int k = 0; k <= (int) Instrument::acidPluck; ++k)
+                for (int k = 0; k <= (int) Instrument::crackle; ++k)
                 {
                     const auto in = (Instrument) k;
                     const juce::String key = in == Instrument::drums ? juce::String("drums") : juce::String(instrumentLabel(in)).toLowerCase();
@@ -200,7 +200,7 @@ namespace ProjectFile
                     for (auto& ev : *list)
                     {
                         const auto name = ev.getProperty("instrument", "").toString();
-                        for (int k = 0; k <= (int) Instrument::acidPluck; ++k)
+                        for (int k = 0; k <= (int) Instrument::crackle; ++k)
                         {
                             const auto in = (Instrument) k;
                             const juce::String key = in == Instrument::drums ? juce::String("drums") : in == Instrument::vst ? juce::String("vst") : juce::String(instrumentLabel(in)).toLowerCase();

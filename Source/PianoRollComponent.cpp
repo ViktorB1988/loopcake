@@ -293,6 +293,10 @@ void PianoRollComponent::copyNotes(bool cut)
         n.start -= first;
         noteClipboard.push_back(n);
     }
+    copyTrack = trackIndex;
+    copyClip = clipIndex;
+    copyAbs = c->start + first;
+    pasteTrack = pasteClip = -1;
     copyEnd = last;          // pasting puts the notes right behind the copied ones
     lastPasteEnd = -1.0;
     if (cut)
@@ -303,7 +307,22 @@ void PianoRollComponent::pasteNotes()
 {
     auto* c = clip();
     if (c == nullptr || noteClipboard.empty()) return;
-    const double at = lastPasteEnd >= 0.0 ? lastPasteEnd : copyEnd;   // again: continues after the previous paste
+    // Same clip: right behind the copied notes, again continues after the previous paste.
+    // Another clip or track: at the same song position as the copied notes, again continues after the previous paste.
+    const bool foreign = trackIndex != copyTrack || clipIndex != copyClip;
+    if (trackIndex != pasteTrack || clipIndex != pasteClip)
+        lastPasteEnd = -1.0;
+    pasteTrack = trackIndex;
+    pasteClip = clipIndex;
+    const double at = lastPasteEnd >= 0.0 ? lastPasteEnd : foreign ? juce::jmax(0.0, copyAbs - c->start) : copyEnd;
+    {
+        double end = at;
+        for (const auto& n : noteClipboard)
+            end = juce::jmax(end, at + n.start + n.length);
+        double s0 = c->start, e0 = c->start + juce::jmax(c->length, std::ceil(end / 4.0) * 4.0);
+        clampClipExtent(song.tracks[(size_t) trackIndex].clips, clipIndex, s0, e0);
+        c->length = juce::jmax(c->length, e0 - c->start);   // the clip grows (whole bars) so the pasted notes are not hidden
+    }
     selection.clear();
     double end = at;
     for (auto n : noteClipboard)

@@ -59,6 +59,7 @@ public:
     void prepare(double sampleRate);
     void render(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, int startSample, int numSamples);
     void allNotesOff() { synth.allNotesOff(0, true); }
+    void hardOff() { synth.allNotesOff(0, false); }   // cut everything at once (no release tail)
 
 private:
     juce::Synthesiser synth;

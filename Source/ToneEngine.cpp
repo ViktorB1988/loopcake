@@ -51,6 +51,18 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::acidStab:   return env(0.002f, 0.10f + 0.25f * decay, 0.0f, 0.10f);
         case Instrument::raveStab:   return env(0.003f, 0.20f + 0.35f * decay, 0.0f, 0.15f);
         case Instrument::acidPluck:  return env(0.001f, 0.12f + 0.3f * decay, 0.0f, 0.08f);
+        case Instrument::aurora:     return env(2.2f, 0.5f, 0.9f, 3.5f + 3.0f * decay);
+        case Instrument::tapePad:    return env(0.5f, 0.3f, 0.85f, 1.0f + 1.5f * decay);
+        case Instrument::cathedral:  return env(0.9f, 0.3f, 0.95f, 2.0f + 2.0f * decay);
+        case Instrument::frozen:     return env(1.4f, 0.5f, 0.9f, 3.0f + 3.0f * decay);
+        case Instrument::nebula:     return env(1.8f, 0.5f, 0.85f, 3.0f + 3.0f * decay);
+        case Instrument::musicBox:   return env(0.001f, 1.0f + 2.0f * decay, 0.0f, 0.4f);
+        case Instrument::whiteNoise: case Instrument::pinkNoise: return env(0.01f, 0.1f, 1.0f, 0.2f);
+        case Instrument::brownNoise: return env(0.05f, 0.1f, 1.0f, 0.5f);
+        case Instrument::wind:       return env(1.0f, 0.3f, 0.9f, 1.5f + 1.5f * decay);
+        case Instrument::waves:      return env(1.5f, 0.4f, 0.9f, 2.0f + 2.0f * decay);
+        case Instrument::steam:      return env(0.005f, 0.25f + 0.8f * decay, 0.0f, 0.1f);
+        case Instrument::crackle:    return env(0.01f, 0.1f, 1.0f, 0.3f);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -89,7 +101,12 @@ void ToneVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*,
     age = 0.0;
     for (auto& x : ph) x = 0.0;
     filter.reset();
+    filter.setType(kind == Instrument::wind ? juce::dsp::StateVariableTPTFilterType::bandpass
+                   : kind == Instrument::steam ? juce::dsp::StateVariableTPTFilterType::highpass
+                   : juce::dsp::StateVariableTPTFilterType::lowpass);
     lastOut = 0.0f;
+    pk[0] = pk[1] = pk[2] = 0.0;
+    brown = 0.0;
     updateIncrement();
     (void) tone;
 
@@ -410,6 +427,113 @@ float ToneVoice::nextSample(float tone)
             ph[3] = wrap(ph[3] + inc * 4.0);
             return (float) (s * 0.5);
         }
+        case Instrument::aurora:
+        {
+            static const double ratio[5] = { 1.0, 1.004, 2.0, 3.0, 5.0 };
+            static const double amp[5]   = { 0.7, 0.5, 0.4, 0.25, 0.15 };
+            static const double rate[5]  = { 0.05, 0.08, 0.11, 0.17, 0.23 };
+            double s = 0.0;
+            for (int k = 0; k < 5; ++k)
+            {
+                const double swell = 0.45 + 0.55 * std::sin(twoPi * rate[k] * age + k * 1.3);
+                s += amp[k] * swell * std::sin(twoPi * ph[k]);
+                ph[k] = wrap(ph[k] + inc * ratio[k]);
+            }
+            return (float) (s * 0.45);
+        }
+        case Instrument::tapePad:
+        {
+            const double wobble = 1.0 + 0.006 * std::sin(twoPi * 0.6 * age) + 0.002 * std::sin(twoPi * 3.7 * age + 1.0);
+            const double i0 = inc * wobble, i1 = inc * wobble * 1.004;
+            const double s = sawOf(ph[0], i0) * 0.6 + std::sin(twoPi * ph[1]) * 0.7 + sawOf(ph[2], i1) * 0.4;
+            ph[0] = wrap(ph[0] + i0);
+            ph[1] = wrap(ph[1] + i0 * 0.5);
+            ph[2] = wrap(ph[2] + i1);
+            return (float) (s * 0.5 + (rng.nextFloat() * 2.0f - 1.0f) * 0.012);   // tape hiss
+        }
+        case Instrument::cathedral:
+        {
+            static const double ratio[6] = { 0.5, 1.0, 2.0, 3.0, 4.0, 6.0 };
+            static const double amp[6]   = { 0.8, 1.0, 0.7, 0.35, 0.3, 0.15 };
+            const double trem = 0.9 + 0.1 * std::sin(twoPi * 0.4 * age);
+            double s = 0.0;
+            for (int h = 0; h < 6; ++h)
+            {
+                const double gain = h < 3 ? 1.0 : (0.2 + 0.8 * tone);
+                s += amp[h] * gain * std::sin(twoPi * ph[h]);
+                ph[h] = wrap(ph[h] + inc * ratio[h]);
+            }
+            return (float) (s * 0.3 * trem);
+        }
+        case Instrument::frozen:
+        {
+            static const double detune[5] = { 0.985, 0.992, 1.0, 1.008, 1.015 };
+            double s = 0.0;
+            for (int k = 0; k < 5; ++k)
+            {
+                const double i = inc * detune[k];
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            return (float) (s * 0.2);
+        }
+        case Instrument::nebula:
+        {
+            const double idx1 = (0.6 + 2.0 * tone) * (0.5 + 0.5 * std::sin(twoPi * 0.09 * age));
+            const double idx2 = (0.4 + 1.5 * tone) * (0.5 + 0.5 * std::sin(twoPi * 0.14 * age + 2.0));
+            const double s = std::sin(twoPi * ph[0] + idx1 * std::sin(twoPi * ph[1]))
+                           + 0.6 * std::sin(twoPi * ph[2] + idx2 * std::sin(twoPi * ph[3]));
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 1.5);
+            ph[2] = wrap(ph[2] + inc * 2.003);
+            ph[3] = wrap(ph[3] + inc * 3.0);
+            return (float) (s * 0.4 + (rng.nextFloat() * 2.0f - 1.0f) * 0.02);
+        }
+        case Instrument::musicBox:
+        {
+            static const double ratio[3] = { 1.0, 4.0, 9.6 };
+            static const double amp[3]   = { 1.0, 0.35, 0.12 };
+            double s = 0.0;
+            for (int k = 0; k < 3; ++k)
+            {
+                s += amp[k] * std::exp(-age * (1.0 + 3.0 * k)) * std::sin(twoPi * ph[k]);
+                ph[k] = wrap(ph[k] + inc * ratio[k]);
+            }
+            return (float) (s * 0.6);
+        }
+        case Instrument::whiteNoise:
+        case Instrument::steam:
+            return (rng.nextFloat() * 2.0f - 1.0f) * 0.7f;
+        case Instrument::pinkNoise:
+        {
+            const double w = rng.nextFloat() * 2.0f - 1.0f;   // Paul Kellet's economy filter
+            pk[0] = 0.99765 * pk[0] + w * 0.0990460;
+            pk[1] = 0.96300 * pk[1] + w * 0.2965164;
+            pk[2] = 0.57000 * pk[2] + w * 1.0526913;
+            return (float) ((pk[0] + pk[1] + pk[2] + w * 0.1848) * 0.25);
+        }
+        case Instrument::brownNoise:
+        {
+            const double w = rng.nextFloat() * 2.0f - 1.0f;
+            brown = (brown + 0.02 * w) / 1.02;
+            return (float) (brown * 3.5);
+        }
+        case Instrument::wind:
+            return (rng.nextFloat() * 2.0f - 1.0f) * 2.2f;   // the band-pass at the played pitch does the rest
+        case Instrument::waves:
+        {
+            const double w = rng.nextFloat() * 2.0f - 1.0f;
+            brown = (brown + 0.02 * w) / 1.02;
+            const double swell = 0.15 + 0.85 * std::pow(0.5 + 0.5 * std::sin(twoPi * 0.12 * age - 1.2), 1.5);
+            return (float) (brown * 3.5 * swell);
+        }
+        case Instrument::crackle:
+        {
+            if (rng.nextFloat() < 0.0012f + 0.0015f * decay)
+                ph[0] = 0.4 + 0.6 * rng.nextFloat();
+            ph[0] *= 0.992;
+            return (float) ((rng.nextFloat() * 2.0f - 1.0f) * ph[0] * 1.5);
+        }
         default:
             break;
     }
@@ -433,7 +557,10 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
                        || kind == Instrument::drone || kind == Instrument::choirPad || kind == Instrument::darkPad
                        || kind == Instrument::airPad || kind == Instrument::bowed
                        || kind == Instrument::acidSquare || kind == Instrument::acidLead || kind == Instrument::squelch
-                       || kind == Instrument::acidStab || kind == Instrument::raveStab || kind == Instrument::acidPluck;
+                       || kind == Instrument::acidStab || kind == Instrument::raveStab || kind == Instrument::acidPluck
+                       || kind == Instrument::tapePad || kind == Instrument::frozen
+                       || kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise
+                       || kind == Instrument::wind || kind == Instrument::waves || kind == Instrument::steam || kind == Instrument::crackle;
     if (filtered)
     {
         const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass || kind == Instrument::acidSquare;
@@ -487,6 +614,21 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
             cutoff = juce::jlimit(500.0f, 2600.0f, cutoff) * (0.8f + 0.2f * (float) std::sin(twoPi * 0.2 * age));
         else if (kind == Instrument::airPad)
             cutoff = juce::jlimit(300.0f, 6000.0f, (float) baseFreq * 3.0f * (0.7f + 0.6f * tone)) * (0.85f + 0.15f * (float) std::sin(twoPi * 0.15 * age));
+        else if (kind == Instrument::tapePad)
+            cutoff = juce::jlimit(300.0f, 2800.0f, cutoff);
+        else if (kind == Instrument::frozen)
+            cutoff = juce::jlimit(400.0f, 2400.0f, cutoff) * (0.55f + 0.45f * (0.5f + 0.5f * (float) std::sin(twoPi * 0.1 * age)));
+        else if (kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise || kind == Instrument::crackle)
+            cutoff = 400.0f * std::pow(45.0f, tone);
+        else if (kind == Instrument::waves)
+            cutoff = juce::jlimit(150.0f, 4000.0f, 300.0f * std::pow(14.0f, tone)) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.12 * age - 1.2));
+        else if (kind == Instrument::wind)
+        {
+            cutoff = juce::jlimit(150.0f, 9000.0f, (float) baseFreq * 2.0f * (1.0f + 0.25f * (float) std::sin(twoPi * 0.17 * age)));
+            q = 2.5f + 4.0f * tone;
+        }
+        else if (kind == Instrument::steam)
+            cutoff = 2500.0f + 9000.0f * tone;
         else if (kind == Instrument::bowed)
             cutoff = juce::jmin(cutoff, 5000.0f) * (0.4f + 0.6f * (1.0f - (float) std::exp(-age * 1.5)));
         filter.setCutoffFrequency(juce::jlimit(40.0f, 18000.0f, cutoff));

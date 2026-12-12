@@ -278,6 +278,18 @@ void Sequencer::prepareToPlay(int, double sr)
     collector.reset(sr);
 }
 
+void Sequencer::killVoices()
+{
+    for (auto& syn : synths)
+        syn.hardOff();
+    for (auto& d : drums)
+        d.allNotesOff();
+    for (auto& p : pianos)
+        p.hardOff();
+    for (auto& tn : tones)
+        tn.hardOff();
+}
+
 void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 {
     info.clearActiveBufferRegion();
@@ -293,7 +305,17 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     const bool jumpedNow = jumped.exchange(false);   // the position was moved: notes that sound at the new position must start
 
     const bool panic = releaseAll.exchange(false);
-    const bool silence = panic || (wasPlaying && !isPlaying) || (songChanged.exchange(false) && isPlaying) || (jumpedNow && isPlaying);
+    bool vstOff = false;   // hosted plugins get all-notes-off when a stop begins and again when it ends
+    if (wasPlaying && !isPlaying && fadeLeft == 0)
+    {
+        vstOff = true;
+        fadeLeft = fadeTotal = juce::jmax(1, (int) (0.06 * sr));   // stop: fade out over 60 ms, then cut the voices
+    }
+    if (fadeLeft > 0 && fadeLeft <= n)
+        vstOff = true;
+    const bool silence = panic || (songChanged.exchange(false) && isPlaying) || (jumpedNow && isPlaying) || (justStarted && fadeLeft > 0);
+    if (justStarted)
+        fadeLeft = 0;
     if (silence)
     {
         for (auto& syn : synths)
@@ -392,10 +414,12 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 
         if (metronome.load() && !counting)
         {
-            for (auto b = (juce::int64) std::ceil(b0); (double) b < b1 && numTriggers < 8; ++b)
+            const double step = clickStep.load();
+            for (auto b = (juce::int64) std::ceil(b0 / step - 1.0e-9); (double) b * step < b1 && numTriggers < 8; ++b)
             {
-                triggers[numTriggers] = offsetOf((double) b);
-                accents[numTriggers] = (((b % 4) + 4) % 4) == 0;
+                const double beat = (double) b * step;
+                triggers[numTriggers] = offsetOf(beat);
+                accents[numTriggers] = std::fmod(beat, 4.0) < 1.0e-6;   // first beat of the bar
                 ++numTriggers;
             }
         }
@@ -444,7 +468,7 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             {
                 juce::AudioBuffer<float> view(pluginWork.getArrayOfWritePointers(), used, n);
                 view.clear();
-                if (silence)
+                if (silence || vstOff)
                 {
                     trackMidi[t].addEvent(juce::MidiMessage::allNotesOff(1), 0);
                     trackMidi[t].addEvent(juce::MidiMessage::allSoundOff(1), 0);
@@ -493,6 +517,17 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     // Master level (the metronome stays outside it) and master meter.
     {
         const float mg = masterVolume.load();
+        if (fadeLeft > 0)
+        {
+            const float g0 = (float) fadeLeft / (float) fadeTotal;
+            const int left = juce::jmax(0, fadeLeft - n);
+            const float g1 = (float) left / (float) fadeTotal;
+            for (int c = 0; c < outChannels; ++c)
+                info.buffer->applyGainRamp(c, info.startSample, n, g0, g1);
+            fadeLeft = left;
+            if (fadeLeft == 0)
+                killVoices();   // silent by now: nothing is left to ring on
+        }
         float peak = 0.0f;
         for (int c = 0; c < outChannels; ++c)
         {

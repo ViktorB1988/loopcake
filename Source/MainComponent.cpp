@@ -67,10 +67,32 @@ MainComponent::MainComponent()
     clickButton.onClick = [this] { sequencer.setMetronome(!sequencer.isMetronomeOn()); };
     quantizeButton.onClick = [this] { quantizeRec = !quantizeRec; updateQuantizeButton(); };
     quantizeButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
+    keyButton.setLookAndFeel(&flatLook);
+    keyButton.setWantsKeyboardFocus(false);
+    keyButton.setMouseClickGrabsKeyboardFocus(false);
+    keyButton.setColour(juce::TextButton::buttonColourId, track);
+    keyButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
+    keyButton.setColour(juce::TextButton::textColourOffId, text);
+    keyButton.setColour(juce::TextButton::textColourOnId, text);
+    keyButton.setTooltip("Key lock: notes you play are moved into the chosen key");
+    keyButton.onClick = [this] { showKeyLockMenu(); };
+    addAndMakeVisible(keyButton);
+    for (auto& h : keyHeld) h = -1;
+    chordButton.setLookAndFeel(&flatLook);
+    chordButton.setWantsKeyboardFocus(false);
+    chordButton.setMouseClickGrabsKeyboardFocus(false);
+    chordButton.setColour(juce::TextButton::buttonColourId, track);
+    chordButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
+    chordButton.setColour(juce::TextButton::textColourOffId, text);
+    chordButton.setColour(juce::TextButton::textColourOnId, text);
+    chordButton.setTooltip("Chord mode: one key plays a chord in the key of the active track  [H]");
+    chordButton.onClick = [this] { toggleChordMode(); };
+    addAndMakeVisible(chordButton);
     quantizeButton.setTooltip("Snap recorded notes to the grid (grid: Transport menu)");
     updateQuantizeButton();
     recButton.setColour(juce::TextButton::buttonOnColourId, recRed);
     clickButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
+    clickButton.setTooltip("Metronome  [M]  (speed: Transport menu)");
     playButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     playButton.setTooltip("Play / stop  [Space]");
     recButton.setTooltip("Record  [R]");
@@ -212,6 +234,18 @@ MainComponent::MainComponent()
         recordEdit("pan" + juce::String(t));
     };
     timeline.onDeleteTrack = [this](int t) { confirmDeleteTrack(t); };
+    timeline.onTransposeTrack = [this](int t, int semitones)
+    {
+        if (tracksLocked() || t < 0 || t >= (int) song.tracks.size() || semitones == 0)
+            return;
+        for (auto& c : song.tracks[(size_t) t].clips)
+            for (auto& n : c.notes)
+                n.pitch = juce::jlimit(0, 127, n.pitch + semitones);
+        publishSong();
+        if (pianoRollOpen && pianoRoll.getTrack() == t)
+            pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());   // reload the notes
+        timeline.repaint();
+    };
     timeline.onPickInstrument = [this](int t) { openInstrumentPicker(t); };
     timeline.onPickEffect = [this](int t) { showEffectsPopup(t); };
     timeline.onMoveClip = [this](int from, int clip, int to, double start) { moveClip(from, clip, to, start); };
@@ -321,6 +355,12 @@ MainComponent::MainComponent()
         laf->setColour(juce::PopupMenu::highlightedTextColourId, text);
         laf->setColour(juce::PopupMenu::headerTextColourId, dim);
     }
+    flatLook.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    flatLook.setColour(juce::TextButton::textColourOffId, text);
+    flatLook.setColour(juce::AlertWindow::backgroundColourId, juce::Colour(0xff2b1f38));
+    flatLook.setColour(juce::AlertWindow::textColourId, text);
+    flatLook.setColour(juce::AlertWindow::outlineColourId, juce::Colour(0xff473659));
+    juce::LookAndFeel::setDefaultLookAndFeel(&flatLook);   // dialogs use the app's look too
     menuBar.setLookAndFeel(&flatLook);
     menuBar.setWantsKeyboardFocus(false);
     addAndMakeVisible(menuBar);
@@ -367,11 +407,12 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
     saveSettingsIfChanged();
     deviceManager.removeChangeListener(&audioSaver);
     stopTimer();
     closePluginWindows();
-    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton, &chordButton, &keyButton })
         b->setLookAndFeel(nullptr);
     bpmSlider.setLookAndFeel(nullptr);
     menuBar.setLookAndFeel(nullptr);
@@ -443,7 +484,73 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
         if (m.isController() || learningAction.load() >= 0 || isBoundMessage(device, m))
             return;
     }
-    sequencer.addLiveMidi(m);
+    // Key lock: move the note into the chosen key (the key-up finds the same note again).
+    juce::MidiMessage msg = m;
+    if (const int mask = keyLockMask.load(); mask != 0 && (m.isNoteOn() || m.isNoteOff()))
+    {
+        const int key = m.getNoteNumber();
+        int sounding = key;
+        if (m.isNoteOn())
+        {
+            for (int d = 0; d <= 6; ++d)
+            {
+                const int down = key - d, up = key + d;
+                if (down >= 0 && ((mask >> (down % 12)) & 1)) { sounding = down; break; }
+                if (up <= 127 && ((mask >> (up % 12)) & 1))   { sounding = up; break; }
+            }
+            keyHeld[key] = sounding;
+        }
+        else if (keyHeld[key] >= 0)
+        {
+            sounding = keyHeld[key];
+            keyHeld[key] = -1;
+        }
+        if (sounding != key)
+            msg = m.isNoteOn() ? juce::MidiMessage::noteOn(m.getChannel(), sounding, m.getVelocity())
+                               : juce::MidiMessage::noteOff(m.getChannel(), sounding, m.getVelocity());
+    }
+
+    if (msg.isNoteOn() && chordMode.load())
+    {
+        const int root = msg.getNoteNumber(), mask = chordScaleMask.load();
+        auto next = [&](int from, int lo, int hi)   // first scale note lo..hi semitones above 'from'
+        {
+            for (int d = lo; d <= hi; ++d)
+                if ((mask >> ((from + d) % 12)) & 1) return from + d;
+            return -1;
+        };
+        int third = next(root, 3, 4);   if (third < 0) third = root + 4;
+        int fifth = next(third, 3, 4);  if (fifth < 0) fifth = third + 3;
+        int sev = next(fifth, 3, 4);    if (sev < 0) sev = fifth + 3;
+        std::vector<int> notes { root };
+        for (int p : { third, fifth, sev })
+            if (p <= 127) notes.push_back(p);
+        {
+            const juce::ScopedLock lock(chordLock);
+            if (! chordHeld[root].empty())   // key pressed again without release: end the old chord first
+                for (int p : chordHeld[root])
+                    sequencer.addLiveMidi(juce::MidiMessage::noteOff(msg.getChannel(), p));
+            chordHeld[root] = notes;
+        }
+        for (int p : notes)
+            sequencer.addLiveMidi(juce::MidiMessage::noteOn(msg.getChannel(), p, msg.getVelocity()));
+        return;
+    }
+    if (msg.isNoteOff())
+    {
+        std::vector<int> notes;
+        {
+            const juce::ScopedLock lock(chordLock);
+            notes.swap(chordHeld[msg.getNoteNumber()]);
+        }
+        if (! notes.empty())
+        {
+            for (int p : notes)
+                sequencer.addLiveMidi(juce::MidiMessage::noteOff(msg.getChannel(), p));
+            return;
+        }
+    }
+    sequencer.addLiveMidi(msg);
 }
 
 bool MainComponent::isBoundMessage(const juce::String& device, const juce::MidiMessage& m) const
@@ -1028,7 +1135,7 @@ bool MainComponent::renderWavFile(const juce::File& f)
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex })
         v << x << ",";
     return v;
 }
@@ -1041,6 +1148,8 @@ void MainComponent::loadSettings()
         sequencer.setMetronome(xml->getBoolAttribute("metronome", true));
         countIn = xml->getBoolAttribute("countIn", false);
         quantizeRec = xml->getBoolAttribute("quantizeRec", false);
+        sequencer.setClickStep(xml->getDoubleAttribute("clickStep", 1.0));
+        setKeyLock(juce::jlimit(-1, 23, xml->getIntAttribute("keyLock", -1)));
         quantizeIndex = juce::jlimit(0, 3, xml->getIntAttribute("quantizeGrid", 2));
         pianoRoll.setSnapIndex(xml->getIntAttribute("pianoSnap", 2));
         pianoRoll.setCloseGap(xml->getBoolAttribute("closeGap", false));
@@ -1066,6 +1175,8 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("metronome", sequencer.isMetronomeOn());
     xml.setAttribute("countIn", countIn);
     xml.setAttribute("quantizeRec", quantizeRec);
+    xml.setAttribute("clickStep", sequencer.getClickStep());
+    xml.setAttribute("keyLock", keyLockIndex);
     xml.setAttribute("quantizeGrid", quantizeIndex);
     xml.setAttribute("pianoSnap", pianoRoll.getSnapIndex());
     xml.setAttribute("closeGap", pianoRoll.getCloseGap());
@@ -1637,7 +1748,12 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         case Instrument::darkPad: case Instrument::airPad:   case Instrument::bowed:    case Instrument::crystal:
         case Instrument::acidSquare: case Instrument::acidLead: case Instrument::squelch: case Instrument::acidStab:
         case Instrument::raveStab:   case Instrument::acidPluck:
+        case Instrument::aurora:     case Instrument::tapePad:  case Instrument::cathedral: case Instrument::frozen:
+        case Instrument::nebula:     case Instrument::musicBox: case Instrument::wind:      case Instrument::waves:
             tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
+        case Instrument::whiteNoise: case Instrument::pinkNoise: case Instrument::brownNoise:
+        case Instrument::steam:      case Instrument::crackle:
+            tr.cutoff = 0.9f; tr.resonance = 0.5f; break;
     }
     syncEngines();
     recordEdit();
@@ -1678,6 +1794,19 @@ void MainComponent::openInstrumentPicker(int t)
         { "Air pad", "Breathy pad with filtered noise", "air breath wind noise texture ambient", (int) Instrument::airPad, "Ambient" },
         { "Bowed pad", "Slow bowed string swell", "bowed strings cello swell ambient", (int) Instrument::bowed, "Ambient" },
         { "Crystal", "Slow FM bell pad that evolves", "crystal bell fm evolving ambient glass", (int) Instrument::crystal, "Ambient" },
+        { "Aurora", "Glowing partials that drift in and out", "aurora ambient shimmer glow evolving northern lights", (int) Instrument::aurora, "Ambient" },
+        { "Tape pad", "Warm pad with wobbling tape pitch", "tape pad lofi wobble warm vintage ambient", (int) Instrument::tapePad, "Ambient" },
+        { "Cathedral", "Huge, slow church organ", "cathedral organ church choir pipe ambient", (int) Instrument::cathedral, "Ambient" },
+        { "Frozen", "Icy detuned saws with a slowly moving filter", "frozen ice cold pad saw ambient evolving", (int) Instrument::frozen, "Ambient" },
+        { "Nebula", "Evolving FM cloud with a touch of noise", "nebula space cloud fm evolving ambient texture", (int) Instrument::nebula, "Ambient" },
+        { "Music box", "Tiny, delicate music box", "music box lullaby toy bell ambient", (int) Instrument::musicBox, "Ambient" },
+        { "White noise", "Steady white noise, tone sets the brightness", "white noise hiss static sound effect", (int) Instrument::whiteNoise, "Noise" },
+        { "Pink noise", "Softer noise with less treble", "pink noise rain soft hiss", (int) Instrument::pinkNoise, "Noise" },
+        { "Brown noise", "Deep rumbling noise", "brown noise red rumble low thunder", (int) Instrument::brownNoise, "Noise" },
+        { "Wind", "Noise that whistles around the played pitch", "wind whistle noise ambient air howl", (int) Instrument::wind, "Noise" },
+        { "Waves", "Swelling, rolling ocean noise", "waves ocean sea surf noise ambient", (int) Instrument::waves, "Noise" },
+        { "Steam", "Short hissing burst", "steam hiss burst noise snare riser", (int) Instrument::steam, "Noise" },
+        { "Crackle", "Sparse pops like vinyl or fire", "crackle vinyl fire pops dust noise", (int) Instrument::crackle, "Noise" },
         { "Pluck", "Plucked string (Karplus-Strong)", "pluck guitar string acoustic karplus", (int) Instrument::pluck, "Plucked and mallets" },
         { "Harp", "Bright, long ringing string", "harp string pluck ring", (int) Instrument::harp, "Plucked and mallets" },
         { "Bell", "FM bell, rings and fades", "bell chime glockenspiel fm", (int) Instrument::bell, "Plucked and mallets" },
@@ -2323,6 +2452,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (k == juce::KeyPress::F2Key)                                       timeline.startRename(armedTrack);
     else if (c == 'j' || c == 'J')                                             timeline.scrollToPlayhead();
     else if (c == 'e' || c == 'E')                                             showEffectsPopup(armedTrack);
+    else if (c == 'h' || c == 'H')                                             toggleChordMode();
     else if (c == 'x' || c == 'X')                                             toggleMixer();
     else if (c == '+')                                                         timeline.zoomBy(1.25);
     else if (c == '-')                                                         timeline.zoomBy(0.8);
@@ -2356,6 +2486,66 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
 
 // ---------------------------------------------------------------- UI
 
+void MainComponent::setKeyLock(int index)
+{
+    keyLockIndex = index;
+    static const char* nm[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    static const int major[7] = { 0, 2, 4, 5, 7, 9, 11 }, mi[7] = { 0, 2, 3, 5, 7, 8, 10 };
+    int mask = 0;
+    if (index >= 0)
+        for (int k = 0; k < 7; ++k)
+            mask |= 1 << (((index % 12) + (index >= 12 ? mi[k] : major[k])) % 12);
+    keyLockMask = mask;
+    keyButton.setButtonText(index < 0 ? juce::String("Key: off") : juce::String("Key: ") + nm[index % 12] + (index >= 12 ? " minor" : " major"));
+    keyButton.setToggleState(index >= 0, juce::dontSendNotification);
+    for (auto& h : keyHeld) h = -1;
+    updateChordScale();
+}
+
+void MainComponent::showKeyLockMenu()
+{
+    static const char* nm[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    juce::PopupMenu m;
+    m.addItem(1, "Off", true, keyLockIndex < 0);
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        m.addSeparator();
+        for (int k = 0; k < 12; ++k)
+            m.addItem(100 + mode * 12 + k, juce::String(nm[k]) + (mode == 0 ? " major" : " minor"), true, keyLockIndex == mode * 12 + k);
+    }
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&keyButton), [safe = juce::Component::SafePointer<MainComponent>(this)](int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        safe->setKeyLock(r == 1 ? -1 : r - 100);
+    });
+}
+
+void MainComponent::toggleChordMode()
+{
+    chordMode = !chordMode.load();
+    chordButton.setToggleState(chordMode.load(), juce::dontSendNotification);
+    updateChordScale();
+}
+
+// The key of the armed track (or the chosen fallback key when it has no notes) as a pitch-class mask.
+void MainComponent::updateChordScale()
+{
+    int tonic = chordKeyTonic;
+    bool minor = chordKeyMinor;
+    if (keyLockIndex >= 0)
+    {
+        tonic = keyLockIndex % 12;
+        minor = keyLockIndex >= 12;   // a locked key wins over the detected one
+    }
+    else if (armedTrack >= 0 && armedTrack < (int) song.tracks.size())
+        detectTrackKey(song.tracks[(size_t) armedTrack], tonic, minor);   // keeps the fallback when empty
+    static const int major[7] = { 0, 2, 4, 5, 7, 9, 11 }, mi[7] = { 0, 2, 3, 5, 7, 8, 10 };
+    int mask = 0;
+    for (int k = 0; k < 7; ++k)
+        mask |= 1 << ((tonic + (minor ? mi[k] : major[k])) % 12);
+    chordScaleMask = mask;
+}
+
 void MainComponent::timerCallback()
 {
     if (++tick % 30 == 0)
@@ -2372,6 +2562,44 @@ void MainComponent::timerCallback()
             shownTitle = t;
             top->setName(t);
         }
+
+    if (chordMode.load() && tick % 6 == 0)
+        updateChordScale();
+
+    // Playback stops by itself: at the end of the selected clip, else at the end of the last clip of an unmuted track.
+    // Only if it started before that point, and never while recording.
+    {
+        const bool playing = sequencer.isPlaying() && !sequencer.isRecording();
+        if (!playing)
+            stopAtBeat = -1.0;
+        else
+        {
+            const double pos = sequencer.getPositionBeats();
+            double end = -1.0;
+            const int st = timeline.selectedClipTrack, sc = timeline.selectedClip;
+            if (sc >= 0 && st >= 0 && st < (int) song.tracks.size() && sc < (int) song.tracks[(size_t) st].clips.size())
+            {
+                const auto& c = song.tracks[(size_t) st].clips[(size_t) sc];
+                end = c.start + c.length;
+            }
+            else
+            {
+                for (const auto& tr : song.tracks)
+                    if (!tr.mute)
+                        for (const auto& c : tr.clips)
+                            end = juce::jmax(end, c.start + c.length);
+            }
+
+            if (!wasPlayingForStop)
+                stopAtBeat = (end >= 0.0 && pos < end) ? 1.0 : -1.0;   // here: "armed" flag, 1 = may stop
+            if (stopAtBeat >= 0.0 && end >= 0.0 && pos >= end)
+            {
+                stopAtBeat = -1.0;
+                stopAll();
+            }
+        }
+        wasPlayingForStop = playing;
+    }
 
     // Meters: the sequencer hands out peaks once, so they are read here and shared by timeline and mixer.
     for (int t = 0; t < maxTracks; ++t)
@@ -2444,6 +2672,10 @@ void MainComponent::resized()
     recButton.setBounds(transport.removeFromLeft(44));   transport.removeFromLeft(16);
     clickButton.setBounds(transport.removeFromLeft(92));
     quantizeButton.setBounds(bar.removeFromRight(96));   // far right
+    bar.removeFromRight(8);
+    chordButton.setBounds(bar.removeFromRight(76));
+    bar.removeFromRight(8);
+    keyButton.setBounds(bar.removeFromRight(112));
     bar.removeFromRight(16);
 
     positionLabel.setBounds(bar.removeFromRight(86));
@@ -2537,6 +2769,20 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(24, "Rename track\tF2");
             m.addItem(25, "Open plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
             m.addItem(23, "Next track\tTab");
+            m.addSeparator();
+            m.addItem(70, "Chord mode (one key plays a chord)\tH", true, o.chordMode.load());
+            {
+                static const char* nm[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+                juce::PopupMenu keys;
+                for (int mode = 0; mode < 2; ++mode)
+                {
+                    if (mode == 1) keys.addSeparator();
+                    for (int k = 0; k < 12; ++k)
+                        keys.addItem(100 + mode * 12 + k, juce::String(nm[k]) + (mode == 0 ? " major" : " minor"), true,
+                                     o.chordKeyTonic == k && o.chordKeyMinor == (mode == 1));
+                }
+                m.addSubMenu("Chord key for empty tracks", keys);
+            }
             break;
         case 3:
             m.addItem(30, "Play / stop\tSpace");
@@ -2546,6 +2792,14 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(36, "Show position line\tJ");
             m.addSeparator();
             m.addItem(33, "Metronome click\tM", true, o.sequencer.isMetronomeOn());
+            {
+                juce::PopupMenu speed;
+                static const char* speedNames[] = { "Half speed (every 2 beats)", "Normal (every beat)", "Double (1/8 notes)", "Four times (1/16 notes)" };
+                static const double speedSteps[] = { 2.0, 1.0, 0.5, 0.25 };
+                for (int k = 0; k < 4; ++k)
+                    speed.addItem(80 + k, speedNames[k], true, o.sequencer.getClickStep() == speedSteps[k]);
+                m.addSubMenu("Metronome speed", speed);
+            }
             m.addItem(37, "Quantize while recording", true, o.quantizeRec);
             {
                 juce::PopupMenu grid;
@@ -2570,6 +2824,14 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
 void MainComponent::AppMenu::menuItemSelected(int id, int)
 {
     auto& o = owner;
+    if (id >= 100 && id < 124)
+    {
+        o.chordKeyTonic = (id - 100) % 12;
+        o.chordKeyMinor = id >= 112;
+        o.updateChordScale();
+        o.grabKeyboardFocus();
+        return;
+    }
     switch (id)
     {
         case 1:  o.newProject(); break;
@@ -2615,7 +2877,14 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 33: o.sequencer.setMetronome(!o.sequencer.isMetronomeOn()); break;
         case 34: o.countIn = !o.countIn; break;
         case 37: o.quantizeRec = !o.quantizeRec; o.updateQuantizeButton(); break;
+        case 80: case 81: case 82: case 83:
+        {
+            static const double speedSteps[] = { 2.0, 1.0, 0.5, 0.25 };
+            o.sequencer.setClickStep(speedSteps[id - 80]);
+            break;
+        }
         case 60: case 61: case 62: case 63: o.quantizeIndex = id - 60; o.quantizeRec = true; o.updateQuantizeButton(); break;
+        case 70: o.toggleChordMode(); break;
         case 42: o.toggleMixer(); break;
         case 43: o.timeline.zoomBy(1.25); break;
         case 44: o.timeline.zoomBy(0.8); break;

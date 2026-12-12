@@ -67,6 +67,38 @@ public:
         }
     }
 
+    // ---- Dialogs (AlertWindow): same dark purple as the app, small icon badge, rounded buttons.
+    void drawAlertBox(juce::Graphics& g, juce::AlertWindow& a, const juce::Rectangle<int>& textArea, juce::TextLayout& layout) override
+    {
+        const auto bounds = a.getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff2b1f38));
+        g.fillRect(bounds);
+        g.setColour(juce::Colour(0xff473659));
+        g.drawRect(bounds, 1.0f);
+
+        const auto type = a.getAlertType();
+        if (type != juce::MessageBoxIconType::NoIcon)
+        {
+            const juce::String glyph = type == juce::MessageBoxIconType::WarningIcon ? "!" : type == juce::MessageBoxIconType::InfoIcon ? "i" : "?";
+            const auto badge = juce::Rectangle<float>(32.0f, 32.0f).withPosition((float) textArea.getX() - 52.0f, (float) textArea.getY() + 2.0f);
+            g.setColour(juce::Colour(0xffff85bd).withAlpha(0.18f));
+            g.fillEllipse(badge);
+            g.setColour(juce::Colour(0xffff85bd));
+            g.setFont(juce::Font(juce::FontOptions(19.0f, juce::Font::bold)));
+            g.drawText(glyph, badge.toNearestInt(), juce::Justification::centred);
+        }
+
+        g.setColour(juce::Colour(0xfffbeef8));
+        layout.draw(g, textArea.toFloat());
+    }
+
+    juce::Font getAlertWindowTitleFont() override   { return juce::Font(juce::FontOptions(16.0f, juce::Font::bold)); }
+    juce::Font getAlertWindowMessageFont() override { return juce::Font(juce::FontOptions(14.0f)); }
+    juce::Font getAlertWindowFont() override        { return juce::Font(juce::FontOptions(14.0f)); }
+    int getAlertWindowButtonHeight() override       { return 30; }
+
+    juce::Font getTextButtonFont(juce::TextButton&, int) override { return juce::Font(juce::FontOptions(13.5f)); }
+
     void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float minPos, float maxPos,
                           juce::Slider::SliderStyle style, juce::Slider& s) override
     {

@@ -26,6 +26,7 @@ public:
     std::function<void(float volume)> onSetMaster;
     std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
     std::function<void(int track)> onDeleteTrack;
+    std::function<void(int track, int semitones)> onTransposeTrack;   // move all notes of the track (adjust key)
     std::function<void()> onAddTrack;
     std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
     std::function<void(int track)> onPickInstrument;

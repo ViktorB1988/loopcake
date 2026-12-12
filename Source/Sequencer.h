@@ -83,6 +83,8 @@ public:
     void setPlaying(bool b)    { playing = b; }
     void setRecording(bool b)  { recording = b; }
     void setMetronome(bool b)  { metronome = b; }
+    void setClickStep(double beats) { clickStep = beats; }   // distance between clicks: 2, 1, 0.5 or 0.25 beats
+    double getClickStep() const { return clickStep; }
     // Count-in: three clicks at endBeat-3, -2, -1 (always audible), then recording starts at endBeat. Pass a very negative value to cancel.
     void setCountInEnd(double endBeat) { countInEnd = endBeat; }
     bool isPlaying() const     { return playing; }
@@ -151,7 +153,10 @@ private:
     juce::MidiBuffer emptyMidi;
     juce::AudioBuffer<float> scratch;
     bool wasPlaying = false;
+    int fadeLeft = 0, fadeTotal = 0;   // stop: short fade-out before everything is cut
+    void killVoices();
     std::atomic<bool> jumped { false };
+    std::atomic<double> clickStep { 1.0 };
     int clickPos = -1;
     double clickFreq = 1000.0;
 };

@@ -87,6 +87,8 @@ private:
     void copyNotes(bool cut);
     void pasteNotes();                                // right after the copied notes (or the previous paste)
     std::vector<Note> noteClipboard;                  // starts relative to the earliest copied note
+    int copyTrack = -1, copyClip = -1, pasteTrack = -1, pasteClip = -1;   // where the notes came from / where they were last pasted
+    double copyAbs = 0.0;                             // song position of the earliest copied note
     double copyEnd = 0.0, lastPasteEnd = -1.0;       // where the copied notes end / where the last paste ended
     int velTop() const { return getHeight() - sbH - velH; }
     void paintVelocity(juce::Graphics& g);

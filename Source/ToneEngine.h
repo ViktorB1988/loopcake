@@ -44,6 +44,8 @@ private:
     float damp = 0.996f;
     juce::Random rng;
     float lastOut = 0.0f;
+    double pk[3] {};            // pink noise filter state
+    double brown = 0.0;         // brown noise integrator
 };
 
 class ToneEngine
@@ -62,6 +64,7 @@ public:
         synth.renderNextBlock(buffer, midi, startSample, numSamples);
     }
     void allNotesOff() { synth.allNotesOff(0, true); }
+    void hardOff() { synth.allNotesOff(0, false); }   // cut everything at once (no release tail)
 
 private:
     const SynthParams* params = nullptr;

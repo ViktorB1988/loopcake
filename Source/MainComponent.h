@@ -207,6 +207,25 @@ private:
 
     int armedTrack = 0;     // receives live MIDI; new recordings go here
     int recTrack = 0;
+    // Chord mode: one key plays a whole chord (triad + 7th) of the armed track's key.
+    juce::TextButton chordButton { "Chords" };
+    std::atomic<bool> chordMode { false };
+    std::atomic<int> chordScaleMask { 0xAB5 };   // bit per pitch class of the key's scale (C major)
+    int chordKeyTonic = 0;                       // key used when the armed track has no notes yet
+    bool chordKeyMinor = false;
+    juce::CriticalSection chordLock;
+    std::vector<int> chordHeld[128];             // pressed key -> notes that sound for it
+    // Key lock: live notes outside the chosen key are moved to the nearest note of the key.
+    juce::TextButton keyButton { "Key: off" };
+    std::atomic<int> keyLockMask { 0 };          // 0 = off, else one bit per pitch class
+    int keyLockIndex = -1;                       // -1 off, 0..11 major, 12..23 minor
+    int keyHeld[128] {};                         // key pressed -> note that actually sounds (-1 none)
+    void setKeyLock(int index);
+    void showKeyLockMenu();
+    void updateChordScale();
+    void toggleChordMode();
+    double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
+    bool wasPlayingForStop = false;
     FlatLook flatLook;   // must outlive the controls that use it
     juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, quantizeButton { "Quantize" };
     // Menu bar at the top of the window (File / Edit / Track / Transport / View).

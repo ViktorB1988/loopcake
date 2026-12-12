@@ -121,7 +121,9 @@ enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugi
                         bass, organ, pluck, strings, bell, lead,     // the extra built-in sounds (ToneEngine)
                         subBass, acidBass, brass, sawLead, chip, warmPad, vibes, marimba, kalimba, harp, flute,
                         drone, glassPad, choirPad, shimmerPad, darkPad, airPad, bowed, crystal,
-                        acidSquare, acidLead, squelch, acidStab, raveStab, acidPluck };   // acid family   // ambient sounds
+                        acidSquare, acidLead, squelch, acidStab, raveStab, acidPluck,
+                        aurora, tapePad, cathedral, frozen, nebula, musicBox,          // more ambient
+                        whiteNoise, pinkNoise, brownNoise, wind, waves, steam, crackle };   // noise family   // acid family   // ambient sounds
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -164,6 +166,19 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::acidStab:  return "Acid stab";
         case Instrument::raveStab:  return "Rave stab";
         case Instrument::acidPluck: return "Acid pluck";
+        case Instrument::aurora:     return "Aurora";
+        case Instrument::tapePad:    return "Tape pad";
+        case Instrument::cathedral:  return "Cathedral";
+        case Instrument::frozen:     return "Frozen";
+        case Instrument::nebula:     return "Nebula";
+        case Instrument::musicBox:   return "Music box";
+        case Instrument::whiteNoise: return "White noise";
+        case Instrument::pinkNoise:  return "Pink noise";
+        case Instrument::brownNoise: return "Brown noise";
+        case Instrument::wind:       return "Wind";
+        case Instrument::waves:      return "Waves";
+        case Instrument::steam:      return "Steam";
+        case Instrument::crackle:    return "Crackle";
     }
     return "Synth";
 }
@@ -286,6 +301,39 @@ struct Track
     Env env;                              // envelope of the current instrument
     std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
 };
+
+// The major or minor key that holds the most note time of a track (tonic weight breaks ties).
+// Returns false when the track has no notes.
+inline bool detectTrackKey(const Track& track, int& tonicOut, bool& minorOut)
+{
+    double weight[12] = {};
+    double total = 0.0;
+    for (const auto& c : track.clips)
+        for (const auto& n : c.notes)
+        {
+            const double w = n.length > 0.1 ? n.length : 0.1;
+            weight[((n.pitch % 12) + 12) % 12] += w;
+            total += w;
+        }
+    if (total <= 0.0)
+        return false;
+
+    static const int major[7] = { 0, 2, 4, 5, 7, 9, 11 }, minor[7] = { 0, 2, 3, 5, 7, 8, 10 };
+    double best = -1.0;
+    for (int tonic = 0; tonic < 12; ++tonic)
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            bool in[12] = {};
+            for (int k = 0; k < 7; ++k)
+                in[(tonic + (mode == 0 ? major[k] : minor[k])) % 12] = true;
+            double score = 0.0;
+            for (int pc = 0; pc < 12; ++pc)
+                if (in[pc]) score += weight[pc];
+            score += 0.2 * weight[tonic] + (mode == 1 ? 0.05 * weight[tonic] : 0.0);
+            if (score > best) { best = score; tonicOut = tonic; minorOut = (mode == 1); }
+        }
+    return true;
+}
 
 struct Song
 {

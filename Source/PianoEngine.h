@@ -44,6 +44,7 @@ public:
         synth.renderNextBlock(buffer, midi, startSample, numSamples);
     }
     void allNotesOff() { synth.allNotesOff(0, true); }
+    void hardOff() { synth.allNotesOff(0, false); }   // cut everything at once (no release tail)
 
 private:
     const SynthParams* params = nullptr;

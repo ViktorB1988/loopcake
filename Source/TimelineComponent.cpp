@@ -330,8 +330,12 @@ void TimelineComponent::paint(juce::Graphics& g)
                 }
         }
 
+        // Position line: 2 px with a dark edge so it stays visible on top of a bar line.
+        const int ix = (int) px;
+        g.setColour(bg.darker(0.6f).withAlpha(0.85f));
+        g.fillRect(ix - 2, 0, 5, bottom);
         g.setColour(sequencer.isRecording() ? rec : play);
-        g.drawVerticalLine((int) px, 0.0f, (float) bottom);
+        g.fillRect(ix - 1, 0, 2, bottom);
     }
 
     // Empty area below the lanes: a hint instead of a blank void.
@@ -722,10 +726,59 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             juce::PopupMenu menu;
             menu.addItem(2, "Change instrument...");
             menu.addItem(3, "Rename");
+
+            // Adjust key: moves the whole track so that its detected key becomes the chosen one.
+            static const char* names[12] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+            int tonic = 0;
+            bool isMinor = false;
+            const auto& tr = song.tracks[(size_t) t];
+            const bool hasKey = tr.instrument != Instrument::drums && detectTrackKey(tr, tonic, isMinor);
+            juce::PopupMenu keys;
+            if (hasKey)
+            {
+                keys.addSectionHeader(juce::String("Now: ") + names[tonic] + (isMinor ? " minor" : " major"));
+                for (int mode = 0; mode < 2; ++mode)
+                {
+                    keys.addSeparator();
+                    for (int k = 0; k < 12; ++k)
+                        keys.addItem(100 + mode * 12 + k, juce::String(names[k]) + (mode == 0 ? " major" : " minor"),
+                                     !(k == tonic && (mode == 1) == isMinor));
+                }
+            }
+            menu.addSubMenu("Adjust key to...", keys, hasKey);
+
+            // Octave shifts; only offered when every note still fits into the MIDI range.
+            int lo = 127, hi = 0;
+            for (const auto& c : tr.clips)
+                for (const auto& n : c.notes) { lo = juce::jmin(lo, n.pitch); hi = juce::jmax(hi, n.pitch); }
+            const bool hasNotes = hi >= lo;
+            juce::PopupMenu octaves;
+            for (int o : { 2, 1, -1, -2 })
+                octaves.addItem(200 + o + 2, juce::String(o > 0 ? "Up " : "Down ") + juce::String(std::abs(o)) + (std::abs(o) == 1 ? " octave" : " octaves"),
+                                hasNotes && lo + o * 12 >= 0 && hi + o * 12 <= 127);
+            menu.addSubMenu("Transpose octave", octaves, hasNotes && tr.instrument != Instrument::drums);
             menu.addSeparator();
             menu.addItem(1, "Delete track", numTracks() > 1);
-            menu.showMenuAsync(juce::PopupMenu::Options(), [this, t](int result)
+            menu.showMenuAsync(juce::PopupMenu::Options(), [this, t, tonic, isMinor](int result)
             {
+                if (result >= 200 && result < 210)
+                {
+                    if (onTransposeTrack)
+                        onTransposeTrack(t, (result - 202) * 12);
+                    return;
+                }
+                if (result >= 100)
+                {
+                    // Compare keys through their major equivalent (A minor = C major), then take the shortest move.
+                    const int from = isMinor ? (tonic + 3) % 12 : tonic;
+                    const int idx = result - 100;
+                    const int to = idx >= 12 ? (idx - 12 + 3) % 12 : idx;
+                    int shift = ((to - from) % 12 + 12) % 12;
+                    if (shift > 6) shift -= 12;
+                    if (onTransposeTrack)
+                        onTransposeTrack(t, shift);
+                    return;
+                }
                 if (result == 1 && onDeleteTrack)         onDeleteTrack(t);
                 else if (result == 2 && onPickInstrument) onPickInstrument(t);
                 else if (result == 3)                     beginRename(t);
