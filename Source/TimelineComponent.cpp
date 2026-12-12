@@ -123,6 +123,8 @@ void TimelineComponent::paint(juce::Graphics& g)
 
         // One pitch scale for everything in the lanes (clips, the take being recorded, held keys),
         // so a held key and its growing note always sit on the same line.
+        // The pitch range moves in whole octaves (at least 3) and eases to its new position, so a note a bit
+        // higher or lower than the rest never makes the notes jump.
         int lo = 127, hi = 0;
         auto include = [&](int p) { lo = juce::jmin(lo, p); hi = juce::jmax(hi, p); };
         for (auto& t : song.tracks)
@@ -131,13 +133,33 @@ void TimelineComponent::paint(juce::Graphics& g)
         for (auto& note : liveNotes) include(note.pitch);
         for (int p = 0; p < 128; ++p)
             if (sequencer.isNoteHeld(p)) include(p);
-        if (hi < lo) { lo = 55; hi = 77; }
-        const int span = juce::jmax(36, hi - lo + 1);
-        const int base = (lo + hi) / 2 - span / 2;   // lowest pitch shown
+        if (hi < lo) { lo = 48; hi = 83; }
+        lo = lo / 12 * 12;
+        hi = hi / 12 * 12 + 11;
+        for (bool down = true; hi - lo + 1 < 36;)
+        {
+            if (down && lo >= 12) lo -= 12;
+            else if (hi <= 115) hi += 12;
+            else lo -= 12;
+            down = !down;
+        }
+        {
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
+            const double dt = shownInit ? juce::jmin(100.0, nowMs - lastRangeMs) : 1000.0;
+            lastRangeMs = nowMs;
+            const float k = 1.0f - std::exp(-(float) dt / 70.0f);   // ~150 ms glide
+            shownInit = true;
+            shownBase += ((float) lo - shownBase) * k;
+            shownSpan += ((float) (hi - lo + 1) - shownSpan) * k;
+            if (std::abs(shownBase - (float) lo) > 0.02f || std::abs(shownSpan - (float) (hi - lo + 1)) > 0.02f)
+                repaint();
+            else { shownBase = (float) lo; shownSpan = (float) (hi - lo + 1); }
+        }
+        const float base = shownBase, span = shownSpan;
         auto noteY = [&](int pitch, int t)
         {
             const float top = (float) laneTop(t) + 14.0f, height = (float) lh - 32.0f;
-            return top + height * (1.0f - (float) (pitch - base) / (float) span);
+            return top + height * (1.0f - ((float) pitch - base) / span);
         };
 
         // Clips

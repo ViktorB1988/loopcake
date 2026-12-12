@@ -12,6 +12,18 @@ FetchContent_Declare(
     GIT_SHALLOW ON)
 FetchContent_MakeAvailable(JUCE)
 
+# Windows: JUCE opens every window (menus, popups, dialogs) with Direct2D, which makes popup menus
+# open noticeably late. Use the software renderer (engine 0) instead. Idempotent patch of the fetched source.
+if(WIN32)
+    set(_juce_win "${juce_SOURCE_DIR}/modules/juce_gui_basics/native/juce_Windowing_windows.cpp")
+    file(READ "${_juce_win}" _juce_win_text)
+    string(REPLACE "(HWND) parentHWND, false, 1 };" "(HWND) parentHWND, false, 0 };" _juce_win_patched "${_juce_win_text}")
+    if(NOT _juce_win_patched STREQUAL _juce_win_text)
+        file(WRITE "${_juce_win}" "${_juce_win_patched}")
+        message(STATUS "Patched JUCE: software renderer for all windows")
+    endif()
+endif()
+
 juce_add_gui_app(CustomDAW
     PRODUCT_NAME "Loopcake"
     COMPANY_NAME "Personal"

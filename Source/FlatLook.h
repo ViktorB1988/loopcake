@@ -12,6 +12,8 @@ public:
         return juce::Font(juce::FontOptions(14.0f));
     }
 
+    juce::Font getPopupMenuFont() override { return juce::Font(juce::FontOptions(14.5f)); }   // menu text
+
     void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool down) override
     {
         auto c = b.findColour(b.getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);

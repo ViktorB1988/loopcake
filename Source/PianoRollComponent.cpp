@@ -56,8 +56,14 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     closeGapToggle.setWantsKeyboardFocus(false);
     closeGapToggle.setMouseClickGrabsKeyboardFocus(false);
     closeGapToggle.setColour(juce::ToggleButton::textColourId, text);
-    closeGapToggle.setTooltip("When a note is deleted, move all later notes back so no gap remains");
+    closeGapToggle.setTooltip("Ripple: when you delete, move or lengthen a note, later notes follow. Alt while dragging = opposite.");
     addAndMakeVisible(closeGapToggle);
+
+    startTimerHz(20);   // watches the Alt key for the Ripple checkbox
+    hScroll.addListener(this);
+    hScroll.setAutoHide(false);
+    hScroll.setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff7a62a0));
+    addAndMakeVisible(hScroll);
 }
 
 Clip* PianoRollComponent::clip()
@@ -100,6 +106,29 @@ void PianoRollComponent::resized()
     equalButton.setBounds(getWidth() - 206, 1, 104, toolH - 3);
     gapButton.setBounds(getWidth() - 306, 1, 94, toolH - 3);
     closeGapToggle.setBounds(getWidth() - 406, 1, 96, toolH - 3);
+    hScroll.setBounds(keyW, getHeight() - sbH, juce::jmax(0, getWidth() - keyW), sbH);
+    updateScrollBar();
+}
+
+void PianoRollComponent::timerCallback()
+{
+    const bool alt = juce::ModifierKeys::getCurrentModifiersRealtime().isAltDown();
+    if (alt != closeGapToggle.showInverted)
+    {
+        closeGapToggle.showInverted = alt;
+        closeGapToggle.setAlpha(alt ? 0.5f : 1.0f);   // greyed while Alt flips the setting
+        closeGapToggle.repaint();
+    }
+}
+
+void PianoRollComponent::updateScrollBar()
+{
+    if (const auto* c = clip())
+    {
+        const double visible = (getWidth() - keyW - 12) / ppb();
+        hScroll.setRangeLimits(0.0, c->length);
+        hScroll.setCurrentRange(viewStart, juce::jmin(visible, c->length), juce::dontSendNotification);
+    }
 }
 
 void PianoRollComponent::clampView()
@@ -170,6 +199,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     auto* c = clip();
     if (c == nullptr)
         return;
+    updateScrollBar();
     if (needsCentre)
         centreOnNotes();
 
@@ -282,6 +312,13 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
     }
 
+    if (pickingTemplate)
+    {
+        g.setColour(play);
+        g.setFont(13.0f);
+        g.drawText("Click the template note  (Esc cancels)", keyW + 8, 0, closeGapToggle.getX() - keyW - 16, toolH, juce::Justification::centredLeft);
+    }
+
     // Pitch labels only (no keyboard): note names on every C, drum names on the drum pads.
     // A key held on the controller lights up its row label; clicking the gutter still plays the note.
     g.setColour(bg);
@@ -342,7 +379,14 @@ void PianoRollComponent::nudgeLengths(int direction)
         auto& n = c->notes[(size_t) i];
         if (n.start < -1.0e-9 || n.start >= c->length - 1.0e-9)
             continue;
-        n.length = juce::jmax(s, n.length + direction * s);
+        const double oldEnd = n.start + n.length;
+        const double newLength = juce::jmax(s, n.length + direction * s);
+        const double delta = newLength - n.length;
+        n.length = newLength;
+        if (closeGapToggle.getToggleState() && !selection.empty() && delta != 0.0)
+            for (int j = 0; j < (int) c->notes.size(); ++j)
+                if (j != i && c->notes[(size_t) j].start >= oldEnd - 1.0e-6)
+                    c->notes[(size_t) j].start += delta;
         any = true;
     }
     if (any)
@@ -379,6 +423,16 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
     auto* c = clip();
     if (c == nullptr)
         return;
+
+    if (pickingTemplate)
+    {
+        pickingTemplate = false;
+        const int t = e.x >= keyW && e.y >= rulerH ? hitNote((float) e.x, (float) e.y) : -1;
+        if (t >= 0)
+            applyTemplateLength(c->notes[(size_t) t].length, closeGapToggle.getToggleState() != e.mods.isAltDown());   // the clicked note's length is used
+        repaint();
+        return;
+    }
 
     // The position line can be grabbed in the ruler or on the line itself (unless a note is in the way).
     dirty = false;
@@ -419,8 +473,12 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
         }
 
         original.clear();
+        others.clear();
         for (int i : selection)
             original.emplace_back(i, c->notes[(size_t) i]);
+        for (int i = 0; i < (int) c->notes.size(); ++i)
+            if (!selection.count(i) && !outsideClip(c->notes[(size_t) i], *c))
+                others.emplace_back(i, c->notes[(size_t) i]);
 
         drag = onNoteEnd(c->notes[(size_t) hit], (float) e.x) ? Drag::resize : Drag::move;
         downBeat = beatAt((float) e.x);
@@ -468,6 +526,19 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
             dBeat = juce::jmax(dBeat, -minStart);
             dPitch = juce::jlimit(-minPitch, 127 - maxPitch, dPitch);
 
+            // Ripple: notes after the last selected one follow along (Alt inverts the setting).
+            const bool ripple = closeGapToggle.getToggleState() != e.mods.isAltDown();
+            double lastSel = -1e9;
+            for (auto& [i, n] : original)
+                lastSel = juce::jmax(lastSel, n.start);
+            for (auto& [i, n] : others)
+            {
+                auto& target = c->notes[(size_t) i];
+                target = n;
+                if (ripple && n.start > lastSel + 1.0e-6)
+                    target.start = n.start + dBeat;
+            }
+
             for (auto& [i, n] : original)
             {
                 auto& target = c->notes[(size_t) i];
@@ -483,11 +554,22 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
         }
         else
         {
+            const bool ripple = closeGapToggle.getToggleState() != e.mods.isAltDown();
+            const Note* last = nullptr;   // the selected note that starts last decides how far the rest moves
             for (auto& [i, n] : original)
             {
                 auto& target = c->notes[(size_t) i];
                 target = n;
                 target.length = juce::jmax(s, n.length + dBeat);
+                if (last == nullptr || n.start > last->start)
+                    last = &n;
+            }
+            for (auto& [i, n] : others)
+            {
+                auto& target = c->notes[(size_t) i];
+                target = n;
+                if (ripple && last != nullptr && n.start >= last->start + last->length - 1.0e-6)
+                    target.start = n.start + (juce::jmax(s, last->length + dBeat) - last->length);
             }
         }
         dirty = true;
@@ -597,12 +679,13 @@ void PianoRollComponent::removeNotes(std::vector<int> indices)
         removed.push_back(c->notes[(size_t) *it]);
         c->notes.erase(c->notes.begin() + *it);
     }
-    if (closeGapToggle.getToggleState())
+    const bool alt = juce::ModifierKeys::currentModifiers.isAltDown();   // Alt inverts the Ripple setting
+    if (closeGapToggle.getToggleState() != alt)
     {
         closeGapsAfter(removed);
         return;
     }
-    if (askedAboutGap)
+    if (askedAboutGap || closeGapToggle.getToggleState() || alt)   // Alt = delete without ripple, no question
         return;
     askedAboutGap = true;
     juce::MessageManager::callAsync([this, removed]
@@ -611,7 +694,7 @@ void PianoRollComponent::removeNotes(std::vector<int> indices)
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()
                                          .withIconType(juce::MessageBoxIconType::QuestionIcon)
                                          .withTitle("Close the gap?")
-                                         .withMessage("Move later notes back?\nAlways: tick \"Close gap\" above.")
+                                         .withMessage("Move later notes back?\nAlways: tick \"Ripple\" above.")
                                          .withButton("Yes")
                                          .withButton("No"),
                                      [safe, removed](int result)
@@ -752,17 +835,29 @@ void PianoRollComponent::equalizeLengths()
 {
     auto* c = clip();
     if (c == nullptr || c->notes.empty()) return;
+    pickingTemplate = true;   // the next click on a note chooses the template length
+    repaint();
+}
 
-    int ref = -1;   // earliest note among the affected ones
-    for (int i = 0; i < (int) c->notes.size(); ++i)
-        if ((selection.empty() || selection.count(i)) && (ref < 0 || c->notes[(size_t) i].start < c->notes[(size_t) ref].start))
-            ref = i;
-    if (ref < 0) return;
-
-    const double len = c->notes[(size_t) ref].length;
+void PianoRollComponent::applyTemplateLength(double len, bool ripple)
+{
+    auto* c = clip();
+    if (c == nullptr) return;
+    std::vector<int> affected;
     for (int i = 0; i < (int) c->notes.size(); ++i)
         if (selection.empty() || selection.count(i))
-            c->notes[(size_t) i].length = len;
+            affected.push_back(i);
+    std::sort(affected.begin(), affected.end(), [&](int a, int b) { return c->notes[(size_t) a].start < c->notes[(size_t) b].start; });
+    for (int i : affected)   // earliest first, so each change carries the later notes along
+    {
+        auto& n = c->notes[(size_t) i];
+        const double oldEnd = n.start + n.length, delta = len - n.length;
+        n.length = len;
+        if (ripple && delta != 0.0)
+            for (int j = 0; j < (int) c->notes.size(); ++j)
+                if (j != i && c->notes[(size_t) j].start >= oldEnd - 1.0e-6)
+                    c->notes[(size_t) j].start += delta;
+    }
     finishEdit();
     repaint();
 }
@@ -776,7 +871,7 @@ bool PianoRollComponent::handleKey(const juce::KeyPress& k)
     const auto ch = k.getTextCharacter();
     const bool shift = k.getModifiers().isShiftDown();
 
-    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && !selection.empty())
+    if ((k.getKeyCode() == juce::KeyPress::deleteKey || k.getKeyCode() == juce::KeyPress::backspaceKey) && !selection.empty())   // any modifiers (Alt inverts Ripple)
     {
         deleteSelected();
         return true;
@@ -791,6 +886,12 @@ bool PianoRollComponent::handleKey(const juce::KeyPress& k)
     if (ch == 'l' || ch == 'L')
     {
         equalizeLengths();
+        return true;
+    }
+    if (pickingTemplate && k.getKeyCode() == juce::KeyPress::escapeKey)
+    {
+        pickingTemplate = false;
+        repaint();
         return true;
     }
     if (ch == '[' || ch == ']')

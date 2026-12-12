@@ -174,6 +174,7 @@ private:
     juce::AudioSourcePlayer player;
 
     TimelineComponent timeline { song, sequencer };
+    juce::TooltipWindow tooltipWindow { this, 600 };
     PianoRollComponent pianoRoll { song, sequencer };
     bool pianoRollOpen = false;
     int clickRollTrack = -1, clickRollClip = -1;   // clip the roll showed before the current click

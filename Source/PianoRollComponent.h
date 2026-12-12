@@ -9,7 +9,27 @@
 // Piano roll for one clip. Mouse: double-click empty = add note, double-click note = delete,
 // drag = move, drag right edge = resize, drag empty = rubber-band select, shift = add to selection.
 // Keys: Delete, Q (quantize selection, or all), L (equal length), Ctrl+A, arrows (transpose / nudge selection).
-class PianoRollComponent : public juce::Component
+// Ripple checkbox that shows the inverted state (and is dimmed) while Alt is held.
+class RippleToggle : public juce::ToggleButton
+{
+public:
+    using juce::ToggleButton::ToggleButton;
+    bool showInverted = false;
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        if (!showInverted)
+        {
+            juce::ToggleButton::paintButton(g, over, down);
+            return;
+        }
+        const bool real = getToggleState();
+        setToggleState(!real, juce::dontSendNotification);
+        juce::ToggleButton::paintButton(g, over, down);
+        setToggleState(real, juce::dontSendNotification);
+    }
+};
+
+class PianoRollComponent : public juce::Component, private juce::ScrollBar::Listener, private juce::Timer
 {
 public:
     PianoRollComponent(Song& s, Sequencer& q);
@@ -44,7 +64,7 @@ public:
 private:
     enum class Drag { none, move, resize, rubber, key, playhead };
 
-    static constexpr int keyW = 44, toolH = 22, rulerH = 44;   // keyW: slim label gutter (no keyboard drawing)
+    static constexpr int keyW = 44, toolH = 22, rulerH = 44, sbH = 12;   // keyW: slim label gutter (no keyboard drawing)
 
     Clip* clip();
     const Clip* clip() const;
@@ -53,11 +73,16 @@ private:
     double beatAt(float x) const { return viewStart + (x - keyW) / ppb(); }
     int pitchAt(float y) const   { return topPitch - (int) std::floor((y - rulerH) / (float) rowH); }
     float yOf(int pitch) const   { return (float) (rulerH + (topPitch - pitch) * rowH); }
-    int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH) / rowH); }
+    int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH - sbH) / rowH); }
     double snap() const          { return snaps[(size_t) snapIndex]; }
     int hitNote(float x, float y) const;
     juce::Rectangle<float> noteRect(const Note&) const;
 
+    void scrollBarMoved(juce::ScrollBar*, double newStart) override { viewStart = newStart; clampView(); repaint(); }
+    void updateScrollBar();
+    void applyTemplateLength(double len, bool ripple);
+    bool pickingTemplate = false;   // Equal length is waiting for a click on the template note
+    void timerCallback() override;
     void clampView();
     void centreOnNotes();
     void finishEdit();
@@ -79,12 +104,13 @@ private:
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
     juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" };
-    juce::ToggleButton closeGapToggle { "Close gap" };   // deleting a note pulls the later notes back
+    RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back
     void removeNotes(std::vector<int> indices);
     void closeGapsAfter(std::vector<Note> removed);
     bool askedAboutGap = false;   // the "fill the gap?" question is shown once per session
 
     // Zoom: horizontal is a multiple of "whole clip fits"; vertical is the row height in pixels.
+    juce::ScrollBar hScroll { false };   // horizontal scroll through the clip
     double zoomX = 1.0, viewStart = 0.0;   // viewStart = first visible beat of the clip
     int rowH = 14;
 
@@ -94,6 +120,7 @@ private:
     Drag drag = Drag::none;
     bool dirty = false;
     std::vector<std::pair<int, Note>> original;   // selected notes at drag start
+    std::vector<std::pair<int, Note>> others;     // unselected notes at drag start (for ripple)
     double downBeat = 0.0;
     int downPitch = 0, lastPitch = -1, auditionPitch = -1;
     juce::Point<float> rubberStart, rubberEnd;

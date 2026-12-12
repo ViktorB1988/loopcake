@@ -123,6 +123,9 @@ private:
     const Song& song;
     Sequencer& sequencer;
     double viewStart = 0.0;
+    float shownBase = 48.0f, shownSpan = 36.0f;   // eased pitch range of the lanes
+    double lastRangeMs = 0.0;
+    bool shownInit = false;
     double ppb = 40.0;   // pixels per beat
     int volumeDragTrack = -1;
     bool masterDrag = false;
