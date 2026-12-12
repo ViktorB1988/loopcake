@@ -1,0 +1,88 @@
+#pragma once
+
+#include <functional>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "Song.h"
+
+// Small popup with the arpeggiator settings of one track.
+class ArpPanel : public juce::Component
+{
+public:
+    std::function<void(const Arp&)> onChange;
+
+    explicit ArpPanel(const Arp& a) : arp(a)
+    {
+        setSize(260, 190);
+
+        onToggle.setButtonText("Arpeggiator on");
+        onToggle.setToggleState(arp.on, juce::dontSendNotification);
+        onToggle.onClick = [this] { arp.on = onToggle.getToggleState(); changed(); };
+        addAndMakeVisible(onToggle);
+
+        pattern.setTextWhenNothingSelected("");
+        for (int i = 0; i < arpNumPatterns; ++i)
+            pattern.addItem(arpPatternName(i), i + 1);
+        pattern.setSelectedId(arp.pattern + 1, juce::dontSendNotification);
+        patternLabel.setText("Pattern", juce::dontSendNotification);
+        addAndMakeVisible(patternLabel);
+        pattern.onChange = [this] { arp.pattern = pattern.getSelectedId() - 1; changed(); };
+        addAndMakeVisible(pattern);
+        static const int order[arpNumRates] = { 4, 9, 0, 5, 8, 1, 6, 10, 2, 7, 3 };   // slow to fast
+        for (int i : order)
+            rate.addItem(arpRateName(i), i + 1);
+        rate.setSelectedId(arp.rate + 1, juce::dontSendNotification);
+        rateLabel.setText("Rate", juce::dontSendNotification);
+        addAndMakeVisible(rateLabel);
+        rate.onChange = [this] { arp.rate = rate.getSelectedId() - 1; changed(); };
+        addAndMakeVisible(rate);
+        setup(octaves, octavesLabel, "Octaves", { "1", "2", "3" }, arp.octaves - 1, [this](int v) { arp.octaves = v + 1; });
+
+        gateLabel.setText("Gate", juce::dontSendNotification);
+        addAndMakeVisible(gateLabel);
+        gate.setSliderStyle(juce::Slider::LinearHorizontal);
+        gate.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+        gate.setRange(0.1, 1.0, 0.01);
+        gate.setValue(arp.gate, juce::dontSendNotification);
+        gate.setTooltip("How long each note sounds within its step");
+        gate.onValueChange = [this] { arp.gate = (float) gate.getValue(); changed(); };
+        addAndMakeVisible(gate);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(12);
+        onToggle.setBounds(r.removeFromTop(26));
+        r.removeFromTop(8);
+        auto place = [&](juce::Label& l, juce::Component& c)
+        {
+            auto line = r.removeFromTop(28);
+            l.setBounds(line.removeFromLeft(64));
+            c.setBounds(line);
+            r.removeFromTop(4);
+        };
+        place(patternLabel, pattern);
+        place(rateLabel, rate);
+        place(octavesLabel, octaves);
+        place(gateLabel, gate);
+    }
+
+private:
+    Arp arp;
+    juce::ToggleButton onToggle;
+    juce::ComboBox pattern, rate, octaves;
+    juce::Label patternLabel, rateLabel, octavesLabel, gateLabel;
+    juce::Slider gate;
+
+    void changed() { if (onChange) onChange(arp); }
+
+    void setup(juce::ComboBox& box, juce::Label& label, const juce::String& name, const juce::StringArray& items, int selected,
+               std::function<void(int)> set)
+    {
+        label.setText(name, juce::dontSendNotification);
+        addAndMakeVisible(label);
+        box.addItemList(items, 1);
+        box.setSelectedItemIndex(selected, juce::dontSendNotification);
+        box.onChange = [this, &box, set] { set(box.getSelectedItemIndex()); changed(); };
+        addAndMakeVisible(box);
+    }
+};

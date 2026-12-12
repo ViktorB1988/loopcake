@@ -119,7 +119,8 @@ inline void bakeLoop(Clip& c)
 
 enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugin (see Track::vstId)
                         bass, organ, pluck, strings, bell, lead,     // the extra built-in sounds (ToneEngine)
-                        subBass, acidBass, brass, sawLead, chip, warmPad, vibes, marimba, kalimba, harp, flute };
+                        subBass, acidBass, brass, sawLead, chip, warmPad, vibes, marimba, kalimba, harp, flute,
+                        drone, glassPad, choirPad, shimmerPad, darkPad, airPad, bowed, crystal };   // ambient sounds
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -148,6 +149,14 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::kalimba: return "Kalimba";
         case Instrument::harp:    return "Harp";
         case Instrument::flute:   return "Flute";
+        case Instrument::drone:     return "Drone";
+        case Instrument::glassPad:  return "Glass pad";
+        case Instrument::choirPad:  return "Choir pad";
+        case Instrument::shimmerPad:return "Shimmer";
+        case Instrument::darkPad:   return "Dark pad";
+        case Instrument::airPad:    return "Air pad";
+        case Instrument::bowed:     return "Bowed pad";
+        case Instrument::crystal:   return "Crystal";
     }
     return "Synth";
 }
@@ -168,6 +177,77 @@ struct EffectSlot
     int key = 0;
 };
 
+// Volume automation: a line over time (0..1, a multiplier of the track fader). No points = no automation.
+struct AutoPoint
+{
+    double beat = 0.0;
+    float value = 1.0f;
+};
+
+inline float autoVolumeAt(const std::vector<AutoPoint>& p, double beat)
+{
+    if (p.empty())
+        return 1.0f;
+    if (beat <= p.front().beat)
+        return p.front().value;
+    if (beat >= p.back().beat)
+        return p.back().value;
+    for (size_t i = 1; i < p.size(); ++i)
+        if (beat < p[i].beat)
+        {
+            const double span = p[i].beat - p[i - 1].beat;
+            const double f = span > 1.0e-9 ? (beat - p[i - 1].beat) / span : 1.0;
+            return (float) (p[i - 1].value + f * (p[i].value - p[i - 1].value));
+        }
+    return p.back().value;
+}
+
+// Arpeggiator (a per-track MIDI effect in front of the instrument).
+struct Arp
+{
+    bool on = false;
+    int pattern = 0;     // see arpPatternName
+    int rate = 2;        // see arpRateName (2 = 1/16)
+    int octaves = 1;     // 1 .. 3
+    float gate = 0.6f;   // 0.1 .. 1: how much of each step the note sounds
+};
+constexpr int arpNumRates = 11, arpNumPatterns = 10;
+// Rate indices (saved in projects, so only ever append): 0 1/4, 1 1/8, 2 1/16, 3 1/32, 4 1/2, 5 1/4T, 6 1/8T, 7 1/16T, 8 1/8., 9 1/4., 10 1/16.
+inline double arpStepBeats(int rate)
+{
+    static const double v[arpNumRates] = { 1.0, 0.5, 0.25, 0.125, 2.0, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 1.5, 0.375 };
+    return v[juce::jlimit(0, arpNumRates - 1, rate)];
+}
+inline const char* arpRateName(int rate)
+{
+    static const char* n[arpNumRates] = { "1/4", "1/8", "1/16", "1/32", "1/2", "1/4 triplet", "1/8 triplet", "1/16 triplet", "1/8 dotted", "1/4 dotted", "1/16 dotted" };
+    return n[juce::jlimit(0, arpNumRates - 1, rate)];
+}
+inline const char* arpPatternName(int p)
+{
+    static const char* n[arpNumPatterns] = { "Up", "Down", "Up and down", "Random", "As played", "Down and up",
+                                             "Up and down (ends twice)", "Converge (outside in)", "Diverge (inside out)", "Chord (all at once)" };
+    return n[juce::jlimit(0, arpNumPatterns - 1, p)];
+}
+// Which of the `size` notes (sorted low to high, or in playing order for "as played") sounds at this step.
+inline int arpPick(int pattern, int step, int size, juce::Random& rng)
+{
+    if (size <= 1)
+        return 0;
+    const int period = juce::jmax(1, 2 * size - 2);
+    switch (pattern)
+    {
+        case 1:  return size - 1 - (step % size);
+        case 2:  { const int q = step % period; return q < size ? q : period - q; }
+        case 3:  return rng.nextInt(size);
+        case 5:  { const int q = step % period; return size - 1 - (q < size ? q : period - q); }
+        case 6:  { const int q = step % (2 * size); return q < size ? q : 2 * size - 1 - q; }
+        case 7:  { const int k = step % size; return k % 2 == 0 ? k / 2 : size - 1 - k / 2; }
+        case 8:  { const int k = size - 1 - (step % size); return k % 2 == 0 ? k / 2 : size - 1 - k / 2; }
+        default: return step % size;
+    }
+}
+
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
 // synth and "tone / decay" for the drum machine and the piano.
 struct Track
@@ -182,6 +262,8 @@ struct Track
     std::string vstId, vstName, vstState;   // only for Instrument::vst: plugin identifier, display name, saved state (base64)
     std::vector<EffectSlot> effects;   // up to maxEffects
     std::vector<Clip> clips;
+    std::vector<AutoPoint> volumeAuto;   // sorted by beat
+    Arp arp;
 };
 
 struct Song

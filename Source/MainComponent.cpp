@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "ArpPanel.h"
 #include <map>
 
 namespace
@@ -143,6 +144,28 @@ MainComponent::MainComponent()
         song.tracks[(size_t) t].volume = volume;
         syncEngines();
         recordEdit("vol" + juce::String(t));
+    };
+    timeline.onSetAutomation = [this](int t, std::vector<AutoPoint> pts)
+    {
+        song.tracks[(size_t) t].volumeAuto = std::move(pts);
+        publishSong("auto" + juce::String(t));   // the audio thread reads the line from the song
+        timeline.repaint();
+    };
+    timeline.onOpenArp = [this](int t, juce::Rectangle<int> area)
+    {
+        if (t < 0 || t >= (int) song.tracks.size())
+            return;
+        auto panel = std::make_unique<ArpPanel>(song.tracks[(size_t) t].arp);
+        panel->onChange = [this, t](const Arp& a)
+        {
+            if (t < (int) song.tracks.size())
+            {
+                song.tracks[(size_t) t].arp = a;
+                publishSong("arp" + juce::String(t));
+                timeline.repaint();
+            }
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
     };
     timeline.onAddTrack = [this] { addTrack(); };
     timeline.onSetFilter = [this](int t, int which, float value)
@@ -973,7 +996,7 @@ bool MainComponent::renderWavFile(const juce::File& f)
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, bottomH })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, bottomH })
         v << x << ",";
     return v;
 }
@@ -989,6 +1012,7 @@ void MainComponent::loadSettings()
         quantizeIndex = juce::jlimit(0, 3, xml->getIntAttribute("quantizeGrid", 2));
         pianoRoll.setSnapIndex(xml->getIntAttribute("pianoSnap", 2));
         pianoRoll.setCloseGap(xml->getBoolAttribute("closeGap", false));
+        pianoRoll.setAskedAboutGap(xml->getBoolAttribute("gapAsked", false));   // the Ripple question is only ever asked once
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
         updateQuantizeButton();
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
@@ -1011,6 +1035,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("quantizeGrid", quantizeIndex);
     xml.setAttribute("pianoSnap", pianoRoll.getSnapIndex());
     xml.setAttribute("closeGap", pianoRoll.getCloseGap());
+    xml.setAttribute("gapAsked", pianoRoll.getAskedAboutGap());
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("bottomHeight", bottomH);
     const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
@@ -1349,17 +1374,51 @@ void MainComponent::finalizeRecording()
 
     if (!notes.empty())
     {
-        double first = notes.front().start, last = 0.0;
-        for (auto& n : notes) { first = juce::jmin(first, n.start); last = juce::jmax(last, n.start + n.length); }
-
-        Clip clip;
-        clip.start = juce::jmin(recStartBeat, first);                     // the clip begins exactly where recording was started
-        clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // the clip ends exactly where recording was stopped
-        for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
-
         auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
-        clip.start = freeClipStart(recClips, clip.start, clip.length, -1, true);   // recording over an existing clip: the take goes after it
-        recClips.push_back(std::move(clip));
+
+        // Overdub: notes played inside an existing clip are added to that clip (it grows to where recording stopped,
+        // as far as the next clip allows). Everything else goes into a new clip.
+        std::vector<Note> loose;
+        for (auto n : notes)
+        {
+            int target = -1;
+            for (int i = 0; i < (int) recClips.size(); ++i)
+            {
+                const auto& c = recClips[(size_t) i];
+                if (c.patternLength <= 0.0 && n.start >= c.start - 1.0e-9 && n.start < c.start + c.length - 1.0e-9)
+                    target = i;
+            }
+            if (target < 0)
+            {
+                loose.push_back(n);
+                continue;
+            }
+            auto& c = recClips[(size_t) target];
+            double nextStart = 1.0e18;
+            for (int i = 0; i < (int) recClips.size(); ++i)
+                if (i != target && recClips[(size_t) i].start >= c.start + c.length - 1.0e-9)
+                    nextStart = juce::jmin(nextStart, recClips[(size_t) i].start);
+            c.length = juce::jmax(c.length, juce::jmin(recEndBeat - c.start, nextStart - c.start));
+            n.start -= c.start;
+            c.notes.push_back(n);
+        }
+
+        if (!loose.empty())
+        {
+            double first = loose.front().start, last = 0.0;
+            for (auto& n : loose) { first = juce::jmin(first, n.start); last = juce::jmax(last, n.start + n.length); }
+
+            Clip clip;
+            bool startCovered = false;   // recording began inside an existing clip: the new clip starts at its first note instead
+            for (auto& c : recClips)
+                if (recStartBeat >= c.start - 1.0e-9 && recStartBeat < c.start + c.length - 1.0e-9)
+                    startCovered = true;
+            clip.start = startCovered ? first : juce::jmin(recStartBeat, first);   // otherwise it begins where recording was started
+            clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // and ends where recording was stopped
+            for (auto n : loose) { n.start -= clip.start; clip.notes.push_back(n); }
+            clip.start = freeClipStart(recClips, clip.start, clip.length, -1, true);   // never overlaps an existing clip
+            recClips.push_back(std::move(clip));
+        }
         publishSong();
     }
 
@@ -1516,6 +1575,8 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         case Instrument::subBass: case Instrument::acidBass: case Instrument::brass: case Instrument::sawLead:
         case Instrument::chip:    case Instrument::warmPad:  case Instrument::vibes: case Instrument::marimba:
         case Instrument::kalimba: case Instrument::harp:     case Instrument::flute:
+        case Instrument::drone:   case Instrument::glassPad: case Instrument::choirPad: case Instrument::shimmerPad:
+        case Instrument::darkPad: case Instrument::airPad:   case Instrument::bowed:    case Instrument::crystal:
             tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
     }
     syncEngines();
@@ -1543,6 +1604,14 @@ void MainComponent::openInstrumentPicker(int t)
         { "Flute", "Soft sine with breath noise and vibrato", "flute wind breath recorder woodwind", (int) Instrument::flute, "Leads and winds" },
         { "Strings", "Warm detuned pad with a slow attack", "strings pad ensemble warm ambient orchestra", (int) Instrument::strings, "Pads and strings" },
         { "Warm pad", "Slow, dark and wide pad", "pad warm ambient soft atmosphere", (int) Instrument::warmPad, "Pads and strings" },
+        { "Drone", "Deep, slowly breathing low drone", "drone ambient dark low sustain atmosphere", (int) Instrument::drone, "Ambient" },
+        { "Glass pad", "Pure, glassy pad with slow shimmer", "glass pad ambient pure crystal atmosphere", (int) Instrument::glassPad, "Ambient" },
+        { "Choir pad", "Soft, airy vocal-like pad", "choir pad voice vocal ambient aah", (int) Instrument::choirPad, "Ambient" },
+        { "Shimmer", "Octave and fifth partials that swell and fade", "shimmer ambient octave swell evolving", (int) Instrument::shimmerPad, "Ambient" },
+        { "Dark pad", "Heavy, muffled, very slow pad", "dark pad ambient heavy cinematic low", (int) Instrument::darkPad, "Ambient" },
+        { "Air pad", "Breathy pad with filtered noise", "air breath wind noise texture ambient", (int) Instrument::airPad, "Ambient" },
+        { "Bowed pad", "Slow bowed string swell", "bowed strings cello swell ambient", (int) Instrument::bowed, "Ambient" },
+        { "Crystal", "Slow FM bell pad that evolves", "crystal bell fm evolving ambient glass", (int) Instrument::crystal, "Ambient" },
         { "Pluck", "Plucked string (Karplus-Strong)", "pluck guitar string acoustic karplus", (int) Instrument::pluck, "Plucked and mallets" },
         { "Harp", "Bright, long ringing string", "harp string pluck ring", (int) Instrument::harp, "Plucked and mallets" },
         { "Bell", "FM bell, rings and fades", "bell chime glockenspiel fm", (int) Instrument::bell, "Plucked and mallets" },

@@ -133,6 +133,122 @@ void Sequencer::pushRecorded(juce::int64 samplePos, const juce::MidiMessage& m)
     }
 }
 
+void Sequencer::processArp(int t, int n, const Arp& cfg, double clock, double stepLen, bool reset)
+{
+    auto& st = arpState[t];
+    auto& in = trackMidi[t];
+    arpOut.clear();
+
+    auto stopNote = [&](int at)
+    {
+        for (int p : st.sounding)
+            arpOut.addEvent(juce::MidiMessage::noteOff(1, p), at);
+        st.sounding.clear();
+        st.gateOffAt = -1.0;
+    };
+
+    if (reset)
+    {
+        st.held.clear();
+        st.sounding.clear();
+        st.stepIndex = 0;
+        st.gateOffAt = -1.0;
+    }
+
+    if (!cfg.on)   // switched off: let go of the last note and pass the notes through again
+    {
+        stopNote(0);
+        st.held.clear();
+        st.wasOn = false;
+        for (const auto meta : in)
+            arpOut.addEvent(meta.getMessage(), meta.samplePosition);
+        in.swapWith(arpOut);
+        return;
+    }
+    st.wasOn = true;
+
+    // All input events, in order.
+    std::vector<std::pair<int, juce::MidiMessage>> events;
+    for (const auto meta : in)
+        events.emplace_back(meta.samplePosition, meta.getMessage());
+    size_t next = 0;
+    auto applyUpTo = [&](int pos)
+    {
+        while (next < events.size() && events[next].first <= pos)
+        {
+            const auto& m = events[next].second;
+            if (m.isNoteOn())
+            {
+                if (st.held.empty())
+                    st.stepIndex = 0;   // a new chord starts the pattern from the beginning
+                st.held.emplace_back(m.getNoteNumber(), m.getFloatVelocity());
+            }
+            else if (m.isNoteOff())
+            {
+                for (size_t i = 0; i < st.held.size(); ++i)
+                    if (st.held[i].first == m.getNoteNumber()) { st.held.erase(st.held.begin() + (long) i); break; }
+                if (st.held.empty())
+                    stopNote(events[next].first);
+            }
+            else if (m.isAllNotesOff() || m.isAllSoundOff())
+            {
+                st.held.clear();
+                stopNote(events[next].first);
+            }
+            else
+                arpOut.addEvent(m, events[next].first);   // pitch wheel, controllers ... pass through
+            ++next;
+        }
+    };
+
+    auto gateEndsBefore = [&](int limit)   // the gate closes inside this block
+    {
+        if (!st.sounding.empty() && st.gateOffAt >= 0.0 && st.gateOffAt < clock + limit)
+            stopNote(juce::jmax(0, (int) (st.gateOffAt - clock)));
+    };
+
+    double k = std::ceil(clock / stepLen - 1.0e-9);
+    while (k * stepLen < clock + n)
+    {
+        const int sp = juce::jlimit(0, n - 1, (int) (k * stepLen - clock));
+        gateEndsBefore(sp);
+        applyUpTo(sp);
+        stopNote(sp);
+        if (!st.held.empty())
+        {
+            std::vector<int> pitches;
+            for (auto& h : st.held) pitches.push_back(h.first);
+            if (cfg.pattern != 4)
+                std::sort(pitches.begin(), pitches.end());
+            std::vector<int> seq;
+            for (int o = 0; o < cfg.octaves; ++o)
+                for (int p : pitches)
+                    if (p + 12 * o <= 127) seq.push_back(p + 12 * o);
+            const int size = (int) seq.size();
+            if (cfg.pattern == 9)   // chord: every note at once
+            {
+                for (int p : seq)
+                {
+                    arpOut.addEvent(juce::MidiMessage::noteOn(1, p, st.held.front().second), sp);
+                    st.sounding.push_back(p);
+                }
+            }
+            else
+            {
+                const int note = seq[(size_t) arpPick(cfg.pattern, st.stepIndex, size, st.rng)];
+                arpOut.addEvent(juce::MidiMessage::noteOn(1, note, st.held.front().second), sp);
+                st.sounding.push_back(note);
+            }
+            ++st.stepIndex;
+            st.gateOffAt = k * stepLen + stepLen * cfg.gate;
+        }
+        k += 1.0;
+    }
+    gateEndsBefore(n);
+    applyUpTo(n);
+    in.swapWith(arpOut);
+}
+
 void Sequencer::prepareToPlay(int, double sr)
 {
     sampleRate = sr;
@@ -285,6 +401,20 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         }
     }
 
+    // Arpeggiators: turn the notes that arrive for a track into a stepped pattern before the instrument sees them.
+    {
+        const double spbArp = 60.0 / s->bpm * sr;
+        const double clock = isPlaying ? (double) position.load() : freeClock;
+        for (int t = 0; t < numTracks; ++t)
+        {
+            const auto& cfg = s->tracks[(size_t) t].arp;
+            if (cfg.on || arpState[t].wasOn)
+                processArp(t, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence);
+        }
+        if (!isPlaying)
+            freeClock += n;
+    }
+
     // Every track's synth renders into a scratch buffer, then is mixed in with its level.
     // All synths run (not only the used ones) so that tails of removed tracks die out.
     const int outChannels = info.buffer->getNumChannels();
@@ -332,7 +462,18 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                 if (e != nullptr && !e->bypass.load())
                     e->process(scratch, s->bpm);
 
-        const float gain = synths[t].params.mute.load() ? 0.0f : synths[t].params.volume.load();
+        const float baseGain = synths[t].params.mute.load() ? 0.0f : synths[t].params.volume.load();
+        // Volume automation: the line's value at the start and end of this block, ramped across it.
+        float gain0 = baseGain, gain1 = baseGain;
+        if (t < numTracks && !s->tracks[(size_t) t].volumeAuto.empty())
+        {
+            const double spbA = 60.0 / s->bpm * sr;
+            const double a0 = (double) position.load() / spbA;
+            const double a1 = isPlaying ? (double) (position.load() + n) / spbA : a0;
+            gain0 = baseGain * autoVolumeAt(s->tracks[(size_t) t].volumeAuto, a0);
+            gain1 = baseGain * autoVolumeAt(s->tracks[(size_t) t].volumeAuto, a1);
+        }
+        const float gain = juce::jmax(gain0, gain1);
         {
             float blockPeak = 0.0f;
             for (int c = 0; c < juce::jmin(2, outChannels); ++c)
@@ -345,7 +486,7 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         for (int c = 0; c < outChannels; ++c)
         {
             const float side = c == 0 ? juce::jmin(1.0f, 1.0f - pan) : c == 1 ? juce::jmin(1.0f, 1.0f + pan) : 1.0f;
-            info.buffer->addFrom(c, info.startSample, scratch, c, 0, n, gain * side);
+            info.buffer->addFromWithRamp(c, info.startSample, scratch.getReadPointer(c), n, gain0 * side, gain1 * side);
         }
     }
 

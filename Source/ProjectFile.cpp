@@ -50,6 +50,28 @@ namespace ProjectFile
             t->setProperty("volume", (double) track.volume);
             t->setProperty("pan", (double) track.pan);
             t->setProperty("mute", track.mute);
+            if (track.arp.on || track.arp.pattern != 0 || track.arp.rate != 2 || track.arp.octaves != 1 || track.arp.gate != 0.6f)
+            {
+                auto* ao = new juce::DynamicObject();
+                ao->setProperty("on", track.arp.on);
+                ao->setProperty("pattern", track.arp.pattern);
+                ao->setProperty("rate", track.arp.rate);
+                ao->setProperty("octaves", track.arp.octaves);
+                ao->setProperty("gate", (double) track.arp.gate);
+                t->setProperty("arp", juce::var(ao));
+            }
+            if (!track.volumeAuto.empty())
+            {
+                juce::Array<juce::var> pts;
+                for (auto& p : track.volumeAuto)
+                {
+                    juce::Array<juce::var> pair;
+                    pair.add(p.beat);
+                    pair.add((double) p.value);
+                    pts.add(juce::var(pair));
+                }
+                t->setProperty("volumeAuto", juce::var(pts));
+            }
 
             juce::Array<juce::var> effects;
             for (auto& e : track.effects)
@@ -107,7 +129,7 @@ namespace ProjectFile
                 track.name = tv.getProperty("name", "Track " + juce::String((int) s.tracks.size() + 1)).toString().toStdString();
                 const auto instrumentName = tv.getProperty("instrument", "synth").toString();
                 track.instrument = Instrument::synth;
-                for (int k = 0; k <= (int) Instrument::flute; ++k)
+                for (int k = 0; k <= (int) Instrument::crystal; ++k)
                 {
                     const auto in = (Instrument) k;
                     const juce::String key = in == Instrument::drums ? juce::String("drums") : juce::String(instrumentLabel(in)).toLowerCase();
@@ -123,6 +145,21 @@ namespace ProjectFile
                 track.volume = unit(tv.getProperty("volume", {}), 0.8f);
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
+                {
+                    const auto av = tv.getProperty("arp", {});
+                    if (av.isObject())
+                    {
+                        track.arp.on = (bool) av.getProperty("on", false);
+                        track.arp.pattern = juce::jlimit(0, arpNumPatterns - 1, (int) av.getProperty("pattern", 0));
+                        track.arp.rate = juce::jlimit(0, arpNumRates - 1, (int) av.getProperty("rate", 2));
+                        track.arp.octaves = juce::jlimit(1, 3, (int) av.getProperty("octaves", 1));
+                        track.arp.gate = juce::jlimit(0.1f, 1.0f, (float) (double) av.getProperty("gate", 0.6));
+                    }
+                }
+                if (auto* pts = tv.getProperty("volumeAuto", {}).getArray())
+                    for (auto& pv : *pts)
+                        if (auto* pair = pv.getArray(); pair != nullptr && pair->size() >= 2)
+                            track.volumeAuto.push_back({ (double) (*pair)[0], juce::jlimit(0.0f, 1.0f, (float) (double) (*pair)[1]) });
 
                 if (auto* effects = tv.getProperty("effects", {}).getArray())
                     for (auto& ev : *effects)

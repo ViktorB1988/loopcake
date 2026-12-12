@@ -42,6 +42,8 @@ public:
     int getTrack() const { return trackIndex; }
     int getSnapIndex() const { return snapIndex; }
     bool getCloseGap() const { return closeGapToggle.getToggleState(); }
+    bool getAskedAboutGap() const { return askedAboutGap; }
+    void setAskedAboutGap(bool b) { askedAboutGap = b; }
     void setCloseGap(bool b) { closeGapToggle.setToggleState(b, juce::dontSendNotification); }
     void setSnapIndex(int i)
     {
@@ -62,9 +64,9 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class Drag { none, move, resize, rubber, key, playhead };
+    enum class Drag { none, move, resize, rubber, key, playhead, velocity };
 
-    static constexpr int keyW = 44, toolH = 22, rulerH = 44, sbH = 12;   // keyW: slim label gutter (no keyboard drawing)
+    static constexpr int keyW = 44, toolH = 22, rulerH = 44, sbH = 12, velH = 56;   // velH: velocity lane at the bottom   // keyW: slim label gutter (no keyboard drawing)
 
     Clip* clip();
     const Clip* clip() const;
@@ -73,13 +75,28 @@ private:
     double beatAt(float x) const { return viewStart + (x - keyW) / ppb(); }
     int pitchAt(float y) const   { return topPitch - (int) std::floor((y - rulerH) / (float) rowH); }
     float yOf(int pitch) const   { return (float) (rulerH + (topPitch - pitch) * rowH); }
-    int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH - sbH) / rowH); }
+    int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH - sbH - velH) / rowH); }
     double snap() const          { return snaps[(size_t) snapIndex]; }
     int hitNote(float x, float y) const;
     juce::Rectangle<float> noteRect(const Note&) const;
 
     void scrollBarMoved(juce::ScrollBar*, double newStart) override { viewStart = newStart; clampView(); repaint(); }
     void updateScrollBar();
+    void arpeggiate(int pattern);                     // chords (notes starting together) become a run of single notes
+    void copyNotes(bool cut);
+    void pasteNotes();                                // right after the copied notes (or the previous paste)
+    std::vector<Note> noteClipboard;                  // starts relative to the earliest copied note
+    double copyEnd = 0.0, lastPasteEnd = -1.0;       // where the copied notes end / where the last paste ended
+    int velTop() const { return getHeight() - sbH - velH; }
+    void paintVelocity(juce::Graphics& g);
+    int velocityBarAt(float x) const;                 // note whose velocity bar is at x, or -1
+    void setVelocityFromY(float y);
+    void rampVelocity(bool crescendo);
+    int velTarget = -1;
+    void transposeBy(int semitones);                 // selected notes (or all)
+    void showContextMenu(const juce::MouseEvent& e);
+    void addChord(const std::vector<int>& intervals);   // stack notes above every selected note
+    void suitableChord();                                // diatonic triad in the key the clip's notes suggest
     void applyTemplateLength(double len, bool ripple);
     bool pickingTemplate = false;   // Equal length is waiting for a click on the template note
     void timerCallback() override;
@@ -107,7 +124,7 @@ private:
     RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back
     void removeNotes(std::vector<int> indices);
     void closeGapsAfter(std::vector<Note> removed);
-    bool askedAboutGap = false;   // the "fill the gap?" question is shown once per session
+    bool askedAboutGap = false;   // the "fill the gap?" question is shown only for the very first deletion (saved)
 
     // Zoom: horizontal is a multiple of "whole clip fits"; vertical is the row height in pixels.
     juce::ScrollBar hScroll { false };   // horizontal scroll through the clip
@@ -121,7 +138,9 @@ private:
     bool dirty = false;
     std::vector<std::pair<int, Note>> original;   // selected notes at drag start
     std::vector<std::pair<int, Note>> others;     // unselected notes at drag start (for ripple)
-    double downBeat = 0.0;
+    double downBeat = 0.0, anchorStart = 0.0;   // anchorStart: start of the note that was grabbed
+    static constexpr double viewPad = 12.0;   // beats you can scroll past either end of the clip (to see the neighbouring clips)
+    double snapAbs(double relBeat) const;     // nearest grid line, counted from the song's beat 0 (not from the clip start)
     int downPitch = 0, lastPitch = -1, auditionPitch = -1;
     juce::Point<float> rubberStart, rubberEnd;
 

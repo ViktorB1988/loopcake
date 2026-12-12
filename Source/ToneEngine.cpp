@@ -71,6 +71,14 @@ void ToneVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*,
         case Instrument::kalimba: adsr.setParameters({ 0.001f, 0.4f + 1.2f * decay, 0.0f, 0.25f }); break;
         case Instrument::harp:    adsr.setParameters({ 0.001f, 0.0f, 1.0f, 0.2f }); break;
         case Instrument::flute:   adsr.setParameters({ 0.08f, 0.1f, 0.9f, 0.15f }); break;
+        case Instrument::drone:      adsr.setParameters({ 2.0f, 0.5f, 0.95f, 3.0f + 3.0f * decay }); break;
+        case Instrument::glassPad:   adsr.setParameters({ 1.2f, 0.5f, 0.9f, 2.5f + 3.0f * decay }); break;
+        case Instrument::choirPad:   adsr.setParameters({ 1.0f, 0.4f, 0.9f, 2.0f + 2.5f * decay }); break;
+        case Instrument::shimmerPad: adsr.setParameters({ 1.5f, 0.5f, 0.9f, 3.0f + 3.0f * decay }); break;
+        case Instrument::darkPad:    adsr.setParameters({ 1.8f, 0.5f, 0.9f, 3.0f + 3.0f * decay }); break;
+        case Instrument::airPad:     adsr.setParameters({ 1.6f, 0.5f, 0.85f, 2.5f + 2.5f * decay }); break;
+        case Instrument::bowed:      adsr.setParameters({ 0.8f, 0.3f, 0.9f, 1.5f + 2.0f * decay }); break;
+        case Instrument::crystal:    adsr.setParameters({ 0.6f, 1.5f, 0.6f, 3.0f + 3.0f * decay }); break;
         default:                  adsr.setParameters({ 0.005f, 0.25f, 0.6f, 0.25f }); break;
     }
 
@@ -252,6 +260,107 @@ float ToneVoice::nextSample(float tone)
             const double breath = (rng.nextFloat() * 2.0f - 1.0f) * (0.03 + 0.05 * tone);
             return (float) (s * 0.7 + breath);
         }
+        case Instrument::drone:
+        {
+            // Two detuned saws an octave down plus a quiet fifth; the breathing comes from the filter in renderNextBlock.
+            const double a = sawOf(ph[0], inc * 0.5 * 0.998), b = sawOf(ph[1], inc * 0.5 * 1.002);
+            const double f = std::sin(twoPi * ph[2]);
+            ph[0] = wrap(ph[0] + inc * 0.5 * 0.998);
+            ph[1] = wrap(ph[1] + inc * 0.5 * 1.002);
+            ph[2] = wrap(ph[2] + inc * 0.75);
+            return (float) (0.4 * a + 0.4 * b + 0.25 * f);
+        }
+        case Instrument::glassPad:
+        {
+            // Additive: 1, 2, 3 and 5 times the pitch, each partial with its own slow tremolo.
+            static const double ratio[4] = { 1.0, 2.0, 3.0, 5.0 };
+            static const double amp[4] = { 1.0, 0.45, 0.25, 0.12 };
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k)
+            {
+                const double trem = 0.65 + 0.35 * std::sin(twoPi * (0.17 + 0.09 * k) * age + k * 1.7);
+                s += amp[k] * trem * std::sin(twoPi * ph[k]);
+                ph[k] = wrap(ph[k] + inc * ratio[k] * (1.0 + 0.0008 * k));
+            }
+            return (float) (s * 0.5);
+        }
+        case Instrument::choirPad:
+        {
+            double s = 0.0;
+            static const double detune[4] = { 0.994, 0.998, 1.002, 1.006 };
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 4.6 * age) * juce::jmin(1.0, age * 0.8);
+            for (int k = 0; k < 4; ++k)
+            {
+                const double i = inc * detune[k] * vib;
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            const double breath = (rng.nextFloat() * 2.0f - 1.0f) * 0.04;
+            return (float) (s * 0.22 + breath);
+        }
+        case Instrument::shimmerPad:
+        {
+            static const double ratio[4] = { 1.0, 2.0, 3.0, 4.0 };
+            static const double rate[4] = { 0.11, 0.17, 0.23, 0.31 };
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k)
+            {
+                const double swell = 0.5 + 0.5 * std::sin(twoPi * rate[k] * age + k * 2.1);   // partials come and go
+                s += (k == 0 ? 0.8 : 0.45) * swell * std::sin(twoPi * ph[k]);
+                ph[k] = wrap(ph[k] + inc * ratio[k] * (1.0 + 0.0015 * (k - 1.5)));
+            }
+            return (float) (s * 0.5);
+        }
+        case Instrument::darkPad:
+        {
+            double s = 0.0;
+            static const double detune[3] = { 0.996, 1.0, 1.004 };
+            for (int k = 0; k < 3; ++k)
+            {
+                const double i = inc * detune[k];
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            const double sub = std::sin(twoPi * ph[3]);
+            ph[3] = wrap(ph[3] + inc * 0.5);
+            return (float) (s * 0.25 + 0.5 * sub);
+        }
+        case Instrument::airPad:
+        {
+            const double s = std::sin(twoPi * ph[0]) + 0.3 * std::sin(twoPi * ph[1]);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 2.0);
+            const double noise = (rng.nextFloat() * 2.0f - 1.0f) * (0.35 + 0.35 * tone);   // shaped by the filter
+            return (float) (0.4 * s + noise);
+        }
+        case Instrument::bowed:
+        {
+            const double vib = 1.0 + 0.0045 * std::sin(twoPi * 5.0 * age) * juce::jmin(1.0, age * 0.6);
+            double s = 0.0;
+            static const double detune[2] = { 0.998, 1.002 };
+            for (int k = 0; k < 2; ++k)
+            {
+                const double i = inc * detune[k] * vib;
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            s += 0.5 * std::sin(twoPi * ph[2]);
+            ph[2] = wrap(ph[2] + inc * 0.5 * vib);
+            return (float) (s * 0.4);
+        }
+        case Instrument::crystal:
+        {
+            // Slow FM bell pad: the modulation index drifts up and down, so the timbre keeps changing.
+            const double idx = (0.8 + 2.2 * tone) * (0.55 + 0.45 * std::sin(twoPi * 0.13 * age));
+            const double mod = std::sin(twoPi * ph[1]);
+            const double mod2 = std::sin(twoPi * ph[3]);
+            const double s = std::sin(twoPi * ph[0] + idx * mod) + 0.3 * std::sin(twoPi * ph[2] + 0.5 * idx * mod2);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 2.0);
+            ph[2] = wrap(ph[2] + inc * 3.01);
+            ph[3] = wrap(ph[3] + inc * 4.0);
+            return (float) (s * 0.5);
+        }
         default:
             break;
     }
@@ -271,7 +380,9 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
     // The tone control is a low-pass cutoff (not for the pluck/organ/bell, which shape their own tone).
     const bool filtered = kind == Instrument::bass || kind == Instrument::strings || kind == Instrument::lead
                        || kind == Instrument::acidBass || kind == Instrument::brass || kind == Instrument::sawLead
-                       || kind == Instrument::warmPad || kind == Instrument::chip;
+                       || kind == Instrument::warmPad || kind == Instrument::chip
+                       || kind == Instrument::drone || kind == Instrument::choirPad || kind == Instrument::darkPad
+                       || kind == Instrument::airPad || kind == Instrument::bowed;
     if (filtered)
     {
         const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass;
@@ -287,6 +398,16 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
             cutoff *= 0.25f + 0.75f * (1.0f - (float) std::exp(-age * 9.0));               // opens up after the attack
         else if (kind == Instrument::warmPad)
             cutoff = juce::jmin(cutoff, 3500.0f);
+        else if (kind == Instrument::drone)
+            cutoff = juce::jmin(cutoff, 1400.0f) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.08 * age + 1.0));   // slow breathing
+        else if (kind == Instrument::darkPad)
+            cutoff = juce::jmin(cutoff, 1100.0f);
+        else if (kind == Instrument::choirPad)
+            cutoff = juce::jlimit(500.0f, 2600.0f, cutoff) * (0.8f + 0.2f * (float) std::sin(twoPi * 0.2 * age));
+        else if (kind == Instrument::airPad)
+            cutoff = juce::jlimit(300.0f, 6000.0f, (float) baseFreq * 3.0f * (0.7f + 0.6f * tone)) * (0.85f + 0.15f * (float) std::sin(twoPi * 0.15 * age));
+        else if (kind == Instrument::bowed)
+            cutoff = juce::jmin(cutoff, 5000.0f) * (0.4f + 0.6f * (1.0f - (float) std::exp(-age * 1.5)));
         filter.setCutoffFrequency(juce::jlimit(40.0f, 18000.0f, cutoff));
         filter.setResonance(q);
     }

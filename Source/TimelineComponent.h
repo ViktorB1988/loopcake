@@ -19,6 +19,8 @@ public:
     std::function<void(int track, int clip)> onSelect; // a track was armed and/or a clip selected (clip -1 = none)
     std::function<void(int track, bool mute)> onSetMute;
     std::function<void(int track, float volume)> onSetVolume;
+    std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
+    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked   // volume line edited
     std::function<void(float volume)> onSetMaster;
     std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
     std::function<void(int track)> onDeleteTrack;
@@ -87,7 +89,7 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    static constexpr int headerW = 120, rulerH = 28;
+    static constexpr int headerW = 144, rulerH = 28;
     static constexpr double minViewStart = 0.0, minPpb = 2.0;
 
     int numTracks() const { return (int) song.tracks.size(); }
@@ -95,7 +97,13 @@ private:
     int laneTop(int t) const { return rulerH + t * laneH(); }
     int trackAt(int y) const { return y < rulerH ? -1 : (y - rulerH) / laneH(); }
 
-    juce::Rectangle<int> nameRect(int t) const       { return { 10, laneTop(t) + 4, headerW - 46, 18 }; }
+    juce::Rectangle<int> nameRect(int t) const       { return { 10, laneTop(t) + 4, headerW - 92, 18 }; }
+    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 82, laneTop(t) + 3, 28, 16 }; }   // opens the arpeggiator popup
+    juce::Rectangle<int> autoRect(int t) const       { return { headerW - 52, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
+    float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneH() - 14); return bot - v * (bot - top); }
+    float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneH() - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
+    bool autoEdit[maxTracks] = {};
+    int autoDragTrack = -1, autoDragIdx = -1;
     juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 58, 14 }; }
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
     juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 3, 22, 16 }; }

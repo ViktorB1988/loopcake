@@ -133,6 +133,21 @@ private:
 
     // audio-thread-only state
     juce::MidiBuffer trackMidi[maxTracks];
+
+    // Per-track arpeggiator state (audio thread only).
+    struct ArpState
+    {
+        std::vector<std::pair<int, float>> held;   // notes held down, in the order they came
+        int stepIndex = 0;
+        std::vector<int> sounding;                 // notes currently held on by the arp (several in chord mode)
+        double gateOffAt = -1.0;                   // absolute sample position where the sounding note ends
+        bool wasOn = false;
+        juce::Random rng;
+    };
+    ArpState arpState[maxTracks];
+    juce::MidiBuffer arpOut;
+    double freeClock = 0.0;                        // arp clock while the song is stopped
+    void processArp(int t, int n, const Arp& cfg, double clock, double stepLen, bool reset);
     juce::MidiBuffer emptyMidi;
     juce::AudioBuffer<float> scratch;
     bool wasPlaying = false;
