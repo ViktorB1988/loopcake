@@ -73,16 +73,24 @@ public:
         if (instrument[track].exchange((int) i) != (int) i)
             releaseAll = true;
     }
-    void setArmedTrack(int t)
+    void setArmedTrack(int t)   // -1: no active track, live notes go nowhere
     {
-        t = juce::jlimit(0, maxTracks - 1, t);
+        t = juce::jlimit(-1, maxTracks - 1, t);
         if (armedTrack.exchange(t) != t)
             releaseAll = true;   // keys still down belong to the old track; don't leave them hanging
     }
 
+    void setSoloTrack(int t)   { soloTrackIdx = t; }   // >= 0: only this track plays (not while recording); -1: all
     void setPlaying(bool b)    { playing = b; }
     void setRecording(bool b)  { recording = b; }
     void setMetronome(bool b)  { metronome = b; }
+    // Clips that play alone (track, clip index); empty = everything plays.
+    void setSolo(std::vector<std::pair<int, int>> clips)
+    {
+        auto p = std::make_shared<const std::vector<std::pair<int, int>>>(std::move(clips));
+        const juce::SpinLock::ScopedLockType sl(soloLock);
+        soloSet = std::move(p);
+    }
     void setClickStep(double beats) { clickStep = beats; }   // distance between clicks: 2, 1, 0.5 or 0.25 beats
     double getClickStep() const { return clickStep; }
     // Count-in: three clicks at endBeat-3, -2, -1 (always audible), then recording starts at endBeat. Pass a very negative value to cancel.
@@ -157,6 +165,9 @@ private:
     void killVoices();
     std::atomic<bool> jumped { false };
     std::atomic<double> clickStep { 1.0 };
+    std::atomic<int> soloTrackIdx { -1 };
+    juce::SpinLock soloLock;
+    std::shared_ptr<const std::vector<std::pair<int, int>>> soloSet;
     int clickPos = -1;
     double clickFreq = 1000.0;
 };

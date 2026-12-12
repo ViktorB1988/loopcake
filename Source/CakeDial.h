@@ -36,7 +36,7 @@ public:
             juce::Path slice;
             const float a0 = sweep * (float) b + gap, a1 = sweep * (float) (b + 1) - gap;
             slice.addPieSegment(area.withSizeKeepingCentre(radius * 2.0f, radius * 2.0f), a0, a1, 0.34f);
-            g.setColour(owner >= 0 ? Palette::trackColour(owner).withAlpha(0.85f) : juce::Colour(0xff473659));
+            g.setColour(owner >= 0 ? Palette::trackColour(song.tracks[(size_t) owner].colour).withAlpha(0.85f) : juce::Colour(0xff473659));
             g.fillPath(slice);
         }
 

@@ -12,6 +12,7 @@ public:
 
     int active = 0;                 // 0 = Notes, 1 = Mixer
     bool notesEnabled = true;       // Notes needs a selected clip
+    juce::String editing;           // piano roll open: what is being edited (shown as a pink bar), empty = none
 
     std::function<void(int tab)> onSelect;
     std::function<void()> onClose;
@@ -43,6 +44,19 @@ public:
                 g.setColour(accent);
                 g.fillRect(r.getX() + 12, r.getBottom() - 2, r.getWidth() - 24, 2);
             }
+        }
+
+        if (editing.isNotEmpty() && active == 0)
+        {
+            const auto bar = juce::Rectangle<int>(tabRect(2).getX() + 16, handleH + 5, getWidth() - tabRect(2).getX() - 16 - 40, height - handleH - 10);
+            juce::ColourGradient grad(accent, (float) bar.getX(), 0.0f, juce::Colour(0xffc9a0ff), (float) bar.getRight(), 0.0f, false);
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(bar.toFloat(), 5.0f);
+            g.setColour(bg);
+            g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+            g.drawText(juce::String::charToString(0x270E) + "  Editing  " + juce::String::charToString(0x00b7) + "  " + editing, bar.reduced(10, 0), juce::Justification::centredLeft);
+            g.setFont(12.0f);
+            g.drawText("Esc to close", bar.reduced(10, 0), juce::Justification::centredRight);
         }
 
         g.setColour(dim);

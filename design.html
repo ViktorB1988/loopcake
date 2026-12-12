@@ -94,6 +94,46 @@
   .idea h4{margin:0 0 4px;font-size:15px}
   .idea p{margin:0 0 8px;color:var(--dim);font-size:13.5px}
   .idea .where{font-size:12.5px;color:var(--text)}
+
+  /* ---------- piano roll vs timeline (berry palette) ---------- */
+  .pr{--b-bg:#2b1f38;--b-lane:#2d2140;--b-panel:#3a2c4a;--b-track:#473659;--b-acc:#ff85bd;--b-text:#fbeef8;--b-dim:#b9a3c4;--b-head:#fff1c2;
+      background:var(--b-bg);border:1px solid #473659;border-radius:10px;overflow:hidden;font-size:11px;color:var(--b-text);position:relative}
+  .pr .tl{position:relative;height:138px;background:repeating-linear-gradient(90deg,transparent 0 47px,rgba(185,163,196,.16) 47px 48px)}
+  .pr .tl .ruler2{height:18px;border-bottom:1px solid #473659;color:var(--b-dim);padding:2px 6px;background:var(--b-bg)}
+  .pr .tl .ln{position:absolute;left:0;right:0;height:34px;border-bottom:5px solid #1f1629}
+  .pr .tl .hd{position:absolute;left:0;top:0;bottom:0;width:78px;background:#352742;border-right:1px solid #473659;padding:4px 6px;color:var(--b-dim)}
+  .pr .cl{position:absolute;top:5px;bottom:5px;border-radius:3px;background:rgba(255,133,189,.28);border:1px solid rgba(255,133,189,.55)}
+  .pr .cl.sel{background:rgba(255,133,189,.5);outline:2px solid #fff;outline-offset:-3px}
+  .pr .ph{position:absolute;top:0;bottom:0;left:300px;width:2px;background:var(--b-head);z-index:3}
+  .pr .roll{position:relative;height:150px}
+  .pr .roll .tb{height:20px;display:flex;gap:6px;align-items:center;justify-content:flex-end;padding:0 8px}
+  .pr .chip{background:var(--b-track);border-radius:4px;padding:1px 7px;color:var(--b-text)}
+  .pr .nt{position:absolute;height:10px;border-radius:3px}
+  .pr .tabs{height:22px;display:flex;gap:16px;padding:3px 12px;color:var(--b-dim);border-bottom:1px solid #473659}
+  .pr .tabs b{color:var(--b-text);border-bottom:2px solid var(--b-acc);font-weight:600}
+  .pr .cap{position:absolute;right:8px;bottom:6px;font:11px "Segoe UI",sans-serif;color:var(--b-dim)}
+  /* 1 tinted panel */
+  .pr.v1 .roll{background:#1d1428;border-top:3px solid var(--b-acc)}
+  .pr.v1 .roll .grid{position:absolute;inset:42px 0 0 0;background:repeating-linear-gradient(90deg,transparent 0 31px,rgba(185,163,196,.1) 31px 32px)}
+  /* 2 context header */
+  .pr.v2 .ctx{height:24px;background:linear-gradient(90deg,#ff85bd,#c9a0ff);color:#2b1f38;display:flex;align-items:center;padding:0 10px;gap:10px;font-weight:600}
+  .pr.v2 .ctx span{margin-left:auto;background:rgba(43,31,56,.2);padding:0 8px;border-radius:4px}
+  .pr.v2 .roll{background:#34263f}
+  .pr.v2 .roll .grid{position:absolute;inset:44px 0 0 0;background:repeating-linear-gradient(90deg,transparent 0 31px,rgba(185,163,196,.13) 31px 32px)}
+  /* 3 dimmed timeline */
+  .pr.v3 .tl .dim{position:absolute;inset:18px 0 0 0;background:rgba(20,12,28,.62);z-index:2}
+  .pr.v3 .tl .cl.sel{z-index:4;position:absolute}
+  .pr.v3 .roll{background:#3a2c4a;border-top:1px solid var(--b-acc);box-shadow:0 -10px 22px rgba(255,133,189,.12)}
+  .pr.v3 .roll .grid{position:absolute;inset:42px 0 0 0;background:repeating-linear-gradient(90deg,transparent 0 31px,rgba(251,238,248,.1) 31px 32px)}
+  /* 4 raised sheet */
+  .pr.v4{background:#1f1629;padding-bottom:10px}
+  .pr.v4 .roll{margin:10px 12px 0;border-radius:10px;background:#3a2c4a;box-shadow:0 8px 24px rgba(0,0,0,.5);border:1px solid #6b5280;overflow:hidden}
+  .pr.v4 .roll .grid{position:absolute;inset:42px 0 0 0;background:repeating-linear-gradient(90deg,transparent 0 31px,rgba(251,238,248,.1) 31px 32px)}
+  /* 5 pitch stripes and keys */
+  .pr.v5 .roll{background:#241a30;border-top:2px solid #6b5280}
+  .pr.v5 .rows{position:absolute;inset:42px 0 0 44px;background:repeating-linear-gradient(180deg,#2c2038 0 11px,#33263f 11px 22px)}
+  .pr.v5 .keys{position:absolute;left:0;top:42px;bottom:0;width:44px;background:repeating-linear-gradient(180deg,#e9dff0 0 10px,#8d7aa0 10px 11px,#2b1f38 11px 22px)}
+  .pr.v5 .grid{position:absolute;inset:42px 0 0 44px;background:repeating-linear-gradient(90deg,transparent 0 31px,rgba(251,238,248,.14) 31px 32px)}
 </style>
 </head>
 <body>
@@ -119,7 +159,7 @@
 <nav>
   <a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
   <a href="#layout">Layout</a><a href="#components">Components</a><a href="#keys">Shortcuts</a>
-  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#identity">Identity ideas</a><a href="#schemes">Colour schemes</a>
+  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#pianoroll-split">Piano roll vs timeline</a><a href="#identity">Identity ideas</a><a href="#schemes">Colour schemes</a>
 </nav>
 
 <main>
@@ -334,6 +374,68 @@
 +--------------------------------+</div></div>
   </div>
   <p class="lead" style="margin-top:14px">Recommendation: B. It keeps the one-window feel, frees vertical space, and gives the planned mixer view a natural home as a third tab. C is more capable but adds permanent clutter.</p>
+</section>
+
+<section id="pianoroll-split">
+  <h2>Piano roll vs timeline: five ways to tell them apart</h2>
+  <p class="lead">Today the opened piano roll uses the same background, the same vertical grid and the same line weights as the timeline above it, so the two read as one continuous surface. Each idea below changes how the editor looks or what it says about itself. They can be combined; the recommendation is at the end.</p>
+
+  <h3>1 · Darker panel with a bright top edge</h3>
+  <div class="pr v1">
+  <div class="tl"><div class="ruler2">1 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;4 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5</div>
+    <div class="ln" style="top:18px"><div class="hd">Track 2</div><div class="cl" style="left:90px;width:150px"></div></div>
+    <div class="ln" style="top:57px"><div class="hd">Track 3</div><div class="cl sel" style="left:234px;width:190px"></div></div>
+    <div class="ln" style="top:96px"><div class="hd">Track 4</div><div class="cl" style="left:330px;width:120px"></div></div>
+    <div class="ph"></div></div>
+  <div class="roll"><div class="tabs"><b>Notes</b><span>Mixer</span></div><div class="tb"><span class="chip">ARP</span><span class="chip">Ripple</span><span class="chip">Even gaps</span><span class="chip">Equal length</span><span class="chip">Snap 1/32</span></div><div class="grid"></div><div class="nt" style="left:40px;top:102px;width:60px;background:#ff85bd"></div><div class="nt" style="left:110px;top:90px;width:50px;background:#ffb877"></div><div class="nt" style="left:170px;top:114px;width:80px;background:#8fe3b8"></div><div class="nt" style="left:260px;top:96px;width:56px;background:#8fc8ff"></div><div class="nt" style="left:330px;top:80px;width:70px;background:#c9a0ff"></div><div class="nt" style="left:410px;top:108px;width:46px;background:#ffe08a"></div></div>
+</div>
+  <p class="lead" style="margin-top:8px">The editor gets its own, noticeably darker background and a 3 px pink line on top. Cheapest change: two colours in the piano roll's paint code. Works well with the existing tab strip.</p>
+
+  <h3>2 · "Editing" header bar with context</h3>
+  <div class="pr v2">
+  <div class="tl"><div class="ruler2">1 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;4 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5</div>
+    <div class="ln" style="top:18px"><div class="hd">Track 2</div><div class="cl" style="left:90px;width:150px"></div></div>
+    <div class="ln" style="top:57px"><div class="hd">Track 3</div><div class="cl sel" style="left:234px;width:190px"></div></div>
+    <div class="ln" style="top:96px"><div class="hd">Track 4</div><div class="cl" style="left:330px;width:120px"></div></div>
+    <div class="ph"></div></div>
+  <div class="ctx">✎ Editing · Track 3 · Clip 2 · bars 3–5<span>Esc to close</span></div><div class="roll"><div class="tb"><span class="chip">ARP</span><span class="chip">Ripple</span><span class="chip">Even gaps</span><span class="chip">Equal length</span><span class="chip">Snap 1/32</span></div><div class="grid"></div><div class="nt" style="left:40px;top:102px;width:60px;background:#ff85bd"></div><div class="nt" style="left:110px;top:90px;width:50px;background:#ffb877"></div><div class="nt" style="left:170px;top:114px;width:80px;background:#8fe3b8"></div><div class="nt" style="left:260px;top:96px;width:56px;background:#8fc8ff"></div><div class="nt" style="left:330px;top:80px;width:70px;background:#c9a0ff"></div><div class="nt" style="left:410px;top:108px;width:46px;background:#ffe08a"></div></div>
+</div>
+  <p class="lead" style="margin-top:8px">A slim gradient bar tells you what is open: track, clip and bar range, plus how to leave. The bar is the clearest cue because it uses words as well as colour. Costs 24 px of height.</p>
+
+  <h3>3 · Dim the timeline while editing</h3>
+  <div class="pr v3">
+  <div class="tl"><div class="ruler2">1 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;4 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5</div>
+    <div class="ln" style="top:18px"><div class="hd">Track 2</div><div class="cl" style="left:90px;width:150px"></div></div>
+    <div class="ln" style="top:57px"><div class="hd">Track 3</div><div class="cl sel" style="left:234px;width:190px"></div></div>
+    <div class="ln" style="top:96px"><div class="hd">Track 4</div><div class="cl" style="left:330px;width:120px"></div></div>
+    <div class="ph"></div><div class="dim"></div></div>
+  <div class="roll"><div class="tabs"><b>Notes</b><span>Mixer</span></div><div class="tb"><span class="chip">ARP</span><span class="chip">Ripple</span><span class="chip">Even gaps</span><span class="chip">Equal length</span><span class="chip">Snap 1/32</span></div><div class="grid"></div><div class="nt" style="left:40px;top:102px;width:60px;background:#ff85bd"></div><div class="nt" style="left:110px;top:90px;width:50px;background:#ffb877"></div><div class="nt" style="left:170px;top:114px;width:80px;background:#8fe3b8"></div><div class="nt" style="left:260px;top:96px;width:56px;background:#8fc8ff"></div><div class="nt" style="left:330px;top:80px;width:70px;background:#c9a0ff"></div><div class="nt" style="left:410px;top:108px;width:46px;background:#ffe08a"></div></div>
+</div>
+  <p class="lead" style="margin-top:8px">The timeline fades to about 40 % except the clip being edited, which stays bright. The piano roll is the only fully lit area, and you can see which clip it belongs to. No extra height; the dimming goes away when the piano roll closes.</p>
+
+  <h3>4 · Raised sheet with a gap</h3>
+  <div class="pr v4">
+  <div class="tl"><div class="ruler2">1 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;4 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5</div>
+    <div class="ln" style="top:18px"><div class="hd">Track 2</div><div class="cl" style="left:90px;width:150px"></div></div>
+    <div class="ln" style="top:57px"><div class="hd">Track 3</div><div class="cl sel" style="left:234px;width:190px"></div></div>
+    <div class="ln" style="top:96px"><div class="hd">Track 4</div><div class="cl" style="left:330px;width:120px"></div></div>
+    <div class="ph"></div></div>
+  <div class="roll"><div class="tb"><span class="chip">ARP</span><span class="chip">Ripple</span><span class="chip">Even gaps</span><span class="chip">Equal length</span><span class="chip">Snap 1/32</span></div><div class="grid"></div><div class="nt" style="left:40px;top:102px;width:60px;background:#ff85bd"></div><div class="nt" style="left:110px;top:90px;width:50px;background:#ffb877"></div><div class="nt" style="left:170px;top:114px;width:80px;background:#8fe3b8"></div><div class="nt" style="left:260px;top:96px;width:56px;background:#8fc8ff"></div><div class="nt" style="left:330px;top:80px;width:70px;background:#c9a0ff"></div><div class="nt" style="left:410px;top:108px;width:46px;background:#ffe08a"></div></div>
+</div>
+  <p class="lead" style="margin-top:8px">The editor floats as a rounded card with a shadow, a margin around it and a darker surface behind. It looks like a separate tool laid over the song. Costs about 20 px of margins and is the most "different" while still flat.</p>
+
+  <h3>5 · Different structure: piano keys and pitch stripes</h3>
+  <div class="pr v5">
+  <div class="tl"><div class="ruler2">1 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;4 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5</div>
+    <div class="ln" style="top:18px"><div class="hd">Track 2</div><div class="cl" style="left:90px;width:150px"></div></div>
+    <div class="ln" style="top:57px"><div class="hd">Track 3</div><div class="cl sel" style="left:234px;width:190px"></div></div>
+    <div class="ln" style="top:96px"><div class="hd">Track 4</div><div class="cl" style="left:330px;width:120px"></div></div>
+    <div class="ph"></div></div>
+  <div class="roll"><div class="tabs"><b>Notes</b><span>Mixer</span></div><div class="tb"><span class="chip">ARP</span><span class="chip">Ripple</span><span class="chip">Even gaps</span><span class="chip">Equal length</span><span class="chip">Snap 1/32</span></div><div class="rows"></div><div class="keys"></div><div class="grid"></div><div class="nt" style="left:84px;top:102px;width:60px;background:#ff85bd"></div><div class="nt" style="left:154px;top:90px;width:50px;background:#ffb877"></div><div class="nt" style="left:214px;top:114px;width:80px;background:#8fe3b8"></div><div class="nt" style="left:304px;top:96px;width:56px;background:#8fc8ff"></div><div class="nt" style="left:374px;top:80px;width:70px;background:#c9a0ff"></div><div class="nt" style="left:454px;top:108px;width:46px;background:#ffe08a"></div></div>
+</div>
+  <p class="lead" style="margin-top:8px">The piano roll gets a keyboard on the left and alternating pitch rows, the timeline keeps only vertical beat lines. The grid itself becomes the difference, so it works even when the colours are similar. Needs a 44 px key column and slightly more drawing work.</p>
+
+  <p class="lead" style="margin-top:18px"><b>Recommendation:</b> 1 + 3. A darker panel with a pink top edge, and the timeline dimmed except for the edited clip. Together they need no extra height, say "you are editing this clip" without words, and are easy to build. Add 2 if you also want the text label, or 5 if you want the piano roll to look like a real piano roll.</p>
 </section>
 
 <section id="identity">

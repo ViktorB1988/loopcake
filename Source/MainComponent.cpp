@@ -132,11 +132,7 @@ MainComponent::MainComponent()
     timeline.onSeek = [this](double beat) { seek(beat); };
     timeline.onOpenClip = [this]
     {
-        // Double-clicking the clip that is already open closes the piano roll again.
-        if (pianoRollOpen && clickRollTrack == timeline.selectedClipTrack && clickRollClip == timeline.selectedClip)
-            closePianoRoll();
-        else
-            openPianoRoll();
+        openPianoRoll();   // the piano roll is closed only by Esc or its X button
     };
     timeline.onSelect = [this](int t, int clip)
     {
@@ -150,11 +146,21 @@ MainComponent::MainComponent()
         lastSelectMs = now;
         tabs.notesEnabled = clip >= 0 || pianoRollOpen || defaultClipFor(t) >= 0;
         tabs.repaint();
+        if (!trackActive)
+        {
+            trackActive = true;   // clicking a track highlights it again
+            syncEngines();
+        }
         setArmedTrack(t);
         if (pianoRollOpen && clip >= 0)
             pianoRoll.setClip(t, clip);
         else if (pianoRollOpen)
             showNotesForTrack(t);   // a track was selected: its notes fill the Notes area right away
+    };
+    timeline.onToggleTrack = [this](int)
+    {
+        trackActive = false;   // no highlighted track: everything plays, and nothing can be recorded
+        syncEngines();
     };
     timeline.onSetMute = [this](int t, bool mute)
     {
@@ -208,6 +214,31 @@ MainComponent::MainComponent()
             }
         };
         juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    };
+    timeline.onMoveClips = [this](std::vector<std::pair<int, int>> sel, double delta)
+    {
+        if (tracksLocked())
+            return;
+        for (const auto& p : sel)
+            if (p.first >= 0 && p.first < (int) song.tracks.size() && p.second >= 0 && p.second < (int) song.tracks[(size_t) p.first].clips.size())
+            {
+                auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
+                c.start = juce::jmax(0.0, c.start + delta);
+            }
+        publishSong();   // clip numbers stay the same, so the highlight stays
+        if (pianoRollOpen)
+            pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());
+    };
+    timeline.onSetTrackColour = [this](int t, int colour)
+    {
+        if (t >= 0 && t < (int) song.tracks.size())
+        {
+            song.tracks[(size_t) t].colour = colour;
+            recordEdit();
+            timeline.repaint();
+            mixer.repaint();
+            dial.repaint();
+        }
     };
     timeline.onSetCollapsed = [this](int t, bool collapsed)
     {
@@ -782,6 +813,8 @@ void MainComponent::recordEdit(const juce::String& coalesceKey)
 
 void MainComponent::publishSong(const juce::String& coalesceKey)
 {
+    for (auto& tr : song.tracks)
+        tidyTakes(tr);   // lanes follow the overlaps
     recordEdit(coalesceKey);
     sequencer.setSong(std::make_shared<const Song>(song));
 }
@@ -806,6 +839,7 @@ void MainComponent::restoreSnapshot(Song s)
     if (!clipExists(timeline.selectedClipTrack, timeline.selectedClip))
     {
         timeline.selectedClip = -1;
+        timeline.extraSel.clear();
         timeline.selectedClipTrack = juce::jlimit(0, (int) song.tracks.size() - 1, timeline.selectedClipTrack);
     }
     if (pianoRollOpen)
@@ -885,6 +919,7 @@ void MainComponent::applyProject(Song s)
     if (!clipExists(timeline.selectedClipTrack, timeline.selectedClip))
     {
         timeline.selectedClip = -1;
+        timeline.extraSel.clear();
         timeline.selectedClipTrack = juce::jlimit(0, (int) song.tracks.size() - 1, timeline.selectedClipTrack);
     }
     if (pianoRollOpen)
@@ -900,6 +935,7 @@ void MainComponent::applyProject(Song s)
 
     bpmSlider.setValue(song.bpm, juce::dontSendNotification);
     armedTrack = 0;
+    trackActive = true;
     timeline.armedTrack = 0;
     sequencer.setArmedTrack(0);
     syncEngines();
@@ -1412,8 +1448,8 @@ void MainComponent::toggleRecord()
 
 void MainComponent::startRecording()
 {
-    if (finalizePending)
-        return;
+    if (finalizePending || !trackActive)
+        return;   // recording needs a highlighted track
 
     recBuffer.clear();
     sequencer.drainRecorded(recBuffer);
@@ -1522,49 +1558,22 @@ void MainComponent::finalizeRecording()
     {
         auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
 
-        // Overdub: notes played inside an existing clip are added to that clip (it grows to where recording stopped,
-        // as far as the next clip allows). Everything else goes into a new clip.
-        std::vector<Note> loose;
-        for (auto n : notes)
-        {
-            int target = -1;
-            for (int i = 0; i < (int) recClips.size(); ++i)
-            {
-                const auto& c = recClips[(size_t) i];
-                if (c.patternLength <= 0.0 && n.start >= c.start - 1.0e-9 && n.start < c.start + c.length - 1.0e-9)
-                    target = i;
-            }
-            if (target < 0)
-            {
-                loose.push_back(n);
-                continue;
-            }
-            auto& c = recClips[(size_t) target];
-            double nextStart = 1.0e18;
-            for (int i = 0; i < (int) recClips.size(); ++i)
-                if (i != target && recClips[(size_t) i].start >= c.start + c.length - 1.0e-9)
-                    nextStart = juce::jmin(nextStart, recClips[(size_t) i].start);
-            c.length = juce::jmax(c.length, juce::jmin(recEndBeat - c.start, nextStart - c.start));
-            n.start -= c.start;
-            c.notes.push_back(n);
-        }
+        // Every recording becomes its own clip on a new take lane under the track (the first one stays on the main lane).
+        double first = notes.front().start, last = 0.0;
+        for (auto& n : notes) { first = juce::jmin(first, n.start); last = juce::jmax(last, n.start + n.length); }
 
-        if (!loose.empty())
-        {
-            double first = loose.front().start, last = 0.0;
-            for (auto& n : loose) { first = juce::jmin(first, n.start); last = juce::jmax(last, n.start + n.length); }
-
-            Clip clip;
-            bool startCovered = false;   // recording began inside an existing clip: the new clip starts at its first note instead
-            for (auto& c : recClips)
-                if (recStartBeat >= c.start - 1.0e-9 && recStartBeat < c.start + c.length - 1.0e-9)
-                    startCovered = true;
-            clip.start = startCovered ? first : juce::jmin(recStartBeat, first);   // otherwise it begins where recording was started
-            clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // and ends where recording was stopped
-            for (auto n : loose) { n.start -= clip.start; clip.notes.push_back(n); }
-            clip.start = freeClipStart(recClips, clip.start, clip.length, -1, true);   // never overlaps an existing clip
-            recClips.push_back(std::move(clip));
-        }
+        Clip clip;
+        bool startCovered = false;   // recording began inside an existing clip: the new clip starts at its first note instead
+        for (auto& c : recClips)
+            if (recStartBeat >= c.start - 1.0e-9 && recStartBeat < c.start + c.length - 1.0e-9)
+                startCovered = true;
+        clip.start = startCovered ? first : juce::jmin(recStartBeat, first);   // otherwise it begins where recording was started
+        clip.start = juce::jmax(0.0, clip.start);
+        clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // and ends where recording was stopped
+        for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
+        if (!recClips.empty())
+            clip.lane = laneCountOf(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);   // every recording gets its own lane
+        recClips.push_back(std::move(clip));
         publishSong();
     }
 
@@ -1607,17 +1616,24 @@ void MainComponent::closePianoRoll()
 
 void MainComponent::deleteSelectedClip()
 {
-    const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
-    if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
+    auto sel = timeline.allSelected();
+    if (tracksLocked() || sel.empty())
         return;
-    auto& clips = song.tracks[(size_t) t].clips;
-    if (i < 0 || i >= (int) clips.size())
-        return;
-    if (pianoRollOpen)
-        closePianoRoll();
-    clips.erase(clips.begin() + i);
+    std::sort(sel.begin(), sel.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; });   // highest numbers first
+    bool any = false;
+    for (const auto& p : sel)
+        if (p.first >= 0 && p.first < (int) song.tracks.size() && p.second >= 0 && p.second < (int) song.tracks[(size_t) p.first].clips.size())
+        {
+            if (!any && pianoRollOpen)
+                closePianoRoll();
+            auto& clips = song.tracks[(size_t) p.first].clips;
+            clips.erase(clips.begin() + p.second);
+            any = true;
+        }
     timeline.selectedClip = -1;
-    publishSong();
+    timeline.extraSel.clear();
+    if (any)
+        publishSong();
 }
 
 // ---------------------------------------------------------------- tracks
@@ -1645,12 +1661,12 @@ void MainComponent::syncEngines()
         armedTrack = (int) song.tracks.size() - 1;
     sequencer.masterVolume = song.masterVolume;
     syncInstrumentPlugins();
-    timeline.armedTrack = armedTrack;
+    timeline.armedTrack = trackActive ? armedTrack : -1;
     fxPanel.track = armedTrack;
     fxPanel.repaint();
-    mixer.armedTrack = armedTrack;
+    mixer.armedTrack = trackActive ? armedTrack : -1;
     mixer.repaint();
-    sequencer.setArmedTrack(armedTrack);
+    sequencer.setArmedTrack(trackActive ? armedTrack : -1);
     syncEffects();
 }
 
@@ -1659,6 +1675,7 @@ void MainComponent::setArmedTrack(int t)
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size() || t == armedTrack)
         return;
     armedTrack = t;
+    trackActive = true;   // choosing another track highlights it
     syncEngines();
     showNotesForTrack(t);
 }
@@ -2178,11 +2195,13 @@ void MainComponent::moveClip(int from, int clip, int to, double newStart)
     if (clip < 0 || clip >= (int) source.size())
         return;
 
+    timeline.extraSel.clear();   // clip numbers shift
     Clip moved = std::move(source[(size_t) clip]);
     source.erase(source.begin() + clip);
     // Never on top of another clip: nearest free spot (indices were shifted by the erase above).
     auto& target = song.tracks[(size_t) to].clips;
-    moved.start = freeClipStart(target, juce::jmax(0.0, newStart), moved.length, -1);
+    if (from != to) moved.lane = 0;   // lanes are per track; tidyTakes finds the right one
+    moved.start = freeClipStart(target, juce::jmax(0.0, newStart), moved.length, -1, false, moved.lane);
     target.push_back(std::move(moved));
 
     timeline.selectedClipTrack = to;
@@ -2276,7 +2295,8 @@ void MainComponent::pasteClip()
     if (copy.start < 0.0)
         copy.start = 0.0;
     auto& clips = song.tracks[(size_t) armedTrack].clips;
-    copy.start = freeClipStart(clips, copy.start, copy.length, -1, true);   // lands directly after an existing clip, never on top of it
+    copy.lane = 0;
+    copy.start = freeClipStart(clips, copy.start, copy.length, -1, true, copy.lane);   // lands directly after an existing clip, never on top of it
     clips.push_back(std::move(copy));
     timeline.selectedClipTrack = armedTrack;
     timeline.selectedClip = (int) clips.size() - 1;
@@ -2293,7 +2313,7 @@ void MainComponent::duplicateSelectedClip()
         return;
 
     Clip copy = clips[(size_t) i];
-    copy.start = freeClipStart(clips, copy.start + copy.length, copy.length, -1, true);   // right after the original, or the next free spot
+    copy.start = freeClipStart(clips, copy.start + copy.length, copy.length, -1, true, copy.lane);   // right after the original, or the next free spot
     clips.push_back(std::move(copy));
     timeline.selectedClip = (int) clips.size() - 1;
     if (pianoRollOpen)
@@ -2305,20 +2325,38 @@ void MainComponent::duplicateSelectedClip()
 // are cut in two.
 void MainComponent::splitSelectedClip()
 {
-    const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
+    int t = timeline.selectedClipTrack, i = timeline.selectedClip;
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
         return;
     auto& clips = song.tracks[(size_t) t].clips;
     if (i < 0 || i >= (int) clips.size())
-        return;
+    {
+        // Nothing highlighted: split the clip of the active track that is under the position line.
+        t = armedTrack;
+        if (t < 0 || t >= (int) song.tracks.size())
+            return;
+        i = -1;
+        const double head = sequencer.getPositionBeats();
+        for (int k = 0; k < (int) song.tracks[(size_t) t].clips.size(); ++k)
+        {
+            const auto& c = song.tracks[(size_t) t].clips[(size_t) k];
+            if (head > c.start && head < c.start + c.length && (i < 0 || c.lane < song.tracks[(size_t) t].clips[(size_t) i].lane))
+                i = k;
+        }
+        if (i < 0)
+            return;
+        timeline.selectedClipTrack = t;
+    }
+    auto& tclips = song.tracks[(size_t) t].clips;
 
-    bakeLoop(clips[(size_t) i]);   // a looped clip is split into plain clips
-    const Clip original = clips[(size_t) i];
+    bakeLoop(tclips[(size_t) i]);   // a looped clip is split into plain clips
+    const Clip original = tclips[(size_t) i];
     const double cut = std::round((sequencer.getPositionBeats() - original.start) * 4.0) / 4.0;
     if (cut <= 0.0 || cut >= original.length)
         return;   // playhead is not inside the clip
 
     Clip left, right;
+    left.lane = right.lane = original.lane;   // both halves stay on the lane of the clip
     left.start = original.start;
     left.length = cut;
     right.start = original.start + cut;
@@ -2347,9 +2385,10 @@ void MainComponent::splitSelectedClip()
         }
     }
 
-    clips[(size_t) i] = std::move(left);
-    clips.push_back(std::move(right));
+    tclips[(size_t) i] = std::move(left);
+    tclips.push_back(std::move(right));
     timeline.selectedClip = i;
+    timeline.selectedClipTrack = t;
     if (pianoRollOpen)
         pianoRoll.setClip(t, i);
     publishSong();
@@ -2566,6 +2605,22 @@ void MainComponent::timerCallback()
     if (chordMode.load() && tick % 6 == 0)
         updateChordScale();
 
+    sequencer.setSoloTrack(trackActive ? armedTrack : -1);   // a highlighted track plays alone
+
+    // Highlighted clips play alone; with nothing highlighted everything plays.
+    {
+        auto sel = timeline.allSelected();
+        sel.erase(std::remove_if(sel.begin(), sel.end(), [&](const std::pair<int, int>& p)
+        {
+            return p.first < 0 || p.first >= (int) song.tracks.size() || p.second < 0 || p.second >= (int) song.tracks[(size_t) p.first].clips.size();
+        }), sel.end());
+        if (sel != lastSolo)
+        {
+            lastSolo = sel;
+            sequencer.setSolo(sel);
+        }
+    }
+
     // Playback stops by itself: at the end of the selected clip, else at the end of the last clip of an unmuted track.
     // Only if it started before that point, and never while recording.
     {
@@ -2576,17 +2631,19 @@ void MainComponent::timerCallback()
         {
             const double pos = sequencer.getPositionBeats();
             double end = -1.0;
-            const int st = timeline.selectedClipTrack, sc = timeline.selectedClip;
-            if (sc >= 0 && st >= 0 && st < (int) song.tracks.size() && sc < (int) song.tracks[(size_t) st].clips.size())
+            if (!lastSolo.empty())
             {
-                const auto& c = song.tracks[(size_t) st].clips[(size_t) sc];
-                end = c.start + c.length;
+                for (const auto& p : lastSolo)
+                {
+                    const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
+                    end = juce::jmax(end, c.start + c.length);
+                }
             }
             else
             {
-                for (const auto& tr : song.tracks)
-                    if (!tr.mute)
-                        for (const auto& c : tr.clips)
+                for (int ti = 0; ti < (int) song.tracks.size(); ++ti)
+                    if (!song.tracks[(size_t) ti].mute && (!trackActive || ti == armedTrack))
+                        for (const auto& c : song.tracks[(size_t) ti].clips)
                             end = juce::jmax(end, c.start + c.length);
             }
 
@@ -2611,6 +2668,30 @@ void MainComponent::timerCallback()
     {
         static const double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
         timeline.clipSnap = snaps[juce::jlimit(0, 3, pianoRoll.getSnapIndex())];
+    }
+    {
+        const int et = pianoRollOpen ? pianoRoll.getTrack() : -1, ec = pianoRollOpen ? pianoRoll.getClip() : -1;
+        if (et != timeline.editTrack || ec != timeline.editClip)
+        {
+            timeline.editTrack = et;
+            timeline.editClip = ec;
+            timeline.repaint();   // dim everything but the clip open in the piano roll
+        }
+
+        juce::String what;
+        if (pianoRollOpen && et >= 0 && et < (int) song.tracks.size() && ec >= 0 && ec < (int) song.tracks[(size_t) et].clips.size())
+        {
+            const auto& tr = song.tracks[(size_t) et];
+            const auto& c = tr.clips[(size_t) ec];
+            const int b0 = (int) std::floor(c.start / 4.0) + 1, b1 = juce::jmax(b0, (int) std::ceil((c.start + c.length) / 4.0));
+            what = juce::String(tr.name) + "  " + juce::String::charToString(0x00b7) + "  Clip " + juce::String(ec + 1)
+                   + "  " + juce::String::charToString(0x00b7) + "  bar" + (b1 > b0 ? "s " + juce::String(b0) + juce::String::charToString(0x2013) + juce::String(b1) : " " + juce::String(b0));
+        }
+        if (what != tabs.editing)
+        {
+            tabs.editing = what;
+            tabs.repaint();
+        }
     }
     layoutEffectsPopup();
     if (mixerOpen)
@@ -2848,7 +2929,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 7:  o.exportWav(); break;
         case 10: o.undo(); break;
         case 11: o.redo(); break;
-        case 12: case 41: if (o.pianoRollOpen && id == 41) o.closePianoRoll(); else o.openPianoRoll(); break;
+        case 12: case 41: o.openPianoRoll(); break;
         case 13: o.duplicateSelectedClip(); break;
         case 19: o.toggleLoopSelectedClip(); break;
         case 16: o.cutSelectedClip(); break;

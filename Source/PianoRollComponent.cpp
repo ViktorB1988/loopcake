@@ -5,8 +5,9 @@
 namespace
 {
     const juce::Colour bg       { 0xff2b1f38 };
-    const juce::Colour rowWhite { 0xff36294a };
-    const juce::Colour rowBlack { 0xff231a2e };
+    const juce::Colour rollBg   { 0xff1d1428 };   // darker than the timeline, so the editor reads as its own panel
+    const juce::Colour rowWhite { 0xff271b34 };
+    const juce::Colour rowBlack { 0xff1d1428 };
     const juce::Colour text     { 0xfffbeef8 };
     const juce::Colour dim      { 0xffb9a3c4 };
     const juce::Colour gridSub  { 0xff2f2340 };
@@ -132,7 +133,7 @@ void PianoRollComponent::paintVelocity(juce::Graphics& g)
     auto* c = clip();
     if (c == nullptr) return;
     const int top = velTop(), w = getWidth();
-    g.setColour(bg);
+    g.setColour(rollBg);
     g.fillRect(0, top, w, velH);
     g.setColour(gridBar.withAlpha(0.6f));
     g.drawHorizontalLine(top, 0.0f, (float) w);
@@ -625,7 +626,7 @@ int PianoRollComponent::hitNote(float x, float y) const
 
 void PianoRollComponent::paint(juce::Graphics& g)
 {
-    g.fillAll(bg);
+    g.fillAll(rollBg);
     auto* c = clip();
     if (c == nullptr)
         return;
@@ -652,12 +653,12 @@ void PianoRollComponent::paint(juce::Graphics& g)
         // Area before the start of the clip
         if (xOf(0.0) > (float) keyW)
         {
-            g.setColour(bg.withAlpha(0.6f));
+            g.setColour(rollBg.withAlpha(0.6f));
             g.fillRect((float) keyW, (float) rulerH, xOf(0.0) - (float) keyW, (float) h);
         }
 
         // Area after the end of the clip
-        g.setColour(bg.withAlpha(0.6f));
+        g.setColour(rollBg.withAlpha(0.6f));
         g.fillRect(xOf(c->length), (float) rulerH, (float) w, (float) h);
 
         // Vertical grid
@@ -739,7 +740,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     {
     const int rh = rulerH - toolH;
     juce::Graphics::ScopedSaveState rulerState(g);
-    g.setColour(bg);
+    g.setColour(rollBg);
     g.fillRect(keyW, 0, w - keyW, rulerH);                    // toolbar strip + ruler background
     g.reduceClipRegion(keyW, toolH, w - keyW, rulerH - toolH);
     g.addTransform(juce::AffineTransform::translation(0.0f, (float) toolH));
@@ -781,7 +782,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
     // Pitch labels only (no keyboard): note names on every C, drum names on the drum pads.
     // A key held on the controller lights up its row label; clicking the gutter still plays the note.
-    g.setColour(bg);
+    g.setColour(rollBg);
     g.fillRect(0, rulerH, keyW - 1, h - rulerH);
     const bool drumTrack = trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums;
     for (int p = topPitch; p >= 0; --p)

@@ -339,7 +339,8 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     for (auto& b : trackMidi)
         b.clear();
     const int numTracks = juce::jmin((int) s->tracks.size(), maxTracks);
-    trackMidi[juce::jmin(armedTrack.load(), maxTracks - 1)].addEvents(live, 0, n, 0);
+    if (armedTrack.load() >= 0)
+        trackMidi[juce::jmin(armedTrack.load(), maxTracks - 1)].addEvents(live, 0, n, 0);
 
     int triggers[8];
     bool accents[8];
@@ -363,12 +364,28 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             }
         }
 
+        std::shared_ptr<const std::vector<std::pair<int, int>>> solo;
+        {
+            const juce::SpinLock::ScopedLockType sl(soloLock);
+            solo = soloSet;
+        }
+        auto inSolo = [&](int t, int ci)
+        {
+            if (solo == nullptr || solo->empty())
+                return soloTrackIdx.load() < 0 || isRecording || t == soloTrackIdx.load();   // a highlighted track plays alone (all play while recording)
+            for (const auto& p : *solo)
+                if (p.first == t && p.second == ci)
+                    return true;
+            return false;
+        };
+
         // Song playback: note-offs first so that back-to-back notes retrigger cleanly.
         for (int t = 0; t < numTracks; ++t)
-            for (auto& clip : s->tracks[(size_t) t].clips)
+            for (int ci = 0; ci < (int) s->tracks[(size_t) t].clips.size(); ++ci)
             {
-                if (clip.start + clip.length < b0 || clip.start >= b1)
-                    continue;
+                const auto& clip = s->tracks[(size_t) t].clips[(size_t) ci];
+                if (!inSolo(t, ci) || clip.start + clip.length < b0 || clip.start >= b1)
+                    continue;   // selected clips play alone
                 forEachClipNote(clip, [&](double start, double length, const Note& note)
                 {
                     const double end = start + length;
@@ -378,10 +395,11 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             }
 
         for (int t = 0; t < numTracks; ++t)
-            for (auto& clip : s->tracks[(size_t) t].clips)
+            for (int ci = 0; ci < (int) s->tracks[(size_t) t].clips.size(); ++ci)
             {
-                if (clip.start + clip.length < b0 || clip.start >= b1)
-                    continue;
+                const auto& clip = s->tracks[(size_t) t].clips[(size_t) ci];
+                if (!inSolo(t, ci) || clip.start + clip.length < b0 || clip.start >= b1)
+                    continue;   // selected clips play alone
                 forEachClipNote(clip, [&](double start, double length, const Note& note)
                 {
                     if (start >= b0 && start < b1)

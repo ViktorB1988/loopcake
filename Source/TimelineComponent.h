@@ -20,6 +20,9 @@ public:
     std::function<void(int track, bool mute)> onSetMute;
     std::function<void(int track, float volume)> onSetVolume;
     std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
+    std::function<void(std::vector<std::pair<int, int>> clips, double delta)> onMoveClips;   // several highlighted clips dragged sideways
+    std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
+    std::function<void(int track, int colour)> onSetTrackColour;   // -1 = default colour
     std::function<void(int track, bool collapsed)> onSetCollapsed;   // fold / unfold a track
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenEnv;   // ENV button clicked   // volume line edited
@@ -54,9 +57,25 @@ public:
     }
     void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
 
-    int armedTrack = 0;         // receives live MIDI and new recordings
+    int armedTrack = 0;         // receives live MIDI and new recordings; -1 = no track is highlighted
+    bool lit(int t) const { return armedTrack < 0 || t == armedTrack; }   // drawn at full strength
     int selectedClipTrack = 0;  // track of the selected clip
+    int editTrack = -1, editClip = -1;   // clip open in the piano roll: everything else is dimmed (-1 = none)
     int selectedClip = -1;      // -1 = none
+    std::vector<std::pair<int, int>> extraSel;   // more highlighted clips (track, clip), added with Shift+click; selectedClip is the main one
+    bool isSelected(int t, int i) const
+    {
+        if (t == selectedClipTrack && i == selectedClip) return true;
+        for (const auto& p : extraSel) if (p.first == t && p.second == i) return true;
+        return false;
+    }
+    std::vector<std::pair<int, int>> allSelected() const
+    {
+        std::vector<std::pair<int, int>> v;
+        if (selectedClip >= 0) v.emplace_back(selectedClipTrack, selectedClip);
+        v.insert(v.end(), extraSel.begin(), extraSel.end());
+        return v;
+    }
 
     // Take being recorded right now (absolute beats), drawn in the armed track while recording.
     bool showLive = false;
@@ -98,21 +117,43 @@ private:
     int numTracks() const { return (int) song.tracks.size(); }
     static constexpr int collH = 31;   // height of a collapsed track
     bool isCollapsed(int t) const { return t >= 0 && t < numTracks() && song.tracks[(size_t) t].collapsed; }
-    int laneH() const     // height of an expanded track: the rest of the space is shared between them
+    // While recording on a track that already has clips, the take being recorded has its own lane from the start.
+    int liveLane() const
     {
-        int collapsed = 0;
-        for (int i = 0; i < numTracks(); ++i)
-            if (isCollapsed(i)) ++collapsed;
-        const int expanded = juce::jmax(1, numTracks() - collapsed);
-        return juce::jlimit(40, 180, (getHeight() - rulerH - collapsed * collH) / expanded);
+        return showLive && armedTrack >= 0 && armedTrack < numTracks() && !isCollapsed(armedTrack) && !song.tracks[(size_t) armedTrack].clips.empty()
+                   ? laneCountOf(song.tracks[(size_t) armedTrack]) : 0;
     }
-    int laneHeight(int t) const { return isCollapsed(t) ? collH : laneH(); }
+    int laneCount(int t) const
+    {
+        if (t < 0 || t >= numTracks() || isCollapsed(t))
+            return 1;
+        const int n = laneCountOf(song.tracks[(size_t) t]);
+        return t == armedTrack && liveLane() > 0 ? juce::jmax(n, liveLane() + 1) : n;
+    }
+    int laneH() const     // height of an expanded track's first lane: the rest of the space is shared between the tracks
+    {
+        int collapsed = 0, rows = 0;   // rows: every expanded track counts once per take lane
+        for (int i = 0; i < numTracks(); ++i)
+        {
+            if (isCollapsed(i)) ++collapsed;
+            else rows += laneCount(i);
+        }
+        return juce::jlimit(40, 92, (int) (0.5 * (getHeight() - rulerH - collapsed * collH) / juce::jmax(1, rows)));   // slim tracks
+    }
+    int laneHeight(int t) const { return isCollapsed(t) ? collH : laneH(); }          // first lane (with the header controls)
+    int blockH(int t) const { return laneHeight(t) * laneCount(t); }                 // every take lane is as high as the first
     int laneTop(int t) const
     {
         int y = rulerH;
         for (int i = 0; i < t; ++i)
-            y += laneHeight(i);
+            y += blockH(i);
         return y;
+    }
+    int clipTop(int t, int lane) const { return laneTop(t) + juce::jmax(0, lane) * laneHeight(t); }
+    int clipRowH(int t, int) const { return laneHeight(t); }
+    int laneAtY(int t, int y) const
+    {
+        return juce::jlimit(0, laneCount(t) - 1, (y - laneTop(t)) / juce::jmax(1, laneHeight(t)));
     }
     int trackAt(int y) const
     {
@@ -121,7 +162,7 @@ private:
         int top = rulerH;
         for (int i = 0; i < numTracks(); ++i)
         {
-            top += laneHeight(i);
+            top += blockH(i);
             if (y < top)
                 return i;
         }
@@ -134,6 +175,10 @@ private:
     juce::Rectangle<int> autoRect(int t) const       { return { headerW - 52, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
     float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneHeight(t) - 14); return bot - v * (bot - top); }
     float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneHeight(t) - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
+    bool toggleOnUp = false;
+    bool dragGroup = false, groupMoving = false;   // several highlighted clips are being dragged
+    double groupGrab = 0.0, groupDelta = 0.0;
+    int collapseTrack = -1, collapseClip = -1;      // a click on one of several highlighted clips (no drag) keeps just that one   // the highlighted clip was clicked: a plain click removes the highlight
     bool autoEdit[maxTracks] = {};
     int autoDragTrack = -1, autoDragIdx = -1;
     juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 98, 14 }; }

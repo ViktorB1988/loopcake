@@ -224,6 +224,8 @@ private:
     void showKeyLockMenu();
     void updateChordScale();
     void toggleChordMode();
+    bool trackActive = true;                     // false: no track is highlighted (all play, no recording)
+    std::vector<std::pair<int, int>> lastSolo;   // clips that currently play alone
     double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
     bool wasPlayingForStop = false;
     FlatLook flatLook;   // must outlive the controls that use it

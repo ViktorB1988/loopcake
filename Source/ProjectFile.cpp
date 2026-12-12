@@ -52,6 +52,8 @@ namespace ProjectFile
             t->setProperty("mute", track.mute);
             if (track.collapsed)
                 t->setProperty("collapsed", true);
+            if (track.colour >= 0)
+                t->setProperty("colour", track.colour);
             if (track.env.custom)
             {
                 auto* eo = new juce::DynamicObject();
@@ -174,6 +176,7 @@ namespace ProjectFile
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
                 track.collapsed = (bool) tv.getProperty("collapsed", false);
+                track.colour = juce::jlimit(-1, 7, (int) tv.getProperty("colour", -1));
                 {
                     const auto av = tv.getProperty("arp", {});
                     if (av.isObject())
@@ -269,6 +272,7 @@ namespace ProjectFile
                                 }
                         track.clips.push_back(std::move(clip));
                     }
+                tidyTakes(track);   // lanes are recomputed from the overlaps
                 s.tracks.push_back(std::move(track));
             }
         if (s.tracks.empty())

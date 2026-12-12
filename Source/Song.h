@@ -22,13 +22,14 @@ struct Clip
     double start = 0.0;    // beats from the song start
     double length = 4.0;
     double patternLength = 0.0;   // > 0: the clip loops; its notes (one pattern of this length) repeat until the clip ends
+    int lane = 0;          // take lane: clips on different lanes may overlap in time (see tidyTakes)
     std::vector<Note> notes;
 };
 
 // Clips on one track never overlap. These helpers keep it that way.
 // freeClipStart: the start closest to the wanted one where a clip of this length fits between the other clips
 // (ignoring clip number `ignore`). With onlyAfter it never goes left of the wanted start.
-inline double freeClipStart(const std::vector<Clip>& clips, double start, double length, int ignore, bool onlyAfter = false)
+inline double freeClipStart(const std::vector<Clip>& clips, double start, double length, int ignore, bool onlyAfter = false, int lane = 0)
 {
     constexpr double eps = 1.0e-9;
     start = std::max(0.0, start);
@@ -37,7 +38,7 @@ inline double freeClipStart(const std::vector<Clip>& clips, double start, double
         if (s < -eps || (onlyAfter && s < start - eps))
             return false;
         for (int i = 0; i < (int) clips.size(); ++i)
-            if (i != ignore && s < clips[(size_t) i].start + clips[(size_t) i].length - eps && s + length > clips[(size_t) i].start + eps)
+            if (i != ignore && clips[(size_t) i].lane == lane && s < clips[(size_t) i].start + clips[(size_t) i].length - eps && s + length > clips[(size_t) i].start + eps)
                 return false;
         return true;
     };
@@ -51,7 +52,7 @@ inline double freeClipStart(const std::vector<Clip>& clips, double start, double
     consider(0.0);
     for (int i = 0; i < (int) clips.size(); ++i)
     {
-        if (i == ignore) continue;
+        if (i == ignore || clips[(size_t) i].lane != lane) continue;
         consider(clips[(size_t) i].start + clips[(size_t) i].length);   // right after it
         consider(clips[(size_t) i].start - length);                      // right before it
     }
@@ -65,7 +66,7 @@ inline void clampClipExtent(const std::vector<Clip>& clips, int index, double& s
     double prevEnd = 0.0, nextStart = 1.0e18;
     for (int i = 0; i < (int) clips.size(); ++i)
     {
-        if (i == index) continue;
+        if (i == index || clips[(size_t) i].lane != c.lane) continue;
         const double s = clips[(size_t) i].start, e = s + clips[(size_t) i].length;
         if (e <= c.start + 1.0e-9)              prevEnd = std::max(prevEnd, e);
         if (s >= c.start + c.length - 1.0e-9)   nextStart = std::min(nextStart, s);
@@ -298,9 +299,57 @@ struct Track
     std::vector<AutoPoint> volumeAuto;   // sorted by beat
     Arp arp;
     bool collapsed = false;               // shown as a slim row in the timeline
+    int colour = -1;                      // colour swatch (see Palette); -1 = the default colour, the same for every track
     Env env;                              // envelope of the current instrument
     std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
 };
+
+// ---- Takes: clips of one track that overlap in time sit on separate lanes.
+inline bool clipsOverlap(const Clip& a, const Clip& b)
+{
+    return a.start < b.start + b.length - 1.0e-9 && b.start < a.start + a.length - 1.0e-9;
+}
+
+// Keeps the lanes consistent: clips on the same lane never overlap (a clip that would is moved to the next lane that is free),
+// and lane numbers without any clip are closed up.
+inline void tidyTakes(Track& track)
+{
+    auto& clips = track.clips;
+    std::vector<int> order(clips.size());
+    for (int i = 0; i < (int) clips.size(); ++i) order[(size_t) i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b)
+    {
+        const auto& x = clips[(size_t) a]; const auto& y = clips[(size_t) b];
+        return x.lane != y.lane ? x.lane < y.lane : x.start < y.start;
+    });
+    std::vector<std::vector<int>> placed;
+    for (int i : order)
+    {
+        int lane = std::max(0, clips[(size_t) i].lane);
+        for (;; ++lane)
+        {
+            if (lane >= (int) placed.size()) placed.resize((size_t) lane + 1);
+            bool free = true;
+            for (int j : placed[(size_t) lane])
+                if (clipsOverlap(clips[(size_t) i], clips[(size_t) j])) { free = false; break; }
+            if (free) break;
+        }
+        placed[(size_t) lane].push_back(i);
+        clips[(size_t) i].lane = lane;
+    }
+    std::vector<int> remap(placed.size(), 0);   // close up empty lanes
+    int next = 0;
+    for (size_t l = 0; l < placed.size(); ++l)
+        if (!placed[l].empty()) remap[l] = next++;
+    for (auto& c : clips) c.lane = remap[(size_t) c.lane];
+}
+
+inline int laneCountOf(const Track& track)
+{
+    int n = 1;
+    for (const auto& c : track.clips) n = std::max(n, c.lane + 1);
+    return n;
+}
 
 // The major or minor key that holds the most note time of a track (tonic weight breaks ties).
 // Returns false when the track has no notes.

@@ -1,0 +1,181 @@
+# Loopcake on the web: technical plan (GitHub Pages)
+
+Status: plan only, nothing implemented; all open decisions are made (section 12). Goal: run Loopcake in a browser, hosted as a
+static site on GitHub Pages (`https://viktorb1988.github.io/loopcake/`), with no server component. GitHub Pages on a free
+account requires a public repository (the plan assumes the repo is public, see licence decision).
+
+## 1. Constraints from GitHub Pages
+
+- Static files only (HTML/JS/CSS/WASM/assets). No backend, no server-side headers.
+- HTTPS is provided, so Web MIDI, AudioWorklet and secure-context APIs work.
+- **No custom HTTP headers.** `SharedArrayBuffer` needs COOP/COEP headers, which Pages cannot set.
+  Workaround: a service worker that re-serves the page with the headers (`coi-serviceworker`), or avoid
+  `SharedArrayBuffer` entirely (preferred, see 4.3).
+- Limits: 1 GB site, ~100 GB/month bandwidth. Plenty if instruments are synthesized (no sample libraries).
+- Deployment: GitHub Actions workflow builds and publishes the Pages artifact on every push to `main` (no `gh-pages` branch).
+
+## 2. What cannot be ported, and what replaces it
+
+| Desktop feature | Web situation | Decision |
+|---|---|---|
+| JUCE UI (`Component`, `Graphics`, `LookAndFeel`) | JUCE has no browser target | Rewrite UI (see 3) |
+| VST3 hosting (`PluginHost`) | Impossible in a browser | Drop. Optional later: WebAudio Modules (WAM) / CLAP-web plugins |
+| ASIO/WASAPI device selection | Browser picks the output device | Drop; offer `setSinkId` output device chooser where supported |
+| MIDI in via JUCE | Web MIDI API | Chrome, Edge and Firefox 108+ (permission prompt). **Not in Safari.** Keyboard + on-screen keys as fallback |
+| `.dawproj` files on disk, autosave, reopen last project | File System Access API (Chrome/Edge only; Firefox uses file picker + download) + IndexedDB | See 6 |
+| Render to WAV | OfflineAudioContext + WAV encoder | Straightforward |
+| Export MIDI file | Pure JS writer | Straightforward |
+| Native app icon / installer | PWA manifest (installable) | See 8 |
+
+Windows-only, MIDI-only, no audio tracks: these SPEC decisions stay; the web version stays MIDI-only.
+
+## 3. Architecture options
+
+The existing code base is ~11k lines of C++: about 3k of DSP/engine/model code and ~8k of JUCE UI (`MainComponent.cpp` alone is ~3k).
+
+### Option A (chosen): rewrite UI in TypeScript, reuse DSP via WASM
+- Keep the audio engines (`SynthEngine`, `DrumEngine`, `PianoEngine`, `ToneEngine`, `Effects`, `Sequencer` core) in C++,
+  compile with **Emscripten** to a WASM module that runs inside an **AudioWorklet**.
+- Strip JUCE out of that code first. Actual usage today (~190 references): `juce::AudioBuffer`, `juce::MidiBuffer`/`MidiMessage`,
+  `juce::Synthesiser`/`SynthesiserVoice`/`SynthesiserSound` (voice allocation in Synth/Piano/Tone engines), `juce::ADSR`,
+  `juce::dsp::StateVariableTPTFilter` and `juce::dsp::Compressor`, `juce::SpinLock`, `juce::Random`, `juce::jmin/jmax/jlimit`.
+  Replace with plain C++: float arrays, own voice pool, own ADSR, own TPT filter and compressor, `std::atomic`/lock-free swap, `<random>` or a small PRNG.
+  This is the main porting cost of option A.
+- `Sequencer` mixes engine code with desktop-only parts (VST `AudioPluginInstance` hosting, `AudioSource` plumbing, device MIDI).
+  Split it: portable `engine/` core (transport, clip scheduling, arp, metronome, fades, solo, per-track mixing) and a thin JUCE adapter in `Source/`
+  that feeds `juce::AudioBuffer`s and VST output into it.
+- UI, model, undo, piano roll, timeline, mixer: TypeScript + Canvas 2D (see 5).
+- Pros: after the refactor desktop and web run the same engine code, so they sound the same and fixes land in both.
+- Cons: two languages, build pipeline with Emscripten, WASM in AudioWorklet needs care (see 4).
+
+### Option B (rejected): full TypeScript rewrite
+- Engines re-implemented in TS/AudioWorklet (or Rust to WASM).
+- Pros: one language, simple tooling. Cons: every instrument (~50 presets incl. ambient/noise, acid, piano, drums) must be re-tuned by ear; double maintenance forever.
+
+### Option C: JUCE to WASM directly
+- JUCE does not officially support Emscripten; community forks exist but are fragile (no Component peer, no audio device, threading). Not recommended.
+
+Decision made: A (section 12). B is kept above only for the record.
+
+## 4. Audio engine
+
+### 4.1 Signal path
+`AudioContext` → `AudioWorkletNode("loopcake-engine")` → `GainNode` (master) → destination.
+Whole engine (all tracks, mixing, effects, sequencing) runs inside one worklet processor, as it does in the desktop `Sequencer::processBlock`.
+Per-track engines render into per-track buffers, then volume/pan/insert effects, then summed with master volume.
+
+### 4.2 Worklet specifics
+- `process()` is called with 128-frame blocks; the desktop code works on larger blocks. Either loop internal 128-sample steps or accumulate; the metronome/arp/sequencing timing logic uses sample-accurate offsets, keep that.
+- WASM instantiation inside the worklet: fetch + compile on the main thread, send the `WebAssembly.Module` via `port.postMessage`, instantiate in the worklet (worklets cannot `fetch`).
+- No allocation in `process()`; preallocate in WASM linear memory.
+- Sample rate comes from the `AudioContext` (usually 44.1/48 kHz); engines must already be rate-agnostic (check `prepare(sampleRate)` paths).
+
+### 4.3 Main thread <-> worklet communication (no SharedArrayBuffer)
+- Commands (`postMessage` with a small binary or JSON message): set song snapshot, live note on/off, set track parameter, transport start/stop/seek, solo sets, armed track, metronome/key-lock settings, stop fade.
+- Immutable song snapshot concept (`shared_ptr<const Song>`) maps well: post a serialized compact snapshot, worklet swaps it atomically at block start.
+- Worklet to main: playhead position (post ~60 times per second), meter levels, "sounding" info, recording events (notes played), end-of-playback.
+- For tight meter/playhead sync later: optional SAB behind the `coi-serviceworker` shim. Not needed for v1.
+
+### 4.4 Latency and scheduling
+- `AudioContext({ latencyHint: 'interactive' })`; expect 10-40 ms. Show `baseLatency + outputLatency` in the UI.
+- Live MIDI playing: Web MIDI event timestamps to worklet `noteOn` immediately (no look-ahead); recording must subtract measured output latency to place notes correctly (same issue as on desktop, but latency is unknown/variable: offer a manual "recording offset" setting).
+- Browser autoplay policy: the `AudioContext` must be created/resumed from a user gesture, so show a "Click to start" overlay at first load.
+
+### 4.5 Offline render (WAV export)
+Run the same WASM engine in an `OfflineAudioContext` (worklet is supported there) or, simpler, instantiate the module in a normal Worker and pump blocks faster than real time. Encode 16/24-bit PCM WAV in JS; download via `Blob` + `<a download>`.
+
+## 5. UI
+
+### 5.1 Technology
+- TypeScript, bundled with **Vite**. UI framework: none or a tiny one (Preact/Lit) for dialogs/menus; the timeline, piano roll, mixer and dials are custom-drawn on `<canvas>` exactly like the JUCE versions (these components are paint-heavy and hit-test their own geometry).
+- Use `devicePixelRatio` scaling and `requestAnimationFrame` redraw on dirty flag.
+- Theme: port `Palette.h` and `FlatLook.h` values to CSS variables + canvas constants ("Berry" theme, track colour swatches).
+
+### 5.2 Component mapping
+| Desktop | Web |
+|---|---|
+| `MainComponent` (transport, menus, toolbar, routing) | `App` controller + toolbar DOM + keyboard handler |
+| `TimelineComponent` (lanes, take lanes, title bars, multi-select, drag/trim/ripple, automation, mute veil) | `TimelineCanvas` class, same geometry helpers (`laneH`, `blockH`, `clipTop`, `laneAtY`, `trackAt`) |
+| `PianoRollComponent` | `PianoRollCanvas` |
+| `MixerPanel`, `CakeDial` | `MixerView` (DOM faders) + canvas dials |
+| `BottomTabs`, `EffectsPanel`, `EnvPanel`, `ArpPanel`, `InstrumentPicker` | DOM panels / modal dialogs |
+| `juce::PopupMenu`, `AlertWindow`, `CallOutBox` | HTML context menu + modal dialog components styled like `FlatLook` |
+| Tooltips | native `title` or small custom tooltip |
+| Mouse (click, double-click, drag, shift, right-click) | Pointer Events (`pointerdown/move/up`, `setPointerCapture`), `contextmenu` event; keep the same selection semantics (toggle-on-up, shift multi-select, group drag) |
+| Keyboard shortcuts (S, H, Tab, Del, Esc, Ctrl+C/X/V/Z, space) | `keydown` handler; avoid clashing with browser shortcuts (Ctrl+S, Ctrl+W, F5) via `preventDefault` where allowed |
+
+### 5.3 Touch
+Out of scope for v1 (controller-centric desktop app). Do not break basic scrolling on tablets; document as unsupported.
+
+## 6. Data model, persistence, project files
+
+- Port `Song.h` to TypeScript interfaces (`Song`, `Track`, `Clip`, `Note`, `Instrument` enum with the same integer order, because project files store instrument indices) and the helpers (`tidyTakes`, `freeClipStart`, `clampClipExtent`, `laneCountOf`, `detectTrackKey`, `forEachClipNote`).
+- **Unit-test these against the C++ outputs** with shared fixtures (see 10).
+- Undo/redo: keep the immutable-snapshot approach (structural sharing via `structuredClone` or spread; the C++ shares unchanged tracks).
+- Project file: reuse the existing `.dawproj` format. It is JSON (`ProjectFile.cpp`, `version` 2, written via `juce::DynamicObject`; settings are separate XML). The web loader/saver must read and write the same schema (semantic, not byte-for-byte, compatibility) so projects open in both apps; keep unknown/VST fields untouched so a round trip does not lose them. Any schema change must bump `version` and be made in both apps together.
+- Storage:
+  - **Autosave / reopen last project:** IndexedDB (project JSON + settings). Equivalent of `settings.xml` is `localStorage`/IndexedDB.
+  - **Open/Save as file:** File System Access API (`showOpenFilePicker`, `showSaveFilePicker`) on Chrome/Edge; fallback `<input type=file>` + download link on Firefox. Warn on close with unsaved changes (`beforeunload`).
+  - Warn about storage eviction (private windows, cleared site data); offer "Download backup".
+- Settings to persist: metronome, countIn, quantizeRec, quantizeGrid, pianoSnap, closeGap, gapAsked, armedTrack, mixerOpen, bottomHeight, clickStep, keyLock, MIDI mappings.
+
+## 7. MIDI
+
+- `navigator.requestMIDIAccess({ sysex: false })`; list inputs, auto-open all or a user-picked one; hotplug via `onstatechange`.
+- Port `MidiLearn` (per-device profiles keyed by `input.id`/`name`) and chord mode / key lock logic (`handleIncomingMidiMessage`) to TS; the live note path should go straight to the worklet.
+- Sustain pedal, pitch bend, CC handling as on desktop (check what `MainComponent` supports today).
+- The "stuck MIDI port" problem from desktop does not exist in the browser, but another tab/app holding the port can block it: show a clear error.
+- Browsers without Web MIDI: show a banner; computer keyboard play (A-W-S-E... piano layout) and on-screen keys as fallback.
+
+## 8. Packaging and hosting
+
+- Vite config with `base: '/loopcake/'` (project page).
+- `.github/workflows/pages.yml`: checkout, set up Node, set up Emscripten via `emsdk`, build WASM, `npm ci && npm run build`, upload `dist/` with `actions/upload-pages-artifact`, deploy with `actions/deploy-pages`. Enable Pages (source: GitHub Actions) in repo settings.
+- WASM and worklet files hashed by Vite; service worker for offline use (Workbox or hand-written precache) and PWA manifest (icon from `assets/icon.png`), so it can be installed and run offline.
+- Repo layout proposal: `web/` (Vite project), `engine/` (portable C++ DSP + CMake/emscripten build, also consumed by the desktop JUCE build), `Source/` unchanged for now.
+- Browser support matrix: Chrome/Edge (full), Firefox (MIDI with prompt, no File System Access: download/upload instead), Safari (unsupported: no Web MIDI). State this in the README.
+
+## 9. Work breakdown (suggested order)
+
+1. **Spike (1-2 days):** a minimal Emscripten-built engine (one synth voice, plain C++) playing a note in an AudioWorklet on a real Pages deployment; also test Web MIDI note-in in Chrome and Firefox and measure `process()` cost. Go/no-go for the rest.
+2. **Engine extraction:** remove JUCE from `SynthEngine`, `DrumEngine`, `PianoEngine`, `ToneEngine`, `Effects`, and the Sequencer core into `engine/` (pure C++). The desktop build consumes it through the JUCE adapter. Verify with a before/after render of fixed songs: replacing JUCE's filters, ADSR and compressor changes the numbers slightly, so compare within a tolerance plus a listening check, and keep the old render as the reference.
+3. **Worklet host + message protocol**, metronome, transport, stop fade, solo/armed logic.
+4. **Model + undo + project load/save** in TS with fixtures from real `.dawproj` files.
+5. **Timeline view** (lanes, clips, take lanes, playhead, zoom/scroll, selection, drag/trim/split/ripple).
+6. **Piano roll** (notes edit, quantize, cross-track paste, snap, velocity, ARP button).
+7. **Live input:** Web MIDI, computer-keyboard play, recording with quantize, count-in, take lanes, chord mode, key lock.
+8. **Mixer, insert effects, envelope editor, arpeggiator panel, automation lanes, instrument picker with preview.**
+9. **Export:** WAV render, MIDI file.
+10. **Persistence/PWA/offline, settings, autosave, error banners, help/shortcut sheet.**
+11. **CI/CD to Pages, README, licence check, browser matrix (Chrome/Edge/Firefox), combined performance and polish pass before the first public release.**
+
+Rough size for full parity: 14-20 weeks for a single developer (engine extraction 3-4, UI canvases 5-7, remainder 4-6, polish 2-3). The estimate is coarse; the spike and step 2 should refine it.
+
+## 10. Testing
+
+- **Golden audio tests:** render fixed songs offline with the desktop adapter and the WASM build of the same `engine/`, compare WAVs (expected near-identical; allow tiny float differences between compilers).
+- Model tests (Vitest): `tidyTakes`, clip placement, key detection, transposition, ProjectFile round trip using real project files (e.g. the existing `Orbitally.dawproj`).
+- UI interaction tests (Playwright): click/shift-click selection, track highlight toggle, drag clip, open piano roll, Esc closes; a virtual MIDI device is hard to automate, so test MIDI by injecting messages into the handler.
+- Latency/glitch check: sustained playback of a heavy song for 10 minutes without underruns; measure `process()` time budget in the worklet (target < 50 % of the 128-frame budget on a mid laptop).
+
+## 11. Risks and open questions
+
+- **Performance in AudioWorklet:** WASM is fine, but many tracks × heavy instruments (ambient/noise with long filters, reverb) must fit the 128-frame real-time budget on low-end machines. Needs a CPU meter and per-instrument profiling early.
+- **Browser gaps:** Safari unsupported (no Web MIDI); Firefox lacks File System Access (download/upload fallback). Decided, see section 12.
+- **VST3 users:** feature loss on web is permanent; decided: desktop stays in parallel.
+- **Project compatibility:** decided: fully compatible both ways (section 12).
+- **Licensing:** decided GPLv3 (section 12). A `LICENSE` file already exists in the repo; confirm it is GPLv3 and add licence notices/README text for the web build. JUCE stays desktop-only; `engine/` has no JUCE code.
+- **Recording latency compensation** is unknown per device; needs a user-adjustable offset (and a tap-test calibrator).
+- **Storage persistence:** call `navigator.storage.persist()` to reduce eviction risk.
+
+## 12. Decisions (made)
+
+1. **Engine:** option A. Reuse the C++ engines, compiled to WASM (JUCE stripped from the engine code).
+2. **Browsers:** Chrome, Edge and Firefox. Web MIDI works in all three (Firefox 108+, one permission prompt).
+   Firefox has no File System Access API, so open/save uses file picker + download there.
+   Safari has no Web MIDI: show a notice and offer computer-keyboard play only (not a supported target).
+3. **Desktop app:** stays in parallel (VST3, ASIO). Both builds share the portable `engine/` folder.
+4. **Address:** `https://viktorb1988.github.io/loopcake/` (Vite `base: '/loopcake/'`), no custom domain.
+5. **Project files:** fully compatible both ways (same `.dawproj`); VST fields are preserved but ignored on the web.
+6. **v1 scope:** full parity with the desktop app (except VST3): effects, automation, arpeggiator, envelope editor, take lanes, chord mode, key lock, export. No staged release; work order in section 9 therefore ends with a combined polish pass before the first public release.
+7. **Licence:** open source, GPLv3 (public repo). JUCE may stay in the desktop build; the shared `engine/` still avoids JUCE so it stays reusable.
