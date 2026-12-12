@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "ArpPanel.h"
+#include "EnvPanel.h"
 #include <map>
 
 namespace
@@ -167,6 +168,34 @@ MainComponent::MainComponent()
         };
         juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
     };
+    timeline.onOpenEnv = [this](int t, juce::Rectangle<int> area)
+    {
+        if (t < 0 || t >= (int) song.tracks.size())
+            return;
+        auto panel = std::make_unique<EnvPanel>(song.tracks[(size_t) t].env,
+                                                instrumentDefaultEnv(song.tracks[(size_t) t].instrument, song.tracks[(size_t) t].resonance),
+                                                instrumentHasEnvelope(song.tracks[(size_t) t].instrument));
+        panel->onChange = [this, t](const Env& e)
+        {
+            if (t < (int) song.tracks.size())
+            {
+                song.tracks[(size_t) t].env = e;
+                syncEngines();
+                publishSong("env" + juce::String(t));
+                timeline.repaint();
+            }
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    };
+    timeline.onSetCollapsed = [this](int t, bool collapsed)
+    {
+        if (t >= 0 && t < (int) song.tracks.size())
+        {
+            song.tracks[(size_t) t].collapsed = collapsed;
+            recordEdit();   // saved with the project
+            timeline.repaint();
+        }
+    };
     timeline.onAddTrack = [this] { addTrack(); };
     timeline.onSetFilter = [this](int t, int which, float value)
     {
@@ -201,8 +230,11 @@ MainComponent::MainComponent()
     {
         if (sequencer.isRecording())
             return;   // never let previews end up in a take
+        if (on && pianoRoll.getTrack() >= 0 && pianoRoll.getTrack() < (int) song.tracks.size() && pianoRoll.getTrack() != armedTrack)
+            setArmedTrack(pianoRoll.getTrack());   // the preview sounds on the piano roll's own track (instrument and arpeggiator)
         sequencer.addLiveMidi(on ? juce::MidiMessage::noteOn(1, pitch, 0.7f) : juce::MidiMessage::noteOff(1, pitch));
     };
+    pianoRoll.onOpenArp = [this](int t, juce::Rectangle<int> area) { timeline.onOpenArp(t, area); };
     addChildComponent(pianoRoll);
 
     fxPanel.onAdd = [this](int t) { openEffectPicker(t, false); };
@@ -996,7 +1028,7 @@ bool MainComponent::renderWavFile(const juce::File& f)
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, bottomH })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH })
         v << x << ",";
     return v;
 }
@@ -1017,6 +1049,8 @@ void MainComponent::loadSettings()
         updateQuantizeButton();
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
             toggleMixer();
+        if (!song.tracks.empty())
+            setArmedTrack(juce::jlimit(0, (int) song.tracks.size() - 1, xml->getIntAttribute("armedTrack", armedTrack)));   // the active track survives restarts
     }
     lastSettings = settingsSnapshot();
 }
@@ -1035,6 +1069,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("quantizeGrid", quantizeIndex);
     xml.setAttribute("pianoSnap", pianoRoll.getSnapIndex());
     xml.setAttribute("closeGap", pianoRoll.getCloseGap());
+    xml.setAttribute("armedTrack", armedTrack);
     xml.setAttribute("gapAsked", pianoRoll.getAskedAboutGap());
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("bottomHeight", bottomH);
@@ -1487,6 +1522,11 @@ void MainComponent::syncEngines()
         p.volume = tr.volume;
         p.pan = tr.pan;
         p.mute = tr.mute;
+        p.envCustom = tr.env.custom;
+        p.envA = tr.env.attack;
+        p.envD = tr.env.decay;
+        p.envS = tr.env.sustain;
+        p.envR = tr.env.release;
         sequencer.setInstrument(t, tr.instrument);
     }
 
@@ -1558,6 +1598,24 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
     if (tr.instrument == instrument)
         return;
 
+    // Every instrument keeps its own envelope: put the current custom one aside, bring back the new instrument's.
+    if (tr.env.custom)
+    {
+        bool found = false;
+        for (auto& [id, e] : tr.envStash)
+            if (id == (int) tr.instrument) { e = tr.env; found = true; }
+        if (!found)
+            tr.envStash.emplace_back((int) tr.instrument, tr.env);
+    }
+    tr.env = Env();
+    for (size_t k = 0; k < tr.envStash.size(); ++k)
+        if (tr.envStash[k].first == (int) instrument)
+        {
+            tr.env = tr.envStash[k].second;
+            tr.envStash.erase(tr.envStash.begin() + (long) k);
+            break;
+        }
+
     tr.instrument = instrument;
     // Sensible starting values for the new instrument.
     switch (instrument)
@@ -1577,6 +1635,8 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         case Instrument::kalimba: case Instrument::harp:     case Instrument::flute:
         case Instrument::drone:   case Instrument::glassPad: case Instrument::choirPad: case Instrument::shimmerPad:
         case Instrument::darkPad: case Instrument::airPad:   case Instrument::bowed:    case Instrument::crystal:
+        case Instrument::acidSquare: case Instrument::acidLead: case Instrument::squelch: case Instrument::acidStab:
+        case Instrument::raveStab:   case Instrument::acidPluck:
             tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
     }
     syncEngines();
@@ -1596,7 +1656,13 @@ void MainComponent::openInstrumentPicker(int t)
         { "Organ", "Drawbar organ: sustained, no decay", "organ drawbar hammond church keys", (int) Instrument::organ, "Keys" },
         { "Bass", "Punchy saw plus sub-octave, low-pass filtered", "bass sub low 808 bassline", (int) Instrument::bass, "Bass" },
         { "Sub bass", "Pure low sine, very deep", "sub bass sine deep low 808", (int) Instrument::subBass, "Bass" },
-        { "Acid bass", "Resonant saw with a filter sweep on every note", "acid bass 303 resonant squelch sweep", (int) Instrument::acidBass, "Bass" },
+        { "Acid bass", "Resonant saw with a filter sweep on every note", "acid bass 303 resonant squelch sweep tb", (int) Instrument::acidBass, "Acid" },
+        { "Acid square", "Square wave 303 bass with a filter sweep", "acid square 303 bass resonant tb sweep", (int) Instrument::acidSquare, "Acid" },
+        { "Acid lead", "Higher, squelchy saw lead", "acid lead 303 squelch resonant melody", (int) Instrument::acidLead, "Acid" },
+        { "Squelch", "Extreme resonance and a fast filter zap", "squelch zap resonant acid scream", (int) Instrument::squelch, "Acid" },
+        { "Acid stab", "Short, snappy filtered chord stab", "acid stab chord short house", (int) Instrument::acidStab, "Acid" },
+        { "Rave stab", "Five detuned saws, short and bright", "rave stab supersaw hoover chord", (int) Instrument::raveStab, "Acid" },
+        { "Acid pluck", "Resonant saw pluck with a sweep", "acid pluck 303 short sweep", (int) Instrument::acidPluck, "Acid" },
         { "Lead", "Square lead with pulse-width movement", "lead square pulse melody solo", (int) Instrument::lead, "Leads and winds" },
         { "Saw lead", "Two detuned saws with vibrato", "saw lead supersaw detuned trance solo", (int) Instrument::sawLead, "Leads and winds" },
         { "Chip lead", "25 % pulse wave, 8-bit game sound", "chip chiptune 8-bit game pulse square", (int) Instrument::chip, "Leads and winds" },
@@ -1623,10 +1689,33 @@ void MainComponent::openInstrumentPicker(int t)
     for (size_t k = 0; k < vsts.size(); ++k)
         items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
                           vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k, "VST3 plugins" });
+    {
+        // No subtitles in the overview; an "ENV" chip marks instruments for which this track has a custom envelope.
+        const auto& tr = song.tracks[(size_t) t];
+        for (auto& it : items)
+        {
+            it.detail = {};
+            if (it.id < 100)
+            {
+                bool custom = tr.instrument == (Instrument) it.id && tr.env.custom;
+                for (auto& [id, e] : tr.envStash)
+                    if (id == it.id) custom = true;
+                it.chipEnv = custom;
+            }
+        }
+    }
     // Drop down directly beneath the track's instrument name.
     const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
     picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
                               juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
+    pickerTrack = t;
+    picker.onHighlight = [this](int id)
+    {
+        // Playing a key while hovering an instrument sounds that instrument (audio only; the song is unchanged).
+        if (pickerTrack < 0 || pickerTrack >= (int) song.tracks.size())
+            return;
+        sequencer.setInstrument(pickerTrack, id >= 0 && id < 100 ? (Instrument) id : song.tracks[(size_t) pickerTrack].instrument);
+    };
     picker.open(std::move(items), (int) song.tracks[(size_t) t].instrument,
                 [this, t, vsts](int id)
                 {
@@ -1723,6 +1812,7 @@ void MainComponent::openEffectPicker(int t, bool belowHeader)
     else
         picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), fxPanel.getX() + 12),
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), fxPanel.getBottom() + 2));
+    picker.onHighlight = nullptr;
     picker.open(std::move(items), -1, [this, t, vsts](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())

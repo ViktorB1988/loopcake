@@ -53,6 +53,20 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     gapButton.onClick = [this] { evenGaps(); };
     addAndMakeVisible(gapButton);
 
+    arpButton.setWantsKeyboardFocus(false);
+    arpButton.setMouseClickGrabsKeyboardFocus(false);
+    arpButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    arpButton.setColour(juce::TextButton::buttonOnColourId, accent);
+    arpButton.setColour(juce::TextButton::textColourOffId, text);
+    arpButton.setColour(juce::TextButton::textColourOnId, bg);
+    arpButton.setTooltip("Arpeggiator of this track (also used when you preview notes here)");
+    arpButton.onClick = [this]
+    {
+        if (onOpenArp)
+            onOpenArp(trackIndex, arpButton.getScreenBounds());
+    };
+    addAndMakeVisible(arpButton);
+
     closeGapToggle.setWantsKeyboardFocus(false);
     closeGapToggle.setMouseClickGrabsKeyboardFocus(false);
     closeGapToggle.setColour(juce::ToggleButton::textColourId, text);
@@ -106,6 +120,7 @@ void PianoRollComponent::resized()
     equalButton.setBounds(getWidth() - 206, 1, 104, toolH - 3);
     gapButton.setBounds(getWidth() - 306, 1, 94, toolH - 3);
     closeGapToggle.setBounds(getWidth() - 406, 1, 96, toolH - 3);
+    arpButton.setBounds(getWidth() - 466, 1, 54, toolH - 3);
     hScroll.setBounds(keyW, getHeight() - sbH, juce::jmax(0, getWidth() - keyW), sbH);
     updateScrollBar();
 }
@@ -499,6 +514,12 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
 
 void PianoRollComponent::timerCallback()
 {
+    if (trackIndex >= 0 && trackIndex < (int) song.tracks.size())
+    {
+        const bool on = song.tracks[(size_t) trackIndex].arp.on;
+        if (arpButton.getToggleState() != on)
+            arpButton.setToggleState(on, juce::dontSendNotification);   // lit while the arpeggiator is on
+    }
     const bool alt = juce::ModifierKeys::getCurrentModifiersRealtime().isAltDown();
     if (alt != closeGapToggle.showInverted)
     {
@@ -736,7 +757,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     {
         g.setColour(play);
         g.setFont(13.0f);
-        g.drawText("Click the template note  (Esc cancels)", keyW + 8, 0, closeGapToggle.getX() - keyW - 16, toolH, juce::Justification::centredLeft);
+        g.drawText("Click the template note  (Esc cancels)", keyW + 8, 0, arpButton.getX() - keyW - 16, toolH, juce::Justification::centredLeft);
     }
 
     // Pitch labels only (no keyboard): note names on every C, drum names on the drum pads.

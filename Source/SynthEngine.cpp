@@ -27,6 +27,10 @@ void SubtractiveVoice::startNote(int midiNote, float velocity, juce::Synthesiser
     phase = 0.0;
     filter.reset();
     updateIncrement();
+    if (params.envCustom.load())
+        adsr.setParameters({ params.envA.load(), params.envD.load(), params.envS.load(), params.envR.load() });
+    else
+        adsr.setParameters({ 0.005f, 0.25f, 0.6f, 0.25f });
     adsr.noteOn();
 }
 

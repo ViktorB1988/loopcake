@@ -13,11 +13,13 @@ public:
         juce::String name, detail, keywords;
         int id = 0;
         juce::String group;   // optional heading the item is listed under
+        bool chipEnv = false; // show a small "ENV" chip (the track has a custom envelope for this instrument)
     };
 
     InstrumentPicker();
 
     std::function<void()> onClosed;
+    std::function<void(int id)> onHighlight;   // the row under the mouse / cursor changed (-1: none or closed)
 
     // Shows the list; onChoose gets the picked item's id. The row with currentId starts highlighted.
     void open(std::vector<Item> newItems, int currentId, std::function<void(int id)> onChoose,
@@ -37,11 +39,13 @@ private:
         bool keyPressed(const juce::KeyPress& k) override { return (onKey && onKey(k)) || juce::TextEditor::keyPressed(k); }
     };
 
-    static constexpr int rowH = 38, groupH = 24, headerH = 54, maxHeight = 560;
+    static constexpr int rowH = 38, compactH = 22, groupH = 24, headerH = 54, maxHeight = 560;
 
     // One line of the list: a group heading (item < 0) or an entry (item = index into `shown`).
     struct Line { int item = -1; int y = 0, h = 0; juce::String title; };
 
+    void notifyHighlight(bool closing = false);
+    int lastNotified = -2;
     void refilter();
     void choose(int row);
     void layoutLines();

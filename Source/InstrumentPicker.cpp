@@ -50,10 +50,24 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
     repaint();
 }
 
+void InstrumentPicker::notifyHighlight(bool closing)
+{
+    int id = -1;
+    if (!closing && highlight >= 0 && highlight < (int) shown.size())
+        id = items[(size_t) shown[(size_t) highlight]].id;
+    if (id == lastNotified)
+        return;
+    lastNotified = id;
+    if (onHighlight)
+        onHighlight(id);
+}
+
 void InstrumentPicker::close()
 {
     if (!isVisible())
         return;
+    notifyHighlight(true);
+    lastNotified = -2;
     setVisible(false);
     if (onClosed)
         onClosed();
@@ -111,8 +125,9 @@ void InstrumentPicker::layoutLines()
             y += groupH;
         }
         lastGroup = g;
-        lines.push_back({ i, y, rowH, {} });
-        y += rowH;
+        const int hh = items[(size_t) shown[(size_t) i]].detail.isEmpty() ? compactH : rowH;   // no subtitle: a slimmer row
+        lines.push_back({ i, y, hh, {} });
+        y += hh;
     }
     contentH = y;
 }
@@ -180,6 +195,7 @@ void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
 
 void InstrumentPicker::paint(juce::Graphics& g)
 {
+    notifyHighlight();   // (called here so that every way of moving the highlight is covered)
     g.setColour(juce::Colours::black.withAlpha(0.35f));
     g.fillRoundedRectangle(getLocalBounds().toFloat().translated(0.0f, 3.0f), 8.0f);
     g.setColour(panel);
@@ -210,7 +226,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
             continue;
         }
         const auto& item = items[(size_t) shown[(size_t) l.item]];
-        const juce::Rectangle<int> r(6, y, getWidth() - 12, rowH - 2);
+        const juce::Rectangle<int> r(6, y, getWidth() - 12, l.h - 2);
         if (l.item == highlight)
         {
             g.setColour(hilite);
@@ -218,10 +234,24 @@ void InstrumentPicker::paint(juce::Graphics& g)
         }
         g.setColour(text);
         g.setFont(15.0f);
-        g.drawText(item.name, r.getX() + 10, r.getY() + 3, r.getWidth() - 20, 18, juce::Justification::left);
-        g.setColour(dim);
-        g.setFont(11.5f);
-        g.drawText(item.detail, r.getX() + 10, r.getY() + 20, r.getWidth() - 20, 14, juce::Justification::left);
+        const int textY = item.detail.isEmpty() ? r.getY() + (r.getHeight() - 18) / 2 : r.getY() + 3;
+        g.drawText(item.name, r.getX() + 10, textY, r.getWidth() - 20, 18, juce::Justification::left);
+        if (item.chipEnv)
+        {
+            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(15.0f)), item.name);
+            const juce::Rectangle<float> chip((float) r.getX() + 26.0f + nameW, (float) textY + 2.0f, 30.0f, 14.0f);
+            g.setColour(juce::Colour(0xffff85bd));
+            g.fillRoundedRectangle(chip, 3.0f);
+            g.setColour(juce::Colour(0xff2b1f38));
+            g.setFont(10.0f);
+            g.drawText("ENV", chip, juce::Justification::centred);
+        }
+        if (item.detail.isNotEmpty())
+        {
+            g.setColour(dim);
+            g.setFont(11.5f);
+            g.drawText(item.detail, r.getX() + 10, r.getY() + 20, r.getWidth() - 20, 14, juce::Justification::left);
+        }
     }
 
     // scroll bar when the list is longer than the window

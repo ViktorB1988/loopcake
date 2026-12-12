@@ -120,7 +120,8 @@ inline void bakeLoop(Clip& c)
 enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugin (see Track::vstId)
                         bass, organ, pluck, strings, bell, lead,     // the extra built-in sounds (ToneEngine)
                         subBass, acidBass, brass, sawLead, chip, warmPad, vibes, marimba, kalimba, harp, flute,
-                        drone, glassPad, choirPad, shimmerPad, darkPad, airPad, bowed, crystal };   // ambient sounds
+                        drone, glassPad, choirPad, shimmerPad, darkPad, airPad, bowed, crystal,
+                        acidSquare, acidLead, squelch, acidStab, raveStab, acidPluck };   // acid family   // ambient sounds
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -157,6 +158,12 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::airPad:    return "Air pad";
         case Instrument::bowed:     return "Bowed pad";
         case Instrument::crystal:   return "Crystal";
+        case Instrument::acidSquare:return "Acid square";
+        case Instrument::acidLead:  return "Acid lead";
+        case Instrument::squelch:   return "Squelch";
+        case Instrument::acidStab:  return "Acid stab";
+        case Instrument::raveStab:  return "Rave stab";
+        case Instrument::acidPluck: return "Acid pluck";
     }
     return "Synth";
 }
@@ -248,6 +255,17 @@ inline int arpPick(int pattern, int step, int size, juce::Random& rng)
     }
 }
 
+// Envelope override of a track's instrument (attack, decay, release in seconds, sustain 0..1).
+// Only the synth and the built-in ToneEngine sounds use it (not the drum machine, the piano or VST plugins).
+struct Env
+{
+    bool custom = false;   // false: the instrument's own envelope
+    float attack = 0.01f, decay = 0.2f, sustain = 0.7f, release = 0.3f;
+};
+// The instrument's own envelope (what you hear without a custom one). Defined in ToneEngine.cpp; `decay` is the track's Decay bar.
+Env instrumentDefaultEnv(Instrument i, float decay);
+inline bool instrumentHasEnvelope(Instrument i) { return i == Instrument::synth || isToneInstrument(i); }
+
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
 // synth and "tone / decay" for the drum machine and the piano.
 struct Track
@@ -264,6 +282,9 @@ struct Track
     std::vector<Clip> clips;
     std::vector<AutoPoint> volumeAuto;   // sorted by beat
     Arp arp;
+    bool collapsed = false;               // shown as a slim row in the timeline
+    Env env;                              // envelope of the current instrument
+    std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
 };
 
 struct Song

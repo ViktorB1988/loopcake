@@ -199,6 +199,7 @@ private:
     BottomTabs tabs;               // Notes | Effects tab strip above the bottom panel
     int bottomH = 280;             // height of the bottom panel incl. tab strip (dragged by the user)
     int bottomHAtDragStart = 280;
+    int pickerTrack = -1;            // the track whose instrument the picker is choosing
     bool pickerJustOpened = false;   // set while the click that opened the picker is still being dispatched
 
     Song committed;                    // the song as of the last published edit

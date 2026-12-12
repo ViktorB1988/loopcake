@@ -20,6 +20,8 @@ struct SynthParams
     std::atomic<float> volume { 0.8f };   // track level
     std::atomic<float> pan { 0.0f };      // -1 left .. +1 right
     std::atomic<bool> mute { false };
+    std::atomic<bool> envCustom { false };   // envelope override (see Env in Song.h)
+    std::atomic<float> envA { 0.01f }, envD { 0.2f }, envS { 0.7f }, envR { 0.3f };
 };
 
 class SubtractiveVoice : public juce::SynthesiserVoice

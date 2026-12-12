@@ -15,6 +15,47 @@ namespace
     constexpr double twoPi = 6.283185307179586;
 }
 
+Env instrumentDefaultEnv(Instrument kind, float decay)
+{
+    auto env = [](float a, float d, float s, float r) { Env e; e.attack = a; e.decay = d; e.sustain = s; e.release = r; return e; };
+    switch (kind)
+    {
+        case Instrument::bass: return env(0.003f, 0.12f + 0.5f * decay, 0.55f, 0.10f);
+        case Instrument::organ: return env(0.008f, 0.0f, 1.0f, 0.07f);
+        case Instrument::pluck: return env(0.001f, 0.0f, 1.0f, 0.12f);
+        case Instrument::strings: return env(0.30f, 0.2f, 0.85f, 0.5f + 0.8f * decay);
+        case Instrument::bell: return env(0.001f, 0.8f + 3.0f * decay, 0.0f, 0.4f);
+        case Instrument::lead: return env(0.01f, 0.15f, 0.7f, 0.12f);
+        case Instrument::subBass: return env(0.005f, 0.2f, 0.85f, 0.10f);
+        case Instrument::acidBass: return env(0.002f, 0.15f + 0.4f * decay, 0.5f, 0.08f);
+        case Instrument::brass: return env(0.05f, 0.1f, 0.85f, 0.15f);
+        case Instrument::sawLead: return env(0.005f, 0.1f, 0.8f, 0.15f);
+        case Instrument::chip: return env(0.002f, 0.05f + 0.2f * decay, 0.7f, 0.05f);
+        case Instrument::warmPad: return env(0.6f, 0.3f, 0.85f, 0.8f + 1.2f * decay);
+        case Instrument::vibes: return env(0.001f, 1.5f + 3.0f * decay, 0.0f, 0.5f);
+        case Instrument::marimba: return env(0.001f, 0.3f + 1.0f * decay, 0.0f, 0.2f);
+        case Instrument::kalimba: return env(0.001f, 0.4f + 1.2f * decay, 0.0f, 0.25f);
+        case Instrument::harp: return env(0.001f, 0.0f, 1.0f, 0.2f);
+        case Instrument::flute: return env(0.08f, 0.1f, 0.9f, 0.15f);
+        case Instrument::drone: return env(2.0f, 0.5f, 0.95f, 3.0f + 3.0f * decay);
+        case Instrument::glassPad: return env(1.2f, 0.5f, 0.9f, 2.5f + 3.0f * decay);
+        case Instrument::choirPad: return env(1.0f, 0.4f, 0.9f, 2.0f + 2.5f * decay);
+        case Instrument::shimmerPad: return env(1.5f, 0.5f, 0.9f, 3.0f + 3.0f * decay);
+        case Instrument::darkPad: return env(1.8f, 0.5f, 0.9f, 3.0f + 3.0f * decay);
+        case Instrument::airPad: return env(1.6f, 0.5f, 0.85f, 2.5f + 2.5f * decay);
+        case Instrument::bowed: return env(0.8f, 0.3f, 0.9f, 1.5f + 2.0f * decay);
+        case Instrument::crystal: return env(0.6f, 1.5f, 0.6f, 3.0f + 3.0f * decay);
+        case Instrument::acidSquare: return env(0.002f, 0.15f + 0.4f * decay, 0.5f, 0.08f);
+        case Instrument::acidLead:   return env(0.003f, 0.2f + 0.5f * decay, 0.6f, 0.10f);
+        case Instrument::squelch:    return env(0.002f, 0.12f + 0.3f * decay, 0.35f, 0.07f);
+        case Instrument::acidStab:   return env(0.002f, 0.10f + 0.25f * decay, 0.0f, 0.10f);
+        case Instrument::raveStab:   return env(0.003f, 0.20f + 0.35f * decay, 0.0f, 0.15f);
+        case Instrument::acidPluck:  return env(0.001f, 0.12f + 0.3f * decay, 0.0f, 0.08f);
+        case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
+        default: return env(0.005f, 0.25f, 0.6f, 0.25f);
+    }
+}
+
 ToneEngine::ToneEngine()
 {
     for (int i = 0; i < 8; ++i)
@@ -52,35 +93,13 @@ void ToneVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*,
     updateIncrement();
     (void) tone;
 
-    switch (kind)
     {
-        case Instrument::bass:    adsr.setParameters({ 0.003f, 0.12f + 0.5f * decay, 0.55f, 0.10f }); break;
-        case Instrument::organ:   adsr.setParameters({ 0.008f, 0.0f, 1.0f, 0.07f }); break;
-        case Instrument::pluck:   adsr.setParameters({ 0.001f, 0.0f, 1.0f, 0.12f }); break;
-        case Instrument::strings: adsr.setParameters({ 0.30f, 0.2f, 0.85f, 0.5f + 0.8f * decay }); break;
-        case Instrument::bell:    adsr.setParameters({ 0.001f, 0.8f + 3.0f * decay, 0.0f, 0.4f }); break;
-        case Instrument::lead:    adsr.setParameters({ 0.01f, 0.15f, 0.7f, 0.12f }); break;
-        case Instrument::subBass: adsr.setParameters({ 0.005f, 0.2f, 0.85f, 0.10f }); break;
-        case Instrument::acidBass:adsr.setParameters({ 0.002f, 0.15f + 0.4f * decay, 0.5f, 0.08f }); break;
-        case Instrument::brass:   adsr.setParameters({ 0.05f, 0.1f, 0.85f, 0.15f }); break;
-        case Instrument::sawLead: adsr.setParameters({ 0.005f, 0.1f, 0.8f, 0.15f }); break;
-        case Instrument::chip:    adsr.setParameters({ 0.002f, 0.05f + 0.2f * decay, 0.7f, 0.05f }); break;
-        case Instrument::warmPad: adsr.setParameters({ 0.6f, 0.3f, 0.85f, 0.8f + 1.2f * decay }); break;
-        case Instrument::vibes:   adsr.setParameters({ 0.001f, 1.5f + 3.0f * decay, 0.0f, 0.5f }); break;
-        case Instrument::marimba: adsr.setParameters({ 0.001f, 0.3f + 1.0f * decay, 0.0f, 0.2f }); break;
-        case Instrument::kalimba: adsr.setParameters({ 0.001f, 0.4f + 1.2f * decay, 0.0f, 0.25f }); break;
-        case Instrument::harp:    adsr.setParameters({ 0.001f, 0.0f, 1.0f, 0.2f }); break;
-        case Instrument::flute:   adsr.setParameters({ 0.08f, 0.1f, 0.9f, 0.15f }); break;
-        case Instrument::drone:      adsr.setParameters({ 2.0f, 0.5f, 0.95f, 3.0f + 3.0f * decay }); break;
-        case Instrument::glassPad:   adsr.setParameters({ 1.2f, 0.5f, 0.9f, 2.5f + 3.0f * decay }); break;
-        case Instrument::choirPad:   adsr.setParameters({ 1.0f, 0.4f, 0.9f, 2.0f + 2.5f * decay }); break;
-        case Instrument::shimmerPad: adsr.setParameters({ 1.5f, 0.5f, 0.9f, 3.0f + 3.0f * decay }); break;
-        case Instrument::darkPad:    adsr.setParameters({ 1.8f, 0.5f, 0.9f, 3.0f + 3.0f * decay }); break;
-        case Instrument::airPad:     adsr.setParameters({ 1.6f, 0.5f, 0.85f, 2.5f + 2.5f * decay }); break;
-        case Instrument::bowed:      adsr.setParameters({ 0.8f, 0.3f, 0.9f, 1.5f + 2.0f * decay }); break;
-        case Instrument::crystal:    adsr.setParameters({ 0.6f, 1.5f, 0.6f, 3.0f + 3.0f * decay }); break;
-        default:                  adsr.setParameters({ 0.005f, 0.25f, 0.6f, 0.25f }); break;
+        const auto de = instrumentDefaultEnv(kind, decay);
+        adsr.setParameters({ de.attack, de.decay, de.sustain, de.release });
     }
+
+    if (p != nullptr && p->envCustom.load())   // the track's own envelope replaces the sound's default
+        adsr.setParameters({ p->envA.load(), p->envD.load(), p->envS.load(), p->envR.load() });
 
     if (kind == Instrument::pluck || kind == Instrument::harp)
     {
@@ -193,6 +212,36 @@ float ToneVoice::nextSample(float tone)
             const double s = sawOf(ph[0], inc);
             ph[0] = wrap(ph[0] + inc);
             return (float) s;
+        }
+        case Instrument::acidSquare:
+        {
+            const double pulse = sawOf(ph[0], inc) - sawOf(wrap(ph[0] + 0.5), inc);   // square wave
+            ph[0] = wrap(ph[0] + inc);
+            return (float) (pulse * 0.8);
+        }
+        case Instrument::acidLead:
+        case Instrument::squelch:
+        case Instrument::acidPluck:
+        {
+            const double s = sawOf(ph[0], inc);
+            const double sub = std::sin(twoPi * ph[1]);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 0.5);   // sub octave for the pluck
+            return (float) (kind == Instrument::acidPluck ? 0.8 * s + 0.4 * sub : s);
+        }
+        case Instrument::acidStab:
+        case Instrument::raveStab:
+        {
+            const int voices = kind == Instrument::raveStab ? 5 : 3;
+            static const double detune[5] = { 0.985, 0.993, 1.0, 1.007, 1.015 };
+            double s = 0.0;
+            for (int k = 0; k < voices; ++k)
+            {
+                const double i = inc * detune[k + (voices == 3 ? 1 : 0)];
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            return (float) (s / (voices == 5 ? 3.0 : 2.2));
         }
         case Instrument::brass:
         {
@@ -382,10 +431,12 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
                        || kind == Instrument::acidBass || kind == Instrument::brass || kind == Instrument::sawLead
                        || kind == Instrument::warmPad || kind == Instrument::chip
                        || kind == Instrument::drone || kind == Instrument::choirPad || kind == Instrument::darkPad
-                       || kind == Instrument::airPad || kind == Instrument::bowed;
+                       || kind == Instrument::airPad || kind == Instrument::bowed
+                       || kind == Instrument::acidSquare || kind == Instrument::acidLead || kind == Instrument::squelch
+                       || kind == Instrument::acidStab || kind == Instrument::raveStab || kind == Instrument::acidPluck;
     if (filtered)
     {
-        const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass;
+        const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass || kind == Instrument::acidSquare;
         const float base = lowKind ? 120.0f : 300.0f;
         float cutoff = base * std::pow(60.0f, tone);
         float q = 0.7f + 0.5f * tone;
@@ -393,6 +444,36 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
         {
             cutoff *= 0.4f + 4.0f * (float) std::exp(-age * (5.0 + 6.0 * (1.0 - decay)));   // the "wow" sweep
             q = 2.5f + 3.0f * tone;
+        }
+        else if (kind == Instrument::acidSquare)
+        {
+            cutoff *= 0.35f + 4.0f * (float) std::exp(-age * (5.0 + 6.0 * (1.0 - decay)));
+            q = 2.2f + 3.0f * tone;
+        }
+        else if (kind == Instrument::acidLead)
+        {
+            cutoff *= 0.3f + 5.0f * (float) std::exp(-age * (3.5 + 5.0 * (1.0 - decay)));
+            q = 2.0f + 3.5f * tone;
+        }
+        else if (kind == Instrument::squelch)
+        {
+            cutoff *= 0.2f + 8.0f * (float) std::exp(-age * (8.0 + 8.0 * (1.0 - decay)));   // big, fast zap
+            q = 4.0f + 2.5f * tone;
+        }
+        else if (kind == Instrument::acidStab)
+        {
+            cutoff *= 0.3f + 6.0f * (float) std::exp(-age * (10.0 + 8.0 * (1.0 - decay)));
+            q = 1.5f + 2.5f * tone;
+        }
+        else if (kind == Instrument::raveStab)
+        {
+            cutoff *= 0.25f + 7.0f * (float) std::exp(-age * (7.0 + 7.0 * (1.0 - decay)));
+            q = 1.0f + 1.5f * tone;
+        }
+        else if (kind == Instrument::acidPluck)
+        {
+            cutoff *= 0.3f + 4.0f * (float) std::exp(-age * (12.0 + 6.0 * (1.0 - decay)));
+            q = 3.0f + 2.0f * tone;
         }
         else if (kind == Instrument::brass)
             cutoff *= 0.25f + 0.75f * (1.0f - (float) std::exp(-age * 9.0));               // opens up after the attack

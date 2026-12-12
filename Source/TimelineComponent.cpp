@@ -75,15 +75,14 @@ void TimelineComponent::commitRename()
 void TimelineComponent::paint(juce::Graphics& g)
 {
     const int w = getWidth();
-    const int lh = laneH();
     const int n = numTracks();
-    const int bottom = rulerH + n * lh;
+    const int bottom = laneTop(n);
     g.fillAll(bg);
 
     for (int t = 0; t < n; ++t)
     {
         g.setColour(t == armedTrack ? laneArm.brighter(0.1f) : laneBg.darker(0.35f));   // active lane brighter, others darker
-        g.fillRect(headerW, laneTop(t), w - headerW, lh - 1);
+        g.fillRect(headerW, laneTop(t), w - headerW, laneHeight(t) - 1);
     }
 
     {
@@ -162,7 +161,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         const float base = shownBase, span = shownSpan;
         auto noteY = [&](int pitch, int t)
         {
-            const float top = (float) laneTop(t) + 14.0f, height = (float) lh - 32.0f;
+            const float top = (float) laneTop(t) + 14.0f, height = (float) laneHeight(t) - 32.0f;
             return top + height * (1.0f - ((float) pitch - base) / span);
         };
 
@@ -174,7 +173,7 @@ void TimelineComponent::paint(juce::Graphics& g)
             {
                 const auto& clip = clips[(size_t) i];
                 const float x0 = beatToX(clip.start), x1 = beatToX(clip.start + clip.length);
-                const juce::Rectangle<float> r(x0, (float) laneTop(t), x1 - x0, (float) lh - 5.0f);
+                const juce::Rectangle<float> r(x0, (float) laneTop(t), x1 - x0, (float) laneHeight(t) - 5.0f);
                 const bool selected = (t == selectedClipTrack && i == selectedClip);
                 const bool beingMoved = dragMoving && t == dragTrack && i == dragClip;
                 const float alpha = (song.tracks[(size_t) t].mute ? 0.4f : 1.0f) * (beingMoved ? 0.4f : 1.0f)
@@ -219,6 +218,7 @@ void TimelineComponent::paint(juce::Graphics& g)
                     g.fillPath(icing);
                 }
 
+                if (!isCollapsed(t))
                 forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
                 {
                     const bool sounding = playing && !song.tracks[(size_t) t].mute && head >= ns && head < ns + nlen;
@@ -235,7 +235,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         for (int t = 0; t < n; ++t)
         {
             const auto& pts = song.tracks[(size_t) t].volumeAuto;
-            if (pts.empty() && !autoEdit[t])
+            if ((pts.empty() && !autoEdit[t]) || isCollapsed(t))
                 continue;
             const auto col = Palette::trackColour(t).brighter(0.3f);
             const float xl = (float) headerW, xr = (float) w;
@@ -268,7 +268,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (trimMode != 0 && dragTrack < n)
         {
             const juce::Rectangle<float> r(beatToX(trimStart), (float) laneTop(dragTrack),
-                                           (float) ((trimEnd - trimStart) * ppb), (float) lh - 5.0f);
+                                           (float) ((trimEnd - trimStart) * ppb), (float) laneHeight(dragTrack) - 5.0f);
             g.setColour(text.withAlpha(0.15f));
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(text);
@@ -280,7 +280,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         {
             const auto& clip = song.tracks[(size_t) dragTrack].clips[(size_t) dragClip];
             const juce::Rectangle<float> r(beatToX(ghostStart), (float) laneTop(ghostTrack),
-                                           (float) (clip.length * ppb), (float) lh - 5.0f);
+                                           (float) (clip.length * ppb), (float) laneHeight(ghostTrack) - 5.0f);
             g.setColour(text.withAlpha(0.15f));
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(text);
@@ -291,7 +291,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (showLive && head >= liveStart && armedTrack < n)
         {
             const juce::Rectangle<float> r(beatToX(liveStart), (float) laneTop(armedTrack),
-                                           beatToX(head) - beatToX(liveStart), (float) lh - 5.0f);
+                                           beatToX(head) - beatToX(liveStart), (float) laneHeight(armedTrack) - 5.0f);
             g.setColour(rec.withAlpha(0.12f));
             g.fillRoundedRectangle(r, 4.0f);
             g.setColour(rec.withAlpha(0.7f));
@@ -353,9 +353,38 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (t == armedTrack)
         {
             g.setColour(juce::Colour(0xff45345f));   // active header: a little lighter, still purple
-            g.fillRect(0, top, headerW - 1, lh - 1);
+            g.fillRect(0, top, headerW - 1, laneHeight(t) - 1);
             g.setColour(sequencer.isRecording() ? rec : Palette::trackColour(t));
-            g.fillRect(0, top, 4, lh - 1);   // arm marker
+            g.fillRect(0, top, 4, laneHeight(t) - 1);   // arm marker
+        }
+
+        {
+            // Fold / unfold arrow
+            const auto cr = collapseRect(t).toFloat();
+            juce::Path tri;
+            if (tr.collapsed)
+                tri.addTriangle(cr.getX() + 5.0f, cr.getY() + 3.0f, cr.getX() + 5.0f, cr.getBottom() - 3.0f, cr.getRight() - 3.0f, cr.getCentreY());
+            else
+                tri.addTriangle(cr.getX() + 3.0f, cr.getY() + 5.0f, cr.getRight() - 3.0f, cr.getY() + 5.0f, cr.getCentreX(), cr.getBottom() - 3.0f);
+            g.setColour(dim);
+            g.fillPath(tri);
+        }
+
+        if (tr.collapsed)   // a folded track shows just its name and the mute button
+        {
+            if (renamingTrack != t)
+            {
+                g.setColour(tr.mute ? dim : text);
+                g.setFont(13.0f);
+                g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::left);
+            }
+            const auto mc = muteRect(t);
+            g.setColour(tr.mute ? muted : track);
+            g.fillRoundedRectangle(mc.toFloat(), 3.0f);
+            g.setColour(tr.mute ? bg : dim);
+            g.setFont(12.0f);
+            g.drawText("M", mc, juce::Justification::centred);
+            continue;
         }
 
         {
@@ -388,7 +417,7 @@ void TimelineComponent::paint(juce::Graphics& g)
             g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::left);
         }
 
-        if (lh >= 56)
+        if (laneHeight(t) >= 56)
         {
             g.setColour(Palette::trackColour(t).withAlpha(0.9f));
             g.setFont(11.5f);
@@ -396,8 +425,16 @@ void TimelineComponent::paint(juce::Graphics& g)
                        instrumentRect(t), juce::Justification::left);
         }
 
-        if (lh >= 56)
+        if (laneHeight(t) >= 56)
         {
+            const auto er = envRect(t).toFloat();
+            const bool eon = tr.env.custom;
+            g.setColour(eon ? accent : track);
+            g.fillRoundedRectangle(er, 3.0f);
+            g.setColour(eon ? bg : dim);
+            g.setFont(10.5f);
+            g.drawText("ENV", er, juce::Justification::centred);
+
             const auto fr = fxRect(t);
             g.setColour(track);
             g.fillRoundedRectangle(fr.toFloat(), 3.0f);
@@ -450,7 +487,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         // level meter: thin bar along the bottom of the header
         {
             const float lv = juce::jlimit(0.0f, 1.0f, t < maxTracks ? meterLevels[t] : 0.0f);
-            const juce::Rectangle<float> mr(8.0f, (float) (top + lh - 6), (float) headerW - 18.0f, 3.0f);
+            const juce::Rectangle<float> mr(8.0f, (float) (top + laneHeight(t) - 6), (float) headerW - 18.0f, 3.0f);
             g.setColour(track);
             g.fillRoundedRectangle(mr, 1.5f);
             g.setColour(lv > 0.95f ? rec : lv > 0.7f ? muted : Palette::trackColour(t));
@@ -461,7 +498,7 @@ void TimelineComponent::paint(juce::Graphics& g)
     // Clear separation between tracks: a dark band (with a thin edge) under every lane and header.
     for (int t = 0; t < n; ++t)
     {
-        const int y = laneTop(t) + lh - 5;
+        const int y = laneTop(t) + laneHeight(t) - 5;
         g.setColour(bg.darker(0.5f));
         g.fillRect(0, y, w, 5);
         g.setColour(gridBar.withAlpha(0.5f));
@@ -471,7 +508,7 @@ void TimelineComponent::paint(juce::Graphics& g)
     if (armedTrack >= 0 && armedTrack < n)
     {
         g.setColour((sequencer.isRecording() ? rec : accent).withAlpha(0.45f));
-        g.drawRect(0, laneTop(armedTrack), w, lh - 4, 1);
+        g.drawRect(0, laneTop(armedTrack), w, laneHeight(armedTrack) - 4, 1);
     }
     g.setColour(gridBar);
     g.drawVerticalLine(headerW - 1, 0.0f, (float) getHeight());
@@ -601,7 +638,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
     const int t = trackAt(e.y);
     downPos = e.getPosition();
 
-    if (e.x >= headerW && t >= 0 && t < numTracks() && autoEdit[t] && e.y >= rulerH)   // editing the volume line
+    if (e.x >= headerW && t >= 0 && t < numTracks() && autoEdit[t] && !isCollapsed(t) && e.y >= rulerH)   // editing the volume line
     {
         auto pts = song.tracks[(size_t) t].volumeAuto;
         int hit = -1;
@@ -652,14 +689,28 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         if (t < 0 || t >= numTracks())
             return;
 
-        if (!e.mods.isPopupMenu() && arpRect(t).contains(e.getPosition()))
+        if (!e.mods.isPopupMenu() && collapseRect(t).expanded(3).contains(e.getPosition()))
+        {
+            if (onSetCollapsed)
+                onSetCollapsed(t, !isCollapsed(t));   // fold / unfold
+            return;
+        }
+
+        if (!isCollapsed(t) && !e.mods.isPopupMenu() && laneHeight(t) >= 56 && envRect(t).contains(e.getPosition()))
+        {
+            if (onOpenEnv)
+                onOpenEnv(t, envRect(t).translated(getScreenX(), getScreenY()));
+            return;
+        }
+
+        if (!isCollapsed(t) && !e.mods.isPopupMenu() && arpRect(t).contains(e.getPosition()))
         {
             if (onOpenArp)
                 onOpenArp(t, arpRect(t).translated(getScreenX(), getScreenY()));
             return;
         }
 
-        if (!e.mods.isPopupMenu() && autoRect(t).contains(e.getPosition()))
+        if (!isCollapsed(t) && !e.mods.isPopupMenu() && autoRect(t).contains(e.getPosition()))
         {
             autoEdit[t] = !autoEdit[t];   // edit this track's volume line
             repaint();
@@ -687,12 +738,12 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             if (onSetMute)
                 onSetMute(t, !song.tracks[(size_t) t].mute);
         }
-        else if (panRect(t).expanded(2, 5).contains(e.getPosition()))
+        else if (!isCollapsed(t) && panRect(t).expanded(2, 5).contains(e.getPosition()))
         {
             panDragTrack = t;
             setPanFromX(t, e.x);
         }
-        else if (volumeRect(t).expanded(2, 5).contains(e.getPosition()))
+        else if (!isCollapsed(t) && volumeRect(t).expanded(2, 5).contains(e.getPosition()))
         {
             volumeDragTrack = t;
             setVolumeFromX(t, e.x);
@@ -707,12 +758,12 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             filterDragTrack = t; filterDragWhich = 1;
             setFilterFromX(t, 1, e.x);
         }
-        else if (laneH() >= 56 && fxRect(t).contains(e.getPosition()))
+        else if (laneHeight(t) >= 56 && fxRect(t).contains(e.getPosition()))
         {
             if (onSelect) onSelect(t, -1);
             if (onPickEffect) onPickEffect(t);
         }
-        else if (laneH() >= 56 && instrumentRect(t).contains(e.getPosition()))
+        else if (laneHeight(t) >= 56 && instrumentRect(t).contains(e.getPosition()))
         {
             if (onSelect) onSelect(t, -1);
             if (onPickInstrument) onPickInstrument(t);

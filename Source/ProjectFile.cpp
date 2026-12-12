@@ -50,6 +50,34 @@ namespace ProjectFile
             t->setProperty("volume", (double) track.volume);
             t->setProperty("pan", (double) track.pan);
             t->setProperty("mute", track.mute);
+            if (track.collapsed)
+                t->setProperty("collapsed", true);
+            if (track.env.custom)
+            {
+                auto* eo = new juce::DynamicObject();
+                eo->setProperty("a", (double) track.env.attack);
+                eo->setProperty("d", (double) track.env.decay);
+                eo->setProperty("s", (double) track.env.sustain);
+                eo->setProperty("r", (double) track.env.release);
+                t->setProperty("env", juce::var(eo));
+            }
+            if (!track.envStash.empty())
+            {
+                juce::Array<juce::var> list;
+                for (auto& [id, e] : track.envStash)
+                {
+                    auto* eo = new juce::DynamicObject();
+                    eo->setProperty("instrument", id == (int) Instrument::drums ? juce::String("drums")
+                                                   : id == (int) Instrument::vst ? juce::String("vst")
+                                                   : juce::String(instrumentLabel((Instrument) id)).toLowerCase());
+                    eo->setProperty("a", (double) e.attack);
+                    eo->setProperty("d", (double) e.decay);
+                    eo->setProperty("s", (double) e.sustain);
+                    eo->setProperty("r", (double) e.release);
+                    list.add(juce::var(eo));
+                }
+                t->setProperty("envStash", juce::var(list));
+            }
             if (track.arp.on || track.arp.pattern != 0 || track.arp.rate != 2 || track.arp.octaves != 1 || track.arp.gate != 0.6f)
             {
                 auto* ao = new juce::DynamicObject();
@@ -129,7 +157,7 @@ namespace ProjectFile
                 track.name = tv.getProperty("name", "Track " + juce::String((int) s.tracks.size() + 1)).toString().toStdString();
                 const auto instrumentName = tv.getProperty("instrument", "synth").toString();
                 track.instrument = Instrument::synth;
-                for (int k = 0; k <= (int) Instrument::crystal; ++k)
+                for (int k = 0; k <= (int) Instrument::acidPluck; ++k)
                 {
                     const auto in = (Instrument) k;
                     const juce::String key = in == Instrument::drums ? juce::String("drums") : juce::String(instrumentLabel(in)).toLowerCase();
@@ -145,6 +173,7 @@ namespace ProjectFile
                 track.volume = unit(tv.getProperty("volume", {}), 0.8f);
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
+                track.collapsed = (bool) tv.getProperty("collapsed", false);
                 {
                     const auto av = tv.getProperty("arp", {});
                     if (av.isObject())
@@ -156,6 +185,36 @@ namespace ProjectFile
                         track.arp.gate = juce::jlimit(0.1f, 1.0f, (float) (double) av.getProperty("gate", 0.6));
                     }
                 }
+                {
+                    const auto ev = tv.getProperty("env", {});
+                    if (ev.isObject())
+                    {
+                        track.env.custom = true;
+                        track.env.attack = juce::jlimit(0.001f, 8.0f, (float) (double) ev.getProperty("a", 0.01));
+                        track.env.decay = juce::jlimit(0.001f, 8.0f, (float) (double) ev.getProperty("d", 0.2));
+                        track.env.sustain = juce::jlimit(0.0f, 1.0f, (float) (double) ev.getProperty("s", 0.7));
+                        track.env.release = juce::jlimit(0.001f, 8.0f, (float) (double) ev.getProperty("r", 0.3));
+                    }
+                }
+                if (auto* list = tv.getProperty("envStash", {}).getArray())
+                    for (auto& ev : *list)
+                    {
+                        const auto name = ev.getProperty("instrument", "").toString();
+                        for (int k = 0; k <= (int) Instrument::acidPluck; ++k)
+                        {
+                            const auto in = (Instrument) k;
+                            const juce::String key = in == Instrument::drums ? juce::String("drums") : in == Instrument::vst ? juce::String("vst") : juce::String(instrumentLabel(in)).toLowerCase();
+                            if (name != key) continue;
+                            Env e;
+                            e.custom = true;
+                            e.attack = juce::jlimit(0.001f, 8.0f, (float) (double) ev.getProperty("a", 0.01));
+                            e.decay = juce::jlimit(0.001f, 8.0f, (float) (double) ev.getProperty("d", 0.2));
+                            e.sustain = juce::jlimit(0.0f, 1.0f, (float) (double) ev.getProperty("s", 0.7));
+                            e.release = juce::jlimit(0.001f, 8.0f, (float) (double) ev.getProperty("r", 0.3));
+                            track.envStash.emplace_back(k, e);
+                            break;
+                        }
+                    }
                 if (auto* pts = tv.getProperty("volumeAuto", {}).getArray())
                     for (auto& pv : *pts)
                         if (auto* pair = pv.getArray(); pair != nullptr && pair->size() >= 2)

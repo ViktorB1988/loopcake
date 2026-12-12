@@ -20,7 +20,9 @@ public:
     std::function<void(int track, bool mute)> onSetMute;
     std::function<void(int track, float volume)> onSetVolume;
     std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
-    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked   // volume line edited
+    std::function<void(int track, bool collapsed)> onSetCollapsed;   // fold / unfold a track
+    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked
+    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenEnv;   // ENV button clicked   // volume line edited
     std::function<void(float volume)> onSetMaster;
     std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
     std::function<void(int track)> onDeleteTrack;
@@ -63,7 +65,7 @@ public:
     void followPlayhead();
     int countdown = 0;         // 3, 2, 1 during a count-in, otherwise 0 (drawn large over the lanes)
     juce::Point<int> effectAnchor(int t) const { return { headerW - 44, laneTop(t) + 36 }; }
-    juce::Point<int> instrumentAnchor(int t) const { return { 8, laneTop(t) + (laneH() >= 56 ? 36 : 24) }; }   // just under the instrument name
+    juce::Point<int> instrumentAnchor(int t) const { return { 8, laneTop(t) + (laneHeight(t) >= 56 ? 36 : 24) }; }   // just under the instrument name
     void startRename(int t) { beginRename(t); }   // F2 / menu
     void scrollToPlayhead();   // bring the position line into view (J key)
     void resetView() { viewStart = 0.0; }
@@ -89,31 +91,60 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    static constexpr int headerW = 144, rulerH = 28;
+    static constexpr int headerW = 164, rulerH = 28;
     static constexpr double minViewStart = 0.0, minPpb = 2.0;
 
     int numTracks() const { return (int) song.tracks.size(); }
-    int laneH() const     { return juce::jlimit(40, 180, (getHeight() - rulerH) / juce::jmax(1, numTracks())); }
-    int laneTop(int t) const { return rulerH + t * laneH(); }
-    int trackAt(int y) const { return y < rulerH ? -1 : (y - rulerH) / laneH(); }
+    static constexpr int collH = 31;   // height of a collapsed track
+    bool isCollapsed(int t) const { return t >= 0 && t < numTracks() && song.tracks[(size_t) t].collapsed; }
+    int laneH() const     // height of an expanded track: the rest of the space is shared between them
+    {
+        int collapsed = 0;
+        for (int i = 0; i < numTracks(); ++i)
+            if (isCollapsed(i)) ++collapsed;
+        const int expanded = juce::jmax(1, numTracks() - collapsed);
+        return juce::jlimit(40, 180, (getHeight() - rulerH - collapsed * collH) / expanded);
+    }
+    int laneHeight(int t) const { return isCollapsed(t) ? collH : laneH(); }
+    int laneTop(int t) const
+    {
+        int y = rulerH;
+        for (int i = 0; i < t; ++i)
+            y += laneHeight(i);
+        return y;
+    }
+    int trackAt(int y) const
+    {
+        if (y < rulerH)
+            return -1;
+        int top = rulerH;
+        for (int i = 0; i < numTracks(); ++i)
+        {
+            top += laneHeight(i);
+            if (y < top)
+                return i;
+        }
+        return numTracks();   // below the last track
+    }
+    juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + 4, 16, 16 }; }
 
-    juce::Rectangle<int> nameRect(int t) const       { return { 10, laneTop(t) + 4, headerW - 92, 18 }; }
+    juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + 4, headerW - 104, 18 }; }
     juce::Rectangle<int> arpRect(int t) const        { return { headerW - 82, laneTop(t) + 3, 28, 16 }; }   // opens the arpeggiator popup
     juce::Rectangle<int> autoRect(int t) const       { return { headerW - 52, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
-    float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneH() - 14); return bot - v * (bot - top); }
-    float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneH() - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
+    float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneHeight(t) - 14); return bot - v * (bot - top); }
+    float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneHeight(t) - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
     bool autoEdit[maxTracks] = {};
     int autoDragTrack = -1, autoDragIdx = -1;
-    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 58, 14 }; }
+    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 98, 14 }; }
+    juce::Rectangle<int> envRect(int t) const        { return { headerW - 84, laneTop(t) + 21, 36, 14 }; }   // opens the envelope popup
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
     juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 3, 22, 16 }; }
-    juce::Rectangle<int> volumeRect(int t) const     { return { 8, laneTop(t) + juce::jmin(38, laneH() - 14), 62, 8 }; }
-    juce::Rectangle<int> panRect(int t) const        { return { 78, laneTop(t) + juce::jmin(38, laneH() - 14), headerW - 86, 8 }; }
+    juce::Rectangle<int> volumeRect(int t) const     { return { 8, laneTop(t) + juce::jmin(38, laneHeight(t) - 14), 62, 8 }; }
+    juce::Rectangle<int> panRect(int t) const        { return { 78, laneTop(t) + juce::jmin(38, laneHeight(t) - 14), headerW - 86, 8 }; }
     void setPanFromX(int track, int x);
     int panDragTrack = -1;
     juce::Rectangle<int> filterRect(int t, int which) const { return { 8, laneTop(t) + 54 + which * 18, headerW - 16, 14 }; }
-    bool showFilters() const { return laneH() >= 88; }
-    bool showFilters(int t) const { return showFilters() && song.tracks[(size_t) t].instrument != Instrument::vst; }   // plugins have their own controls
+    bool showFilters(int t) const { return !isCollapsed(t) && laneH() >= 88 && song.tracks[(size_t) t].instrument != Instrument::vst; }   // plugins have their own controls
     void setFilterFromX(int t, int which, int x);
     void setVolumeFromX(int track, int x);
     juce::Rectangle<int> masterRect() const { return { headerW - 50, 9, 42, 10 }; }

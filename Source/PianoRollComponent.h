@@ -36,6 +36,7 @@ public:
 
     std::function<void()> onChanged;                    // song edited: publish it
     std::function<void(int pitch, bool on)> onAudition; // preview a note
+    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // opens the track's arpeggiator popup
 
     void setClip(int track, int index);
     int getClip() const { return clipIndex; }
@@ -120,7 +121,7 @@ private:
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
-    juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" };
+    juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" };
     RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back
     void removeNotes(std::vector<int> indices);
     void closeGapsAfter(std::vector<Note> removed);
