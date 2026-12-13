@@ -429,21 +429,8 @@ void TimelineComponent::paint(juce::Graphics& g)
         for (int t = 0; t < n; ++t)
         {
             const auto& pts = song.tracks[(size_t) t].volumeAuto;
-            if (!autoEdit[t] || isCollapsed(t))
-                continue;   // the line only shows in its own row, which is open while the volume button is on
-            {
-                const int rt = autoRowTop(t), rh = autoRowH(t);
-                g.setColour(bg.withAlpha(0.45f));
-                g.fillRect(headerW, rt, w - headerW, rh);
-                g.setColour(gridBar.withAlpha(0.6f));
-                g.drawHorizontalLine(rt, (float) headerW, (float) w);
-                g.setColour(gridSub.withAlpha(0.7f));
-                g.drawHorizontalLine((int) autoY(t, 1.0f), (float) headerW, (float) w);   // full level
-                g.drawHorizontalLine((int) autoY(t, 0.0f), (float) headerW, (float) w);   // silence
-                g.setColour(dim.withAlpha(0.8f));
-                g.setFont(11.0f);
-                g.drawText("Volume", headerW + 6, rt + 2, 60, 14, juce::Justification::left);
-            }
+            if (autoMode[t] == 0 || isCollapsed(t))
+                continue;   // the volume button decides: hidden / shown / editable
             const auto col = Palette::trackColour(song.tracks[(size_t) t].colour).brighter(0.3f);
             const float xl = (float) headerW, xr = (float) w;
             juce::Path line;
@@ -459,9 +446,9 @@ void TimelineComponent::paint(juce::Graphics& g)
                     line.lineTo(beatToX(p.beat), autoY(t, p.value));
                 line.lineTo(xr, autoY(t, pts.back().value));
             }
-            g.setColour(col.withAlpha(0.95f));
-            g.strokePath(line, juce::PathStrokeType(2.0f));
-            if (autoEdit[t])
+            g.setColour(col.withAlpha(autoEdit(t) ? 0.95f : 0.6f));
+            g.strokePath(line, juce::PathStrokeType(autoEdit(t) ? 2.0f : 1.6f));
+            if (autoEdit(t))
                 for (auto& p : pts)
                 {
                     g.setColour(col);
@@ -684,15 +671,20 @@ void TimelineComponent::paint(juce::Graphics& g)
         }
         {
             const auto ar = autoRect(t).toFloat();
-            const bool on = autoEdit[t], has = !tr.volumeAuto.empty();
+            const bool on = autoEdit(t), shown = autoMode[t] == 1, has = !tr.volumeAuto.empty();
             g.setColour(on ? accent : Palette::control);
             g.fillRoundedRectangle(ar, 3.0f);
+            if (shown)
+            {
+                g.setColour(accent);
+                g.drawRoundedRectangle(ar.reduced(0.75f), 3.0f, 1.5f);   // shown, not editable: outline only
+            }
             juce::Path ramp;   // little "volume line" icon
             ramp.startNewSubPath(ar.getX() + 3.0f, ar.getBottom() - 4.0f);
             ramp.lineTo(ar.getX() + 8.0f, ar.getBottom() - 8.0f);
             ramp.lineTo(ar.getX() + 11.0f, ar.getBottom() - 6.0f);
             ramp.lineTo(ar.getRight() - 3.0f, ar.getY() + 4.0f);
-            g.setColour(on ? bg : has ? accent : dim);
+            g.setColour(on ? bg : (has || shown) ? accent : dim);
             g.strokePath(ramp, juce::PathStrokeType(1.6f));
         }
 
@@ -749,16 +741,6 @@ void TimelineComponent::paint(juce::Graphics& g)
         g.fillRoundedRectangle(v.toFloat(), 3.0f);
         g.setColour(tr.mute ? dim.withAlpha(0.5f) : Palette::trackColour(song.tracks[(size_t) t].colour));
         g.fillRoundedRectangle(v.toFloat().withWidth(v.getWidth() * tr.volume), 3.0f);
-
-        // Pan: fills from the centre towards the side it is turned to.
-        const auto pr = panRect(t).toFloat();
-        g.setColour(track);
-        g.fillRoundedRectangle(pr, 3.0f);
-        g.setColour(tr.mute ? dim.withAlpha(0.5f) : Palette::trackColour(song.tracks[(size_t) t].colour).withAlpha(0.8f));
-        const float cx = pr.getCentreX(), px = cx + tr.pan * pr.getWidth() * 0.5f;
-        g.fillRect(juce::Rectangle<float>(juce::jmin(cx, px), pr.getY(), juce::jmax(2.0f, std::abs(px - cx)), pr.getHeight()));
-        g.setColour(text.withAlpha(0.6f));
-        g.fillRect(cx - 0.5f, pr.getY() - 2.0f, 1.0f, pr.getHeight() + 4.0f);
 
         if (showFilters(t))
         {
@@ -938,16 +920,6 @@ void TimelineComponent::setFilterFromX(int t, int which, int x)
         onSetFilter(t, which, juce::jlimit(0.0f, 1.0f, (float) (x - f.getX()) / (float) f.getWidth()));
 }
 
-void TimelineComponent::setPanFromX(int t, int x)
-{
-    const auto p = panRect(t);
-    float v = juce::jlimit(-1.0f, 1.0f, ((float) (x - p.getX()) / (float) p.getWidth()) * 2.0f - 1.0f);
-    if (std::abs(v) < 0.08f)
-        v = 0.0f;   // snaps to the centre
-    if (onSetPan)
-        onSetPan(t, v);
-}
-
 void TimelineComponent::setVolumeFromX(int t, int x)
 {
     const auto v = volumeRect(t);
@@ -1076,7 +1048,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         }
     }
 
-    if (e.x >= headerW && t >= 0 && t < numTracks() && autoEdit[t] && !isCollapsed(t) && inAutoRow(t, e.y))   // editing the volume line (its own row)
+    if (e.x >= headerW && t >= 0 && t < numTracks() && autoEdit(t) && !isCollapsed(t) && e.y >= rulerH)   // editing the volume line
     {
         auto pts = song.tracks[(size_t) t].volumeAuto;
         int hit = -1;
@@ -1087,6 +1059,14 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         {
             pts.erase(pts.begin() + hit);   // right-click or shift-click removes a point
             if (onSetAutomation) onSetAutomation(t, pts);
+            return;
+        }
+        if (hit < 0 && e.mods.isPopupMenu())
+        {
+            juce::PopupMenu menu;
+            menu.addItem(1, "Clear volume line", !pts.empty());
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
+                [this, t](int r) { if (r == 1 && onSetAutomation && t < numTracks()) onSetAutomation(t, {}); });
             return;
         }
         if (hit < 0 && !e.mods.isPopupMenu())
@@ -1152,9 +1132,18 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             return;
         }
 
+        if (!isCollapsed(t) && e.mods.isPopupMenu() && autoRect(t).contains(e.getPosition()))
+        {
+            juce::PopupMenu menu;
+            menu.addItem(1, "Clear volume line", !song.tracks[(size_t) t].volumeAuto.empty());
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
+                [this, t](int r) { if (r == 1 && onSetAutomation && t < numTracks()) onSetAutomation(t, {}); });
+            return;
+        }
+
         if (!isCollapsed(t) && !e.mods.isPopupMenu() && autoRect(t).contains(e.getPosition()))
         {
-            autoEdit[t] = !autoEdit[t];   // edit this track's volume line
+            autoMode[t] = (autoMode[t] + 1) % 3;   // hidden -> shown -> editable -> hidden
             repaint();
             return;
         }
@@ -1253,11 +1242,6 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         {
             if (onSetMute)
                 onSetMute(t, !song.tracks[(size_t) t].mute);
-        }
-        else if (!isCollapsed(t) && panRect(t).expanded(2, 5).contains(e.getPosition()))
-        {
-            panDragTrack = t;
-            setPanFromX(t, e.x);
         }
         else if (!isCollapsed(t) && volumeRect(t).expanded(2, 5).contains(e.getPosition()))
         {
@@ -1445,8 +1429,6 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
             return;
         if (nameRect(t).contains(e.getPosition()))
             beginRename(t);
-        else if (panRect(t).expanded(2, 5).contains(e.getPosition()) && onSetPan)
-            onSetPan(t, 0.0f);   // double-click the pan bar to centre it
         else if (volumeRect(t).expanded(2, 5).contains(e.getPosition()) && onSetVolume)
             onSetVolume(t, 0.8f);   // double-click the level bar to reset it
         return;
@@ -1493,11 +1475,6 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     if (volumeDragTrack >= 0)
     {
         setVolumeFromX(volumeDragTrack, e.x);
-        return;
-    }
-    if (panDragTrack >= 0)
-    {
-        setPanFromX(panDragTrack, e.x);
         return;
     }
     if (filterDragTrack >= 0)
@@ -1610,7 +1587,6 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
     autoDragIdx = -1;
     volumeDragTrack = -1;
     masterDrag = false;
-    panDragTrack = -1;
     filterDragTrack = -1;
     draggingHead = false;
 

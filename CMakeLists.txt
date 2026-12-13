@@ -27,7 +27,8 @@ endif()
 juce_add_gui_app(CustomDAW
     PRODUCT_NAME "Loopcake"
     COMPANY_NAME "Personal"
-    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png")
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon_small.png")
 
 if(WIN32)
     target_link_libraries(CustomDAW PRIVATE dwmapi)

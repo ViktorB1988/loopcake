@@ -19,6 +19,29 @@ public:
 
     void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool down) override
     {
+        if (b.getComponentID() == "play")
+        {
+            // Idle: soft plum with a faint top light. Playing: light icing pink. Both with rounded corners.
+            const auto r = b.getLocalBounds().toFloat().reduced(0.5f);
+            const float lift = down ? 0.12f : hover ? 0.06f : 0.0f;
+            juce::Colour top, bottom;
+            if (b.getToggleState())
+            {
+                top = Palette::accent.interpolatedWith(juce::Colours::white, 0.68f);
+                bottom = Palette::accent.interpolatedWith(juce::Colours::white, 0.36f);
+            }
+            else
+            {
+                const auto base = b.findColour(juce::TextButton::buttonColourId);
+                top = base.brighter(0.18f);
+                bottom = base.darker(0.12f);
+            }
+            g.setGradientFill(juce::ColourGradient(top.brighter(lift), 0.0f, r.getY(), bottom.brighter(lift), 0.0f, r.getBottom(), false));
+            g.fillRoundedRectangle(r, 10.0f);
+            g.setColour(juce::Colours::white.withAlpha(b.getToggleState() ? 0.35f : 0.12f));
+            g.drawLine(r.getX() + 10.0f, r.getY() + 1.0f, r.getRight() - 10.0f, r.getY() + 1.0f, 1.0f);   // top light
+            return;
+        }
         auto c = b.findColour(b.getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);
         if (!b.isEnabled())   c = c.withAlpha(0.5f);
         else if (down)        c = c.brighter(0.25f);
@@ -36,15 +59,19 @@ public:
 
         if (id == "play")
         {
-            const auto icon = area.withSizeKeepingCentre(14.0f, 14.0f);
-            g.setColour(col);
+            const auto c = area.getCentre();
+            const auto icing = Palette::accent.interpolatedWith(juce::Colours::white, 0.38f);
             if (b.getToggleState())
-                g.fillRect(icon);                                              // stop square
+            {
+                g.setColour(Palette::accent.darker(0.75f));   // stop: a rounded dark berry square on the light icing
+                g.fillRoundedRectangle(area.withSizeKeepingCentre(13.0f, 13.0f), 3.5f);
+            }
             else
             {
-                juce::Path p;
-                p.addTriangle(icon.getX() + 1, icon.getY(), icon.getX() + 1, icon.getBottom(), icon.getRight(), icon.getCentreY());
-                g.fillPath(p);                                                 // play triangle
+                juce::Path tri;   // play: a triangle with softly rounded corners
+                tri.addTriangle(c.x - 5.0f, c.y - 7.5f, c.x - 5.0f, c.y + 7.5f, c.x + 8.0f, c.y);
+                g.setColour(Palette::lightTheme ? Palette::accent : juce::Colours::white);
+                g.fillPath(tri.createPathWithRoundedCorners(3.0f));
             }
         }
         else if (id == "rec")
