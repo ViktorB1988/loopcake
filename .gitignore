@@ -2,3 +2,4 @@ build/
 .vs/
 *.user
 build_tests/
+web/spike/engine.wasm

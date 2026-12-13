@@ -162,6 +162,30 @@ plain events, VST3 instrument/effect hosting through `engine::InstrumentHost` an
 and `Core` has a JUCE-free smoke test. Next: live-MIDI timestamping for the browser (the collector's job on the desktop), then the
 WASM build spike (Emscripten + AudioWorklet calling `Core::render`).
 
+**Spike result (step 1, done):** `web/spike/` builds the real `engine::Core` to a 131 KB standalone wasm with Emscripten (`build.sh`, no JS
+glue; only two imports), runs it in an AudioWorklet and plays the 4-track demo with effects, live notes from the computer keyboard and
+Web MIDI. Node benchmark (`bench.js`): 70 us per 128-sample block at 48 kHz for the demo = 2.6 % of the budget. Verdict: go. Still to
+check: live MIDI latency feel in Chrome/Firefox, and a tolerance-based golden compare for wasm (libm results may differ from MSVC).
+Serve with `python -m http.server 8765 --directory web/spike`.
+
+**Decision: who owns the model (measured with `web/spike/model_bench.cjs`).** The TypeScript side owns the song: UI, editing, undo,
+`.dawproj` load/save (JSON is native there). The worklet receives a *flat binary snapshot* (one Float64Array: tracks, clips, notes and the
+per-track settings) and builds `engine::Song` from it. Reasons, from the measurements (block budget 2.67 ms; setSong runs on the audio thread):
+
+| song | notes | JSON parsed in wasm | flat array in wasm | JS `JSON.parse` |
+|---|---|---|---|---|
+| small | 1,024 | 1.2 ms | 0.01 ms | 0.11 ms |
+| typical (8x24x32) | 6,144 | 6.2 ms (over budget: audible glitch) | 0.04 ms | 0.6 ms |
+| large | 30,720 | 31 ms | 0.14 ms | 3 ms |
+| extreme | 153,600 | 158 ms | 0.75 ms | 15 ms |
+
+So sending the project as JSON text to the engine is out; a whole-song flat snapshot per edit is cheap enough to send on every edit
+or drag step. Consequences: (1) the JUCE-free `ProjectFile` in C++ is no longer needed for the web (refactoring item 3 dropped); (2) the
+editing rules in `SongEdit.h` (~220 lines), `Music.h` and the file format (~280 lines) exist twice, in C++ and TS - keep them honest with
+shared fixtures: the same edit scenarios and real `.dawproj` files run against both implementations and the resulting JSON must match,
+and files written by either side must load in the other; (3) new item: a `SongSnapshot` reader in `engine/` (flat array -> `Song`) with a
+test that round-trips a `Song` through the snapshot writer.
+
 Rough size for full parity: 14-20 weeks for a single developer (engine extraction 3-4, UI canvases 5-7, remainder 4-6, polish 2-3). The estimate is coarse; the spike and step 2 should refine it.
 
 ## 10. Testing

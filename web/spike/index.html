@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Loopcake web spike</title>
+<style>
+ body{background:#1a1226;color:#eee;font:15px system-ui;margin:2rem;max-width:42rem}
+ button,select{font:inherit;padding:.4rem .8rem;margin:.2rem;border-radius:6px;border:1px solid #6a4a9a;background:#2c1d44;color:#eee}
+ button:hover{background:#4a2f78} #meter{height:14px;background:#2c1d44;border-radius:7px;overflow:hidden;margin:.6rem 0}
+ #bar{height:100%;width:0;background:linear-gradient(90deg,#b45cff,#ff5cb4)} code{color:#ff9ad5}
+ .key{display:inline-block;width:2.2rem;padding:.5rem 0;margin:2px;text-align:center;border:1px solid #6a4a9a;border-radius:4px}
+ .key.on{background:#b45cff} .black{background:#120b1d}
+</style></head><body>
+<h2>Loopcake web spike</h2>
+<p>The real C++ <code>engine::Core</code> as WebAssembly inside an AudioWorklet.</p>
+<button id="start">Start audio</button>
+<button id="beep">Test beep (no engine)</button>
+<button id="play" disabled>Play demo song</button>
+<select id="inst" disabled>
+ <option value="0">Synth</option><option value="2">Piano</option><option value="4">Bass</option><option value="5">Organ</option>
+ <option value="6">Pluck</option><option value="7">Strings</option><option value="8">Bell</option><option value="9">Lead</option>
+</select>
+<div id="meter"><div id="bar"></div></div>
+<pre id="log">idle</pre>
+<div id="keys"></div>
+<p>Play with the computer keyboard (<code>A W S E D F T G Y H U J K</code>) or a MIDI keyboard (Chrome, Edge, Firefox).</p>
+<script>
+const log = (s) => document.getElementById('log').textContent = s;
+let ctx, node, playing = false, stat = {}, midiInfo = 'MIDI: not asked yet';
+const keys = 'awsedftgyhujk', base = 60;
+const kdiv = document.getElementById('keys');
+[...keys].forEach((k, i) => { const d = document.createElement('span'); d.className = 'key' + ([1,3,6,8,10].includes(i % 12) ? ' black' : ''); d.textContent = k.toUpperCase(); d.id = 'k' + k; kdiv.appendChild(d); });
+function note(on, n, v = 100) { node && node.port.postMessage({ type: 'note', on, note: n, velocity: v }); }
+function show() {
+  document.getElementById('bar').style.width = Math.min(100, (stat.peak || 0) * 100) + '%';
+  log(`audio: ${ctx ? ctx.state : '-'}  rate ${ctx ? ctx.sampleRate : '-'} Hz  latency ${ctx ? (ctx.baseLatency * 1000).toFixed(1) : '-'} ms\nposition: ${(stat.beats || 0).toFixed(2)} beats  peak ${(stat.peak || 0).toFixed(3)}\n${midiInfo}`);
+}
+window.onerror = (m) => { log('ERROR: ' + m); };
+window.onunhandledrejection = (e) => { log('ERROR: ' + (e.reason && e.reason.message || e.reason)); };
+document.getElementById('beep').onclick = async () => {
+  const c = ctx || (ctx = new AudioContext());
+  await c.resume();
+  const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.1; o.connect(g); g.connect(c.destination);
+  o.start(); o.stop(c.currentTime + 0.5);
+  log('beep played; audio state: ' + c.state + ', rate ' + c.sampleRate);
+};
+document.getElementById('start').onclick = async () => {
+  ctx = new AudioContext({ latencyHint: 'interactive' });
+  if (location.protocol === 'file:') { log('ERROR: the page was opened as a file (file://). Open it through the local server: http://localhost:8765/'); return; }
+  const url = new URL('engine.wasm', location.href).href;
+  let resp;
+  try { resp = await fetch(url); } catch (e) { log('ERROR: could not fetch ' + url + ' (' + e.message + '). Is the server running and serving the web/spike folder?'); return; }
+  if (!resp.ok) { log('ERROR: ' + url + ' answered HTTP ' + resp.status + '. The server must serve the web/spike folder (it contains engine.wasm).'); return; }
+  const module = await WebAssembly.compile(await resp.arrayBuffer());
+  await ctx.audioWorklet.addModule('worklet.js');
+  node = new AudioWorkletNode(ctx, 'loopcake', { outputChannelCount: [2], processorOptions: { module } });
+  node.onprocessorerror = (e) => log('WORKLET ERROR (processorerror): the engine crashed in the audio thread');
+  node.connect(ctx.destination);
+  await ctx.resume();
+  node.port.onmessage = (e) => { if (e.data.type === 'status') { stat = e.data; show(); } else if (e.data.type === 'ready') log('worklet ready'); };
+  document.getElementById('play').disabled = false; document.getElementById('inst').disabled = false;
+  document.getElementById('start').disabled = true;
+  try {
+    const acc = await navigator.requestMIDIAccess();
+    const hook = () => { let n = 0; acc.inputs.forEach((inp) => { n++; inp.onmidimessage = (m) => { const [s, a, b] = m.data; const c = s & 0xf0; if (c === 0x90 && b > 0) note(true, a, b); else if (c === 0x80 || (c === 0x90 && b === 0)) note(false, a); }; }); midiInfo = 'MIDI inputs: ' + n; };
+    hook(); acc.onstatechange = hook;
+  } catch (e) { midiInfo = 'MIDI unavailable: ' + e.message; }
+  show();
+};
+document.getElementById('play').onclick = () => {
+  playing = !playing;
+  if (playing) node.port.postMessage({ type: 'demo' });
+  node.port.postMessage({ type: 'play', on: playing });
+  document.getElementById('play').textContent = playing ? 'Stop' : 'Play demo song';
+};
+document.getElementById('inst').onchange = (e) => node.port.postMessage({ type: 'instrument', track: 0, instrument: +e.target.value });
+addEventListener('keydown', (e) => { const i = keys.indexOf(e.key); if (i < 0 || e.repeat || e.ctrlKey || e.metaKey) return; note(true, base + i); document.getElementById('k' + e.key)?.classList.add('on'); });
+addEventListener('keyup', (e) => { const i = keys.indexOf(e.key); if (i < 0) return; note(false, base + i); document.getElementById('k' + e.key)?.classList.remove('on'); });
+</script></body></html>
