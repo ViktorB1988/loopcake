@@ -15,6 +15,12 @@ public:
 
     void initialise(const juce::String&) override
     {
+        {
+            // the saved theme must be active before any component is created
+            const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
+            if (auto xml = juce::XmlDocument::parse(file))
+                Palette::setTheme(xml->getIntAttribute("theme", 0));
+        }
         window = std::make_unique<MainWindow>(getApplicationName());
     }
 
@@ -36,7 +42,9 @@ private:
             : DocumentWindow(name, Palette::bg, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar(true);
-            setContentOwned(new MainComponent(), true);
+            auto* content = new MainComponent();
+            setContentOwned(content, true);
+            content->onThemeChanged = [this] { setBackgroundColour(Palette::bg); applyDarkTitleBar(); };
             setResizable(true, true);
             centreWithSize(getWidth(), getHeight());
             restoreWindowState();
@@ -51,9 +59,10 @@ private:
             if (auto* peer = getPeer())
             {
                 auto hwnd = (HWND) peer->getNativeHandle();
-                const BOOL dark = TRUE;
+                const BOOL dark = Palette::lightTheme ? FALSE : TRUE;
                 DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-                const COLORREF caption = RGB(0x2b, 0x1f, 0x38), border = RGB(0x47, 0x36, 0x59), textCol = RGB(0xfb, 0xee, 0xf8);
+                auto rgb = [](juce::Colour c) { return RGB(c.getRed(), c.getGreen(), c.getBlue()); };
+                const COLORREF caption = rgb(Palette::topBar), border = rgb(Palette::control), textCol = rgb(Palette::text);
                 DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
                 DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
                 DwmSetWindowAttribute(hwnd, 36 /* DWMWA_TEXT_COLOR */, &textCol, sizeof(textCol));

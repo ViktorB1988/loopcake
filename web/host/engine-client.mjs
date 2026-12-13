@@ -3,7 +3,7 @@
 //   main -> worklet                                            worklet -> main
 //   { type: 'snapshot', id, data: Float64Array }  (transfer)   { type: 'ready', sampleRate }
 //   { type: 'set', playing?, recording?, metronome?,           { type: 'snapshotLoaded', id, tracks }   (tracks = -1: rejected)
-//        clickStep?, countInEnd?, master?, armed?,             { type: 'status', beats, peaks[9] }      (~30 per second; peaks: tracks 0-7, master)
+//        clickStep?, countInEnd?, master?, armed?,             { type: 'status', beats, peaks[17] }     (~30 per second; peaks: tracks 0-15, master)
 //        soloTrack?, midiLatency? }                            { type: 'recorded', events }             (4 doubles per event: samplePos, status, d1, d2)
 //   { type: 'position', beats }
 //   { type: 'solo', clips: [[track, clip], ...] }

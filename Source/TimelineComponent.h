@@ -3,7 +3,7 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sequencer.h"
-#include "Song.h"
+#include "../engine/Song.h"
 
 // Linear timeline: bar ruler, one lane per track (header with name, instrument, mute and level),
 // clips with a note preview, the take being recorded, held keys, and the playhead.
@@ -13,6 +13,7 @@ class TimelineComponent : public juce::Component
 {
 public:
     TimelineComponent(const Song& s, Sequencer& q);
+    void applyColours();   // (re)sets the widget colours from the current Palette theme
 
     std::function<void(double beat)> onSeek;
     std::function<void()> onOpenClip;                  // double-click on a clip

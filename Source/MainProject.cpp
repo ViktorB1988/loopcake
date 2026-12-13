@@ -166,7 +166,7 @@ void MainComponent::openProject()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme })
         v << x << ",";
     return v;
 }
@@ -186,6 +186,8 @@ void MainComponent::loadSettings()
         pianoRoll.setCloseGap(xml->getBoolAttribute("closeGap", false));
         pianoRoll.setAskedAboutGap(xml->getBoolAttribute("gapAsked", false));   // the Ripple question is only ever asked once
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
+        if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
+            setTheme(th);
         updateQuantizeButton();
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
             toggleMixer();
@@ -215,6 +217,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("gapAsked", pianoRoll.getAskedAboutGap());
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("bottomHeight", bottomH);
+    xml.setAttribute("theme", Palette::currentTheme);
     const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
     file.getParentDirectory().createDirectory();
     xml.writeTo(file);

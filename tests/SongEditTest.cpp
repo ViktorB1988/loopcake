@@ -1,5 +1,5 @@
 // Standalone tests for SongEdit.h, Music.h and the engine/ core (no JUCE needed at all). Build: cmake -S tests -B build_tests && cmake --build build_tests --config Release
-#include "SongEdit.h"
+#include "../engine/SongEdit.h"
 #include "../engine/Arpeggiator.h"
 #include "../engine/Metronome.h"
 #include "../engine/Mix.h"

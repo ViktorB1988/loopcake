@@ -5,7 +5,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sequencer.h"
-#include "Song.h"
+#include "../engine/Song.h"
 #include <functional>
 #include "EffectInfo.h"
 #include "FlatLook.h"
@@ -33,6 +33,8 @@ public:
     MainComponent();
     ~MainComponent() override;
 
+    std::function<void()> onThemeChanged;   // the window recolours its frame
+    void setTheme(int index);               // Palette::Theme
     void requestQuit();   // asks about unsaved changes, then quits the app
 
     void paint(juce::Graphics&) override;
@@ -108,6 +110,7 @@ private:
     void resetHistory();
     void addTrack();
     void deleteTrack(int t);
+    void applyColours();   // widget colours from the current Palette theme
     void syncEngines();   // copy every track's settings into its synth and refresh the filter sliders
     bool tracksLocked() const { return sequencer.isRecording() || finalizePending; }
 

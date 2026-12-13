@@ -3,7 +3,7 @@
 #include "MainCommon.h"
 #include "ArpPanel.h"
 #include "EnvPanel.h"
-#include "SongEdit.h"
+#include "../engine/SongEdit.h"
 
 MainComponent::MainComponent()
 {
@@ -46,23 +46,15 @@ MainComponent::MainComponent()
         b->setLookAndFeel(&flatLook);
         b->setWantsKeyboardFocus(false);
         b->setMouseClickGrabsKeyboardFocus(false);
-        b->setColour(juce::TextButton::buttonColourId, track);
-        b->setColour(juce::TextButton::textColourOffId, text);
-        b->setColour(juce::TextButton::textColourOnId, text);
         addAndMakeVisible(b);
     }
     playButton.onClick  = [this] { togglePlay(); };
     recButton.onClick   = [this] { toggleRecord(); };
     clickButton.onClick = [this] { sequencer.setMetronome(!sequencer.isMetronomeOn()); };
     quantizeButton.onClick = [this] { quantizeRec = !quantizeRec; updateQuantizeButton(); };
-    quantizeButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     keyButton.setLookAndFeel(&flatLook);
     keyButton.setWantsKeyboardFocus(false);
     keyButton.setMouseClickGrabsKeyboardFocus(false);
-    keyButton.setColour(juce::TextButton::buttonColourId, track);
-    keyButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
-    keyButton.setColour(juce::TextButton::textColourOffId, text);
-    keyButton.setColour(juce::TextButton::textColourOnId, text);
     keyButton.setTooltip("Key lock: notes you play are moved into the chosen key");
     keyButton.onClick = [this] { showKeyLockMenu(); };
     addAndMakeVisible(keyButton);
@@ -70,19 +62,12 @@ MainComponent::MainComponent()
     chordButton.setLookAndFeel(&flatLook);
     chordButton.setWantsKeyboardFocus(false);
     chordButton.setMouseClickGrabsKeyboardFocus(false);
-    chordButton.setColour(juce::TextButton::buttonColourId, track);
-    chordButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
-    chordButton.setColour(juce::TextButton::textColourOffId, text);
-    chordButton.setColour(juce::TextButton::textColourOnId, text);
     chordButton.setTooltip("Chord mode: one key plays a chord in the key of the active track  [H]");
     chordButton.onClick = [this] { toggleChordMode(); };
     addAndMakeVisible(chordButton);
     quantizeButton.setTooltip("Snap recorded notes to the grid (grid: Transport menu)");
     updateQuantizeButton();
-    recButton.setColour(juce::TextButton::buttonOnColourId, recRed);
-    clickButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     clickButton.setTooltip("Metronome  [M]  (speed: Transport menu)");
-    playButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.4f));
     playButton.setTooltip("Play / stop  [Space]");
     recButton.setTooltip("Record  [R]");
 
@@ -91,9 +76,6 @@ MainComponent::MainComponent()
         s.setSliderStyle(style);
         s.setWantsKeyboardFocus(false);
         s.setMouseClickGrabsKeyboardFocus(false);
-        s.setColour(juce::Slider::trackColourId, accent);
-        s.setColour(juce::Slider::backgroundColourId, track);
-        s.setColour(juce::Slider::thumbColourId, text);
         addAndMakeVisible(s);
     };
 
@@ -104,7 +86,6 @@ MainComponent::MainComponent()
     bpmSlider.setComponentID("tempo");
     bpmSlider.setLookAndFeel(&flatLook);
     bpmSlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);   // the look-and-feel draws the number itself
-    bpmSlider.setColour(juce::Slider::textBoxTextColourId, text);
     bpmSlider.onValueChange = [this]
     {
         const double beat = sequencer.getPositionBeats();   // keep the playhead on the same beat
@@ -113,7 +94,6 @@ MainComponent::MainComponent()
         sequencer.setPositionBeats(beat);
     };
 
-    positionLabel.setColour(juce::Label::textColourId, text);
     positionLabel.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
     positionLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(positionLabel);
@@ -357,24 +337,7 @@ MainComponent::MainComponent()
     tabs.onDrag = [this](int dy) { bottomH = bottomHAtDragStart - dy; resized(); };
     addChildComponent(tabs);
 
-    getLookAndFeel().setColour(juce::PopupMenu::backgroundColourId, Palette::panel);
-    getLookAndFeel().setColour(juce::PopupMenu::textColourId, text);
-    getLookAndFeel().setColour(juce::PopupMenu::highlightedBackgroundColourId, accent.darker(0.4f));
-    getLookAndFeel().setColour(juce::PopupMenu::highlightedTextColourId, text);
-    getLookAndFeel().setColour(juce::PopupMenu::headerTextColourId, dim);
-    for (auto* laf : { &flatLook })
-    {
-        laf->setColour(juce::PopupMenu::backgroundColourId, Palette::panel);
-        laf->setColour(juce::PopupMenu::textColourId, text);
-        laf->setColour(juce::PopupMenu::highlightedBackgroundColourId, accent.darker(0.4f));
-        laf->setColour(juce::PopupMenu::highlightedTextColourId, text);
-        laf->setColour(juce::PopupMenu::headerTextColourId, dim);
-    }
-    flatLook.setColour(juce::TextButton::buttonColourId, Palette::control);
-    flatLook.setColour(juce::TextButton::textColourOffId, text);
-    flatLook.setColour(juce::AlertWindow::backgroundColourId, Palette::bg);
-    flatLook.setColour(juce::AlertWindow::textColourId, text);
-    flatLook.setColour(juce::AlertWindow::outlineColourId, Palette::control);
+    applyColours();
     juce::LookAndFeel::setDefaultLookAndFeel(&flatLook);   // dialogs use the app's look too
     menuBar.setLookAndFeel(&flatLook);
     menuBar.setWantsKeyboardFocus(false);
@@ -418,6 +381,63 @@ MainComponent::MainComponent()
     loadSettings();
     rescanInputs();
     startTimerHz(30);
+}
+
+void MainComponent::applyColours()
+{
+    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton })
+    {
+        b->setColour(juce::TextButton::buttonColourId, Palette::control);
+        b->setColour(juce::TextButton::textColourOffId, Palette::text);
+        b->setColour(juce::TextButton::textColourOnId, Palette::text);
+    }
+    for (auto* b : { &keyButton, &chordButton })
+    {
+        b->setColour(juce::TextButton::buttonColourId, Palette::control);
+        b->setColour(juce::TextButton::buttonOnColourId, Palette::accentOn);
+        b->setColour(juce::TextButton::textColourOffId, Palette::text);
+        b->setColour(juce::TextButton::textColourOnId, Palette::text);
+    }
+    for (auto* b : { &quantizeButton, &clickButton, &playButton })
+        b->setColour(juce::TextButton::buttonOnColourId, Palette::accentOn);
+    recButton.setColour(juce::TextButton::buttonOnColourId, Palette::recording);
+    bpmSlider.setColour(juce::Slider::trackColourId, Palette::accent);
+    bpmSlider.setColour(juce::Slider::backgroundColourId, Palette::control);
+    bpmSlider.setColour(juce::Slider::thumbColourId, Palette::text);
+    bpmSlider.setColour(juce::Slider::textBoxTextColourId, Palette::text);
+    positionLabel.setColour(juce::Label::textColourId, Palette::text);
+    getLookAndFeel().setColour(juce::PopupMenu::backgroundColourId, Palette::panel);
+    getLookAndFeel().setColour(juce::PopupMenu::textColourId, Palette::text);
+    getLookAndFeel().setColour(juce::PopupMenu::highlightedBackgroundColourId, Palette::accentOn);
+    getLookAndFeel().setColour(juce::PopupMenu::highlightedTextColourId, Palette::text);
+    getLookAndFeel().setColour(juce::PopupMenu::headerTextColourId, Palette::dim);
+    for (auto* laf : { &flatLook })
+    {
+        laf->setColour(juce::PopupMenu::backgroundColourId, Palette::panel);
+        laf->setColour(juce::PopupMenu::textColourId, Palette::text);
+        laf->setColour(juce::PopupMenu::highlightedBackgroundColourId, Palette::accentOn);
+        laf->setColour(juce::PopupMenu::highlightedTextColourId, Palette::text);
+        laf->setColour(juce::PopupMenu::headerTextColourId, Palette::dim);
+    }
+    flatLook.setColour(juce::TextButton::buttonColourId, Palette::control);
+    flatLook.setColour(juce::TextButton::textColourOffId, text);
+    flatLook.setColour(juce::AlertWindow::backgroundColourId, Palette::bg);
+    flatLook.setColour(juce::AlertWindow::textColourId, Palette::text);
+    flatLook.setColour(juce::AlertWindow::outlineColourId, Palette::control);
+}
+
+void MainComponent::setTheme(int index)
+{
+    Palette::setTheme(index);
+    applyColours();
+    pianoRoll.applyColours();
+    timeline.applyColours();
+    picker.applyColours();
+    for (auto* c : { (juce::Component*) &fxPanel, (juce::Component*) &mixer })
+        c->repaint();
+    if (onThemeChanged)
+        onThemeChanged();
+    repaint();
 }
 
 MainComponent::~MainComponent()
@@ -726,6 +746,8 @@ void MainComponent::resized()
 void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(bg);
+    g.setColour(Palette::topBar);
+    g.fillRect(0, 0, getWidth(), menuH + topBarH);
     g.setColour(dim);
     g.setFont(12.0f);
     auto area = juce::Rectangle<int>(12, getHeight() - statusH, getWidth() - 24, statusH);

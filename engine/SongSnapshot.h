@@ -2,7 +2,7 @@
 
 #include <cstddef>
 #include <vector>
-#include "../Source/Song.h"
+#include "Song.h"
 
 // A flat, framework-free snapshot of everything the sound engine needs from a Song. The browser
 // side (TypeScript owns the model) writes it as one Float64Array and the AudioWorklet reads it with

@@ -1,7 +1,7 @@
 // Tracks: arming, instruments, picker, add / delete, syncing track settings to the engines, piano roll open / close
 #include "MainComponent.h"
 #include "MainCommon.h"
-#include "SongEdit.h"
+#include "../engine/SongEdit.h"
 
 void MainComponent::scanPlugins(bool full)
 {
@@ -47,26 +47,10 @@ void MainComponent::closePianoRoll()
 
 void MainComponent::syncEngines()
 {
-    for (int t = 0; t < maxTracks; ++t)
-    {
-        auto& p = sequencer.synths[t].params;
-        const Track tr = t < (int) song.tracks.size() ? song.tracks[(size_t) t] : Track();
-        p.cutoff = tr.cutoff;
-        p.resonance = tr.resonance;
-        p.volume = tr.volume;
-        p.pan = tr.pan;
-        p.mute = tr.mute;
-        p.envCustom = tr.env.custom;
-        p.envA = tr.env.attack;
-        p.envD = tr.env.decay;
-        p.envS = tr.env.sustain;
-        p.envR = tr.env.release;
-        sequencer.setInstrument(t, tr.instrument);
-    }
+    sequencer.applyTrackSettings(song);
 
     if (armedTrack >= (int) song.tracks.size())
         armedTrack = (int) song.tracks.size() - 1;
-    sequencer.masterVolume = song.masterVolume;
     syncInstrumentPlugins();
     timeline.armedTrack = trackActive ? armedTrack : -1;
     fxPanel.track = armedTrack;

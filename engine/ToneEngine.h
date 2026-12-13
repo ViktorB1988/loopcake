@@ -10,7 +10,7 @@
 #include "SynthParams.h"
 #include "TptFilter.h"
 #include "VoicePool.h"
-#include "../Source/Song.h"
+#include "Song.h"
 
 namespace engine
 {

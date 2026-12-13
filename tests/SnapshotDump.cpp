@@ -1,11 +1,16 @@
 // Desktop reference for the web port's file handling:
 //   SnapshotDump gen  <out.dawproj>          writes a project that uses every feature (through ProjectFile::toJson)
+//   SnapshotDump resave <in.dawproj> <out.dawproj> loads with the real loader and saves again (ProjectFile::fromJson + toJson)
+//   SnapshotDump edit <in.dawproj> <out.dawproj> <op>... applies SongEdit operations in order, then tidyTakes, and saves. Ops (colon separated numbers):
+//     split:track:clip:beat  move:fromTrack:clip:toTrack:start  moveby:track:clip:delta  trim:track:clip:start:end  loop:track:clip
+//     dup:track:clip  delete:track:clip  transpose:track:semitones  addtrack  removetrack:track  paste:srcTrack:srcClip:track:beat
 //   SnapshotDump dump <in.dawproj> <out.bin> loads a project with the real loader and writes its engine snapshot (raw doubles)
 // web/test_snapshot.mjs compares the dump with what the TypeScript side produces from the same file.
 #include <cstdio>
 #include <fstream>
 #include <sstream>
 #include "ProjectFile.h"
+#include "../engine/SongEdit.h"
 #include "../engine/SongSnapshot.h"
 
 static Song featureSong()
@@ -52,6 +57,52 @@ int main(int argc, char** argv)
     if (argc >= 3 && std::string(argv[1]) == "gen")
     {
         std::ofstream(argv[2], std::ios::binary) << ProjectFile::toJson(featureSong()).toStdString();
+        return 0;
+    }
+    if (argc >= 4 && std::string(argv[1]) == "resave")
+    {
+        std::ifstream in(argv[2], std::ios::binary);
+        std::stringstream ss; ss << in.rdbuf();
+        Song song;
+        if (!in || !ProjectFile::fromJson(juce::String(ss.str()), song)) { std::fprintf(stderr, "cannot load %s\n", argv[2]); return 1; }
+        std::ofstream(argv[3], std::ios::binary) << ProjectFile::toJson(song).toStdString();
+        return 0;
+    }
+    if (argc >= 4 && std::string(argv[1]) == "edit")
+    {
+        std::ifstream in(argv[2], std::ios::binary);
+        std::stringstream ss; ss << in.rdbuf();
+        Song song;
+        if (!in || !ProjectFile::fromJson(juce::String(ss.str()), song)) { std::fprintf(stderr, "cannot load %s\n", argv[2]); return 1; }
+        for (int a = 4; a < argc; ++a)
+        {
+            std::vector<double> v; std::string name; std::stringstream parts(argv[a]); std::string item;
+            std::getline(parts, name, ':');
+            while (std::getline(parts, item, ':')) v.push_back(std::stod(item));
+            auto n = [&](size_t i) { return i < v.size() ? v[i] : 0.0; };
+            bool ok = false;
+            if (name == "split")          ok = (bool) SongEdit::splitClip(song, (int) n(0), (int) n(1), n(2));
+            else if (name == "move")      ok = (bool) SongEdit::moveClip(song, (int) n(0), (int) n(1), (int) n(2), n(3));
+            else if (name == "moveby")    ok = SongEdit::moveClipsBy(song, { { (int) n(0), (int) n(1) } }, n(2));
+            else if (name == "trim")      ok = SongEdit::trimClip(song, (int) n(0), (int) n(1), n(2), n(3));
+            else if (name == "loop")      ok = SongEdit::toggleLoop(song, (int) n(0), (int) n(1));
+            else if (name == "dup")       ok = (bool) SongEdit::duplicateClip(song, (int) n(0), (int) n(1));
+            else if (name == "delete")    ok = SongEdit::deleteClips(song, { { (int) n(0), (int) n(1) } });
+            else if (name == "transpose") ok = SongEdit::transposeTrack(song, (int) n(0), (int) n(1));
+            else if (name == "addtrack")  ok = SongEdit::addTrack(song) >= 0;
+            else if (name == "removetrack") ok = SongEdit::removeTrack(song, (int) n(0));
+            else if (name == "paste")
+            {
+                if (SongEdit::validClip(song, (int) n(0), (int) n(1)))
+                {
+                    const Clip c = song.tracks[(size_t) n(0)].clips[(size_t) n(1)];
+                    ok = (bool) SongEdit::pasteClip(song, c, (int) n(2), n(3));
+                }
+            }
+            std::printf("%s -> %s\n", argv[a], ok ? "done" : "nothing");
+        }
+        for (auto& t : song.tracks) tidyTakes(t);
+        std::ofstream(argv[3], std::ios::binary) << ProjectFile::toJson(song).toStdString();
         return 0;
     }
     if (argc >= 4 && std::string(argv[1]) == "dump")

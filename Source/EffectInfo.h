@@ -1,7 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
-#include "Song.h"
+#include "../engine/Song.h"
 #include "../engine/DelayTimes.h"
 
 // Names, defaults and value formatting for the built-in effects (shared by the UI and the DSP).

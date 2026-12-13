@@ -47,17 +47,17 @@ target_sources(CustomDAW PRIVATE
     Source/MainProject.cpp
     Source/MainRecording.cpp
     Source/MainTracks.cpp
-    Source/SongEdit.h
+    engine/SongEdit.h
     engine/SynthEngine.cpp
     engine/SynthEngine.h
-    Source/Song.h
+    engine/Song.h
     engine/MidiEvent.h
     engine/Rng.h
     engine/Arpeggiator.h
     engine/Scheduler.h
     engine/Metronome.h
     engine/Mix.h
-    Source/Music.h
+    engine/Music.h
     Source/Effects.cpp
     Source/Effects.h
     engine/Core.cpp
@@ -87,7 +87,7 @@ target_sources(CustomDAW PRIVATE
     Source/InstrumentPicker.h
     engine/PianoEngine.cpp
     engine/PianoEngine.h
-    Source/DrumKit.h
+    engine/DrumKit.h
     engine/DrumEngine.cpp
     engine/DrumEngine.h
     Source/ProjectFile.cpp

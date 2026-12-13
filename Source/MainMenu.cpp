@@ -100,6 +100,13 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(44, "Zoom out\t-", true, false);
             m.addItem(45, "Reset zoom\t0", true, false);
             m.addItem(41, "Piano roll\tEnter", hasClip, o.pianoRollOpen);
+            {
+                juce::PopupMenu themes;
+                for (int k = 0; k < Palette::numThemes; ++k)
+                    themes.addItem(140 + k, Palette::themeName(k), true, Palette::currentTheme == k);
+                m.addSeparator();
+                m.addSubMenu("Theme", themes);
+            }
             break;
     }
     return m;
@@ -114,6 +121,11 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         o.chordKeyMinor = id >= 112;
         o.updateChordScale();
         o.grabKeyboardFocus();
+        return;
+    }
+    if (id >= 140 && id < 140 + Palette::numThemes)
+    {
+        o.setTheme(id - 140);
         return;
     }
     switch (id)

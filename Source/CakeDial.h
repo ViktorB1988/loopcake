@@ -4,7 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Palette.h"
 #include "Sequencer.h"
-#include "Song.h"
+#include "../engine/Song.h"
 
 // The song seen from above like a cake: one slice per bar (coloured when a clip plays there,
 // in the colour of the topmost track with a clip), and the playhead sweeping around it.

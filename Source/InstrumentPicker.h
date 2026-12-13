@@ -8,6 +8,7 @@
 class InstrumentPicker : public juce::Component
 {
 public:
+    void applyColours();   // (re)sets the widget colours from the current Palette theme
     struct Item
     {
         juce::String name, detail, keywords;

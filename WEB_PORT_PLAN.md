@@ -140,7 +140,7 @@ Out of scope for v1 (controller-centric desktop app). Do not break basic scrolli
 1. **Spike (1-2 days):** a minimal Emscripten-built engine (one synth voice, plain C++) playing a note in an AudioWorklet on a real Pages deployment; also test Web MIDI note-in in Chrome and Firefox and measure `process()` cost. Go/no-go for the rest.
 2. **Engine extraction:** remove JUCE from `SynthEngine`, `DrumEngine`, `PianoEngine`, `ToneEngine`, `Effects`, and the Sequencer core into `engine/` (pure C++). The desktop build consumes it through the JUCE adapter. Verify with a before/after render of fixed songs: replacing JUCE's filters, ADSR and compressor changes the numbers slightly, so compare within a tolerance plus a listening check, and keep the old render as the reference.
 3. **Worklet host + message protocol**, metronome, transport, stop fade, solo/armed logic.  **(done, see below)**
-4. **Model + undo + project load/save** in TS with fixtures from real `.dawproj` files.
+4. **Model + undo + project load/save** in TS with fixtures from real `.dawproj` files.  **(done, see below)**
 5. **Timeline view** (lanes, clips, take lanes, playhead, zoom/scroll, selection, drag/trim/split/ripple).
 6. **Piano roll** (notes edit, quantize, cross-track paste, snap, velocity, ARP button).
 7. **Live input:** Web MIDI, computer-keyboard play, recording with quantize, count-in, take lanes, chord mode, key lock.
@@ -231,3 +231,14 @@ in its header) and `index.html` (demo: open a `.dawproj`, play/record, keyboard 
 Live MIDI uses `engine::LiveQueue`: audio-clock timestamps + a fixed latency (default 8 ms) become sample offsets. `node web/test_host.mjs` runs the real
 worklet in Node and checks protocol, transport, solo, live-note onset and recording. Serve the `web` folder and open `/host/`. Open: real-browser latency
 measurement, desktop `syncEngines` still has its own copy of `applySettings`.
+
+**TypeScript model (step 4, done):** `web/model.mjs` holds the full song model (all fields of `Song.h`, incl. names, colours, VST slots, env stash, take lanes),
+`parseProject`/`serializeProject` (port of `ProjectFile`), all `SongEdit` operations as pure functions (they return a new song, the old one is untouched)
+and `History` (undo/redo with merged slider drags). `web/snapshot.mjs` now only turns a model song into the engine snapshot.
+`node web/test_model.mjs` checks load+save against the desktop (`SnapshotDump resave`) for two fixtures (`all_features`, hand-made `model_features` with
+out-of-range values, VST slots, overlapping clips) and optional extra files, plus edit/undo tests. Found and fixed a desktop bug on the way: a VST instrument
+track was saved as "vst" but loaded back as a synth.
+
+**Desktop clean-up before the UI work (done):** `syncEngines` now uses `Core::applyTrackSettings` (the effects part stays in `syncEffects` because of VST handling);
+`Song.h`, `SongEdit.h`, `Music.h`, `DrumKit.h` live in `engine/`; `test_model.mjs` runs edit sequences through the desktop `SongEdit` (`SnapshotDump edit`)
+and the TS edits and compares the resulting projects. Golden render still 76/76 identical.

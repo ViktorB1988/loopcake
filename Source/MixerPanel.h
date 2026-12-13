@@ -3,7 +3,7 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sequencer.h"
-#include "Song.h"
+#include "../engine/Song.h"
 
 // Mixer: one vertical strip per track with name, pan, level fader with meter, mute and an effects shortcut.
 // Drag a fader or pan bar to set it, double-click to reset.
@@ -35,15 +35,22 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
-    static constexpr int stripW = 100, gap = 4, masterTrack = -2;
+    static constexpr int maxStripW = 100, minStripW = 64, gap = 4, masterTrack = -2;
+    // Strips are 100 px wide; with many tracks they shrink so that every strip and the master still fit.
+    int stripWidth() const
+    {
+        const int n = juce::jmax(8, (int) song.tracks.size());
+        return juce::jlimit(minStripW, maxStripW, (getWidth() - 8 - maxStripW - 16) / n - gap);
+    }
 
     enum class Part { none, name, pan, fader, mute, fx };
     struct Hit { Part part = Part::none; int track = -1; };
 
     juce::Rectangle<int> strip(int t) const
     {
-        if (t == masterTrack) return { getWidth() - stripW - 8, 6, stripW, getHeight() - 12 };
-        return { 8 + t * (stripW + gap), 6, stripW, getHeight() - 12 };
+        if (t == masterTrack) return { getWidth() - maxStripW - 8, 6, maxStripW, getHeight() - 12 };
+        const int sw = stripWidth();
+        return { 8 + t * (sw + gap), 6, sw, getHeight() - 12 };
     }
     juce::Rectangle<int> nameRect(int t) const { auto s = strip(t); return { s.getX() + 8, s.getY() + 6, s.getWidth() - 16, 18 }; }
     juce::Rectangle<int> panRect(int t) const  { auto s = strip(t); return { s.getX() + 10, s.getY() + 46, s.getWidth() - 20, 12 }; }

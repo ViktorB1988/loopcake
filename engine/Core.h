@@ -15,7 +15,7 @@
 #include "SpinLock.h"
 #include "SynthEngine.h"
 #include "ToneEngine.h"
-#include "../Source/Song.h"
+#include "Song.h"
 
 // The sequencer core: transport, song playback, metronome, live notes, recording capture, arpeggiators,
 // per-track voice engines, insert effects, mixing. It has no framework dependency; a host (the JUCE
@@ -63,7 +63,9 @@ namespace engine
         void setSong(std::shared_ptr<const Song> s);
         // Applies the song's per-track settings (levels, pan, mute, tone, envelope, instrument, master volume and the built-in
         // insert effects) as the desktop's syncEngines does. Hosted plugins (VST) are not touched.
-        void applySettings(const Song& s);
+        void applySettings(const Song& s);        // = applyTrackSettings + applyEffects
+        void applyTrackSettings(const Song& s);   // per-track sound settings, instrument and master volume
+        void applyEffects(const Song& s);         // built-in insert effects (hosted plugins are left alone)
         void setEffect(int track, int slot, EffectType type, bool bypass, const float params[3]);
         void installEffect(int track, int slot, std::unique_ptr<Effect> fresh, EffectType type);   // e.g. a hosted plugin
         Effect* effectAt(int track, int slot) const;

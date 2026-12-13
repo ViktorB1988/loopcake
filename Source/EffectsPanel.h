@@ -2,7 +2,7 @@
 
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "Song.h"
+#include "../engine/Song.h"
 
 // Strip with the insert effects of one track: a card per effect (on/off, remove, three parameter
 // bars) and an "Add effect" card. Drag a bar to set a value, double-click it to reset.

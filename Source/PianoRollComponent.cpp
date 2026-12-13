@@ -1,20 +1,20 @@
 #include "PianoRollComponent.h"
-#include "DrumKit.h"
+#include "../engine/DrumKit.h"
 #include "Palette.h"
 
 namespace
 {
-    const juce::Colour bg       = Palette::bg;
-    const juce::Colour rollBg   { 0xff1d1428 };   // darker than the timeline, so the editor reads as its own panel
-    const juce::Colour rowWhite { 0xff271b34 };
-    const juce::Colour rowBlack { 0xff1d1428 };
-    const juce::Colour text     = Palette::text;
-    const juce::Colour dim      = Palette::dim;
-    const juce::Colour gridSub  { 0xff2f2340 };
-    const juce::Colour gridBeat = Palette::control;
-    const juce::Colour gridBar  { 0xff6e5a82 };
-    const juce::Colour accent   = Palette::accent;
-    const juce::Colour play     = Palette::playhead;
+    const juce::Colour& bg       = Palette::bg;
+    const juce::Colour& rollBg   = Palette::rollBg;   // darker than the timeline, so the editor reads as its own panel
+    const juce::Colour& rowWhite = Palette::rowWhite;
+    const juce::Colour& rowBlack = Palette::rowBlack;
+    const juce::Colour& text     = Palette::text;
+    const juce::Colour& dim      = Palette::dim;
+    const juce::Colour& gridSub  = Palette::rollSub;
+    const juce::Colour& gridBeat = Palette::control;
+    const juce::Colour& gridBar  = Palette::rollBar;
+    const juce::Colour& accent   = Palette::accent;
+    const juce::Colour& play     = Palette::playhead;
 
     using Music::isBlackKey;
 }
@@ -24,8 +24,6 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     snapButton.setButtonText(juce::String("Snap ") + snapNames[snapIndex]);
     snapButton.setWantsKeyboardFocus(false);
     snapButton.setMouseClickGrabsKeyboardFocus(false);
-    snapButton.setColour(juce::TextButton::buttonColourId, Palette::control);
-    snapButton.setColour(juce::TextButton::textColourOffId, text);
     snapButton.onClick = [this]
     {
         snapIndex = (snapIndex + 1) % 4;
@@ -36,26 +34,18 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     equalButton.setWantsKeyboardFocus(false);
     equalButton.setMouseClickGrabsKeyboardFocus(false);
-    equalButton.setColour(juce::TextButton::buttonColourId, Palette::control);
-    equalButton.setColour(juce::TextButton::textColourOffId, text);
     equalButton.setTooltip("Give the selected notes (or all) the length of the earliest one  [L]");
     equalButton.onClick = [this] { equalizeLengths(); };
     addAndMakeVisible(equalButton);
 
     gapButton.setWantsKeyboardFocus(false);
     gapButton.setMouseClickGrabsKeyboardFocus(false);
-    gapButton.setColour(juce::TextButton::buttonColourId, Palette::control);
-    gapButton.setColour(juce::TextButton::textColourOffId, text);
     gapButton.setTooltip("Same gap (one snap step) between all notes, keeping their lengths  [G]");
     gapButton.onClick = [this] { evenGaps(); };
     addAndMakeVisible(gapButton);
 
     arpButton.setWantsKeyboardFocus(false);
     arpButton.setMouseClickGrabsKeyboardFocus(false);
-    arpButton.setColour(juce::TextButton::buttonColourId, Palette::control);
-    arpButton.setColour(juce::TextButton::buttonOnColourId, accent);
-    arpButton.setColour(juce::TextButton::textColourOffId, text);
-    arpButton.setColour(juce::TextButton::textColourOnId, bg);
     arpButton.setTooltip("Arpeggiator of this track (also used when you preview notes here)");
     arpButton.onClick = [this]
     {
@@ -66,15 +56,30 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     closeGapToggle.setWantsKeyboardFocus(false);
     closeGapToggle.setMouseClickGrabsKeyboardFocus(false);
-    closeGapToggle.setColour(juce::ToggleButton::textColourId, text);
     closeGapToggle.setTooltip("Ripple: when you delete, move or lengthen a note, later notes follow. Alt while dragging = opposite.");
     addAndMakeVisible(closeGapToggle);
 
+    applyColours();
     startTimerHz(20);   // watches the Alt key for the Ripple checkbox
     hScroll.addListener(this);
     hScroll.setAutoHide(false);
-    hScroll.setColour(juce::ScrollBar::thumbColourId, Palette::gridBeat);
     addAndMakeVisible(hScroll);
+}
+
+void PianoRollComponent::applyColours()
+{
+    snapButton.setColour(juce::TextButton::buttonColourId, Palette::control);
+    snapButton.setColour(juce::TextButton::textColourOffId, text);
+    equalButton.setColour(juce::TextButton::buttonColourId, Palette::control);
+    equalButton.setColour(juce::TextButton::textColourOffId, text);
+    gapButton.setColour(juce::TextButton::buttonColourId, Palette::control);
+    gapButton.setColour(juce::TextButton::textColourOffId, text);
+    arpButton.setColour(juce::TextButton::buttonColourId, Palette::control);
+    arpButton.setColour(juce::TextButton::buttonOnColourId, accent);
+    arpButton.setColour(juce::TextButton::textColourOffId, text);
+    arpButton.setColour(juce::TextButton::textColourOnId, bg);
+    closeGapToggle.setColour(juce::ToggleButton::textColourId, text);
+    hScroll.setColour(juce::ScrollBar::thumbColourId, Palette::gridBeat);
 }
 
 Clip* PianoRollComponent::clip()
@@ -689,7 +694,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             const float corner = juce::jmin(3.0f, juce::jmin(r.getHeight(), r.getWidth()) * 0.5f);   // slightly rounded corners
             g.setColour(sounding ? play : sel ? sprinkle.brighter(0.5f) : sprinkle.withAlpha(0.55f + 0.45f * note.velocity));
             g.fillRoundedRectangle(r, corner);
-            g.setColour(sel ? juce::Colours::white : sprinkle.brighter(0.3f));
+            g.setColour(sel ? Palette::soundingNote : sprinkle.brighter(0.3f));
             g.drawRoundedRectangle(r, corner, 1.0f);
         }
 

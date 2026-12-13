@@ -2,7 +2,7 @@
 
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "Song.h"
+#include "../engine/Song.h"
 
 // Small popup with the arpeggiator settings of one track.
 class ArpPanel : public juce::Component

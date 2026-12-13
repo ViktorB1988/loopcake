@@ -1,8 +1,9 @@
 #include "MidiLearn.h"
+#include "Palette.h"
 
 MidiLearnComponent::MidiLearnComponent()
 {
-    const juce::Colour text(0xfffbeef8), dim(0xffb9a3c4), button(0xff473659);
+    const juce::Colour &text = Palette::text, &dim = Palette::dim, &button = Palette::control;
 
     hint.setText("Click Learn, then move a knob / press a button on your controller. Mappings are remembered per device.",
                  juce::dontSendNotification);

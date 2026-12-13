@@ -5,7 +5,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include "Effects.h"
-#include "Song.h"
+#include "../engine/Song.h"
 #include "../engine/Core.h"
 
 using engine::SynthEngine;

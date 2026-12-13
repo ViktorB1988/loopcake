@@ -4,19 +4,19 @@
 
 namespace
 {
-    const juce::Colour bg       = Palette::bg;
-    const juce::Colour laneBg   = Palette::lane;
-    const juce::Colour laneArm  = Palette::laneArmed;
-    const juce::Colour text     = Palette::text;
-    const juce::Colour dim      = Palette::dim;
-    const juce::Colour track    = Palette::control;
-    const juce::Colour gridBeat = Palette::gridBeat;
-    const juce::Colour gridSub  = Palette::gridSub;
-    const juce::Colour gridBar  = Palette::gridBar;
-    const juce::Colour accent   = Palette::accent;
-    const juce::Colour play     = Palette::playhead;
-    const juce::Colour rec      = Palette::alert;
-    const juce::Colour muted    = Palette::amber;
+    const juce::Colour& bg       = Palette::bg;
+    const juce::Colour& laneBg   = Palette::lane;
+    const juce::Colour& laneArm  = Palette::laneArmed;
+    const juce::Colour& text     = Palette::text;
+    const juce::Colour& dim      = Palette::dim;
+    const juce::Colour& track    = Palette::control;
+    const juce::Colour& gridBeat = Palette::gridBeat;
+    const juce::Colour& gridSub  = Palette::gridSub;
+    const juce::Colour& gridBar  = Palette::gridBar;
+    const juce::Colour& accent   = Palette::accent;
+    const juce::Colour& play     = Palette::playhead;
+    const juce::Colour& rec      = Palette::alert;
+    const juce::Colour& muted    = Palette::amber;
 
     // How strongly the parts of one clip are drawn. All the rules for muted, highlighted, dimmed and
     // being-dragged clips live here, so the fill, outline, title bar and notes always agree.
@@ -40,13 +40,18 @@ namespace
     };
 }
 
-TimelineComponent::TimelineComponent(const Song& s, Sequencer& q) : song(s), sequencer(q)
+void TimelineComponent::applyColours()
 {
-    addAndMakeVisible(overlay);   // the position line (drawn on top, lets all mouse clicks through)
     nameEditor.setColour(juce::TextEditor::backgroundColourId, bg);
     nameEditor.setColour(juce::TextEditor::textColourId, text);
     nameEditor.setColour(juce::TextEditor::outlineColourId, accent);
     nameEditor.setColour(juce::TextEditor::focusedOutlineColourId, accent);
+}
+
+TimelineComponent::TimelineComponent(const Song& s, Sequencer& q) : song(s), sequencer(q)
+{
+    addAndMakeVisible(overlay);   // the position line (drawn on top, lets all mouse clicks through)
+    applyColours();
     nameEditor.setFont(juce::FontOptions(14.0f));
     nameEditor.setIndents(3, 0);
     nameEditor.setBorder({ 0, 0, 0, 0 });
@@ -179,8 +184,25 @@ void TimelineComponent::paint(juce::Graphics& g)
 
     for (int t = 0; t < n; ++t)
     {
-        g.setColour(t == armedTrack ? laneBg.darker(0.35f).interpolatedWith(laneArm, 0.55f) : laneBg.darker(0.35f));   // the active lane is only slightly lighter
+        const auto laneShaded = Palette::flatLanes ? laneBg : laneBg.darker(0.35f);   // (the dark theme sinks the lanes below the background)
+        g.setColour(t == armedTrack ? laneShaded.interpolatedWith(laneArm, 0.55f) : laneShaded);   // the active lane is only slightly lighter
         g.fillRect(headerW, laneTop(t), w - headerW, blockH(t));
+    }
+    if (Palette::crumb.getAlpha() > 0)   // sponge crumbs: a tiled sprinkle of tiny dots over the lanes
+    {
+        static juce::Image tile;
+        static juce::uint32 tileColour = 0;
+        if (!tile.isValid() || tileColour != Palette::crumb.getARGB())
+        {
+            tile = juce::Image(juce::Image::ARGB, 10, 10, true);
+            juce::Graphics tg(tile);
+            tg.setColour(Palette::crumb);
+            tg.fillEllipse(4.0f, 4.0f, 1.8f, 1.8f);
+            tileColour = Palette::crumb.getARGB();
+        }
+        g.setTiledImageFill(tile, headerW, 0, 1.0f);
+        for (int t = 0; t < n; ++t)
+            g.fillRect(headerW, laneTop(t), w - headerW, blockH(t));
     }
 
     {
@@ -343,7 +365,7 @@ void TimelineComponent::paint(juce::Graphics& g)
                 {
                     const bool sounding = playing && clipPlays && !song.tracks[(size_t) t].mute && head >= ns && head < ns + nlen;
                     const float ny = noteY(note.pitch, t, lane);
-                    g.setColour(sounding ? juce::Colours::white : Palette::pitchColour(note.pitch).withAlpha(style.notes));
+                    g.setColour(sounding ? Palette::soundingNote : Palette::pitchColour(note.pitch).withAlpha(style.notes));
                     const float thick = ((sounding ? 6.0f : 3.0f) + 3.0f * note.velocity);   // louder = chunkier sprinkle
                     const float w = juce::jmax(3.0f, (float) (nlen * ppb));
                     g.fillRoundedRectangle(beatToX(ns), ny - thick * 0.5f + 2.0f, w, thick, juce::jmin(thick, w) * 0.5f);
@@ -388,7 +410,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         for (int t = 0; t < n; ++t)
             if (song.tracks[(size_t) t].mute)
             {
-                g.setColour(juce::Colour(0xff1c1c20).withAlpha(0.6f));   // dark neutral grey: dims and removes the purple
+                g.setColour(Palette::muteWash.withAlpha(0.6f));   // neutral wash: dims and removes the colour
                 g.fillRect(headerW, laneTop(t), w - headerW, blockH(t));
             }
 
@@ -473,7 +495,7 @@ void TimelineComponent::paint(juce::Graphics& g)
                 {
                     if (sequencer.isRecording() || heldSince[p] == 0.0)
                     {
-                        g.setColour(juce::Colours::white);
+                        g.setColour(Palette::soundingNote);
                         g.fillRoundedRectangle(px - 7.0f, noteY(p, armedTrack, liveLane()) - 1.0f, 14.0f, 6.0f, 2.0f);
                     }
                     else
@@ -563,7 +585,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         {
             if (renamingTrack != t)
             {
-                g.setColour(tr.mute ? dim : juce::Colours::white);
+                g.setColour(tr.mute ? dim : text);
                 g.setFont(13.0f);
                 g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::left);
                 if (trackPlays(t))
@@ -608,7 +630,7 @@ void TimelineComponent::paint(juce::Graphics& g)
 
         if (renamingTrack != t)
         {
-            g.setColour(tr.mute ? dim : juce::Colours::white);
+            g.setColour(tr.mute ? dim : text);
             g.setFont(14.0f);
             g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::left);
         }

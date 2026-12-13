@@ -1,7 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
-#include "Song.h"
+#include "../engine/Song.h"
 
 // Project files are plain JSON (.dawproj), so they are readable and diff-able:
 //   { "version": 2, "bpm": 120,

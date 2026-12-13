@@ -65,9 +65,9 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
     if (out.length > 1) out[1].set(new Float32Array(mem, e.host_right(), n));
 
     if (++this.blocks % this.statusEvery === 0) {
-      const peaks = new Float32Array(9);
-      for (let t = 0; t < 8; ++t) peaks[t] = e.host_track_peak(t);
-      peaks[8] = e.host_master_peak();
+      const peaks = new Float32Array(17);   // tracks 0-15, master
+      for (let t = 0; t < 16; ++t) peaks[t] = e.host_track_peak(t);
+      peaks[16] = e.host_master_peak();
       this.port.postMessage({ type: 'status', beats: e.host_position(), peaks });
       const count = e.host_take_recorded(this.recPtr, 256);
       if (count > 0) this.port.postMessage({ type: 'recorded', events: new Float64Array(e.memory.buffer, this.recPtr, count * 4).slice() });

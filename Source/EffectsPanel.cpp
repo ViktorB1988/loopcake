@@ -4,14 +4,14 @@
 
 namespace
 {
-    const juce::Colour bg     = Palette::bg;
-    const juce::Colour card   = Palette::card;
-    const juce::Colour edge   = Palette::edge;
-    const juce::Colour text   = Palette::text;
-    const juce::Colour dim    = Palette::dim;
-    const juce::Colour trackCol = Palette::control;
-    const juce::Colour accent = Palette::accent;
-    const juce::Colour off    = Palette::faint;
+    const juce::Colour& bg     = Palette::bg;
+    const juce::Colour& card   = Palette::card;
+    const juce::Colour& edge   = Palette::edge;
+    const juce::Colour& text   = Palette::text;
+    const juce::Colour& dim    = Palette::dim;
+    const juce::Colour& trackCol = Palette::control;
+    const juce::Colour& accent = Palette::accent;
+    const juce::Colour& off    = Palette::faint;
 }
 
 void EffectsPanel::paint(juce::Graphics& g)
@@ -45,7 +45,7 @@ void EffectsPanel::paint(juce::Graphics& g)
         g.drawText(juce::String(i + 1) + "  " + (slot.type == EffectType::vst ? juce::String(slot.vstName) : juce::String(info.name)), c.getX() + 10, c.getY() + 6, c.getWidth() - 100, 18, juce::Justification::left);
 
         const auto b = bypassRect(i);
-        g.setColour(slot.bypass ? trackCol : accent.darker(0.4f));
+        g.setColour(slot.bypass ? trackCol : Palette::accentOn);
         g.fillRoundedRectangle(b.toFloat(), 3.0f);
         g.setColour(slot.bypass ? dim : text);
         g.setFont(11.5f);

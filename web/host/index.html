@@ -35,16 +35,17 @@
 <p>Play the armed track with the computer keyboard (<code>A W S E D F T G Y H U J K</code>) or a MIDI keyboard.</p>
 <script type="module">
 import { EngineClient } from './engine-client.mjs';
-import { projectToSong, writeSnapshot } from '../snapshot.mjs';
+import { parseProject } from '../model.mjs';
+import { writeSnapshot } from '../snapshot.mjs';
 
 const $ = (id) => document.getElementById(id);
 const state = { info: 'idle', tracks: 0, recorded: [], midi: 'MIDI: not asked yet', error: '' };
 let ctx, engine, playing = false, recording = false;
-const hold = new Array(9).fill(0);
+const hold = new Array(17).fill(0);
 
 // --- meters
 const meters = $('meters');
-for (let i = 0; i < 9; ++i) { const m = document.createElement('div'); m.className = 'm'; m.innerHTML = `<div id="m${i}" style="height:0"></div><span>${i < 8 ? i + 1 : 'M'}</span>`; meters.appendChild(m); }
+for (let i = 0; i < 17; ++i) { const m = document.createElement('div'); m.className = 'm'; m.innerHTML = `<div id="m${i}" style="height:0"></div><span>${i < 16 ? i + 1 : 'M'}</span>`; meters.appendChild(m); }
 
 function show() {
   $('log').textContent = state.error ? 'ERROR: ' + state.error
@@ -70,7 +71,7 @@ function demoProject() {
 }
 
 async function loadProject(obj, label) {
-  const song = projectToSong(obj);
+  const song = parseProject(obj);
   if (!song) { state.error = 'not a project file'; return show(); }
   const n = await engine.loadSong(writeSnapshot(song));
   if (n < 0) { state.error = 'the engine rejected the song'; return show(); }

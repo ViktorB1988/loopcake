@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MidiEvent.h"
-#include "../Source/Song.h"
+#include "Song.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>

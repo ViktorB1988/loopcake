@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { projectToSong, writeSnapshot } from './snapshot.mjs';
+import { parseProject } from './model.mjs';
+import { writeSnapshot } from './snapshot.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dumpExe = path.join(root, 'build/SnapshotDump_artefacts/Release/SnapshotDump.exe');
 const wasmFile = path.join(root, 'web/spike/engine.wasm');
-const files = [path.join(root, 'tests/fixtures/all_features.dawproj'), ...process.argv.slice(2)];
+const files = [path.join(root, 'tests/fixtures/all_features.dawproj'), path.join(root, 'tests/fixtures/model_features.dawproj'), ...process.argv.slice(2)];
 
 const mod = new WebAssembly.Module(fs.readFileSync(wasmFile));
 const e = new WebAssembly.Instance(mod, { env: { emscripten_notify_memory_growth() {} }, wasi_snapshot_preview1: { clock_time_get: () => 0 } }).exports;
@@ -30,7 +31,7 @@ for (const file of files) {
   const buf = fs.readFileSync(tmp);
   const desktop = new Float64Array(buf.buffer, buf.byteOffset, buf.byteLength / 8);
 
-  const song = projectToSong(JSON.parse(text));
+  const song = parseProject(JSON.parse(text));
   const web = writeSnapshot(song);
   check(web.length === desktop.length, `length: web ${web.length} vs desktop ${desktop.length}`);
   let firstDiff = -1;

@@ -4,7 +4,7 @@
 #include <memory>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "Song.h"
+#include "../engine/Song.h"
 #include "../engine/Effects.h"
 
 using engine::Effect;

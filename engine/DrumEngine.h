@@ -5,7 +5,7 @@
 #include "Audio.h"
 #include "MidiEvent.h"
 #include "SynthParams.h"
-#include "../Source/DrumKit.h"
+#include "DrumKit.h"
 
 // Synthesised drum machine (no samples): 16 pads, one-shot voices, closed hat chokes open hat.
 // Uses the track's shared parameters: cutoff = tone (low-pass), resonance = decay length.

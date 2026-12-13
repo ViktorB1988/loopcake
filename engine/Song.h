@@ -8,7 +8,7 @@
 
 // Song data model. All times are in beats (4/4, fixed tempo for now).
 
-constexpr int maxTracks = 8;
+constexpr int maxTracks = 16;
 
 struct Note
 {

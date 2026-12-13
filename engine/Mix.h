@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Source/Song.h"
+#include "Song.h"
 #include <algorithm>
 
 namespace engine

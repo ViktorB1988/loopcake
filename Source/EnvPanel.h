@@ -2,7 +2,7 @@
 
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include "Song.h"
+#include "../engine/Song.h"
 #include "Palette.h"
 
 // Envelope (ADSR) popup of one track: a draggable curve plus four sliders.

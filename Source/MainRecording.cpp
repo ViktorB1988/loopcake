@@ -20,8 +20,22 @@ void MainComponent::toggleRecord()
 
 void MainComponent::startRecording()
 {
-    if (finalizePending || !trackActive)
-        return;   // recording needs a highlighted track
+    if (finalizePending)
+        return;
+    if (!trackActive)
+    {
+        // Nothing is highlighted: record onto a new track instead of refusing.
+        if ((int) song.tracks.size() >= maxTracks)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Record",
+                                                   "All " + juce::String(maxTracks) + " tracks are in use. Highlight a track (click it) to record onto it.");
+            return;
+        }
+        addTrack();            // the new track becomes the active one
+        trackActive = true;
+        syncEngines();
+        showNotesForTrack(armedTrack);
+    }
 
     recBuffer.clear();
     sequencer.drainRecorded(recBuffer);

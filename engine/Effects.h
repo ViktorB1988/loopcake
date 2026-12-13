@@ -3,7 +3,7 @@
 #include <atomic>
 #include <memory>
 #include "Audio.h"
-#include "../Source/Song.h"
+#include "Song.h"
 
 namespace engine
 {

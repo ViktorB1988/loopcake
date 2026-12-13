@@ -1,7 +1,7 @@
 // Clip editing commands: move, trim, loop, copy / cut / paste, duplicate, split, delete (the song logic lives in SongEdit.h)
 #include "MainComponent.h"
 #include "MainCommon.h"
-#include "SongEdit.h"
+#include "../engine/SongEdit.h"
 
 void MainComponent::deleteSelectedClip()
 {

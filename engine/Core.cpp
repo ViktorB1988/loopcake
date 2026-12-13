@@ -42,12 +42,12 @@ void Core::setSong(std::shared_ptr<const Song> s)
     songChanged = true;
 }
 
-void Core::applySettings(const Song& song)
+void Core::applyTrackSettings(const Song& src)
 {
     for (int t = 0; t < maxTracks; ++t)
     {
         auto& p = synths[t].params;
-        const Track tr = t < (int) song.tracks.size() ? song.tracks[(size_t) t] : Track();
+        const Track tr = t < (int) src.tracks.size() ? src.tracks[(size_t) t] : Track();
         p.cutoff = tr.cutoff;
         p.resonance = tr.resonance;
         p.volume = tr.volume;
@@ -59,21 +59,32 @@ void Core::applySettings(const Song& song)
         p.envS = tr.env.sustain;
         p.envR = tr.env.release;
         setInstrument(t, tr.instrument);
+    }
+    masterVolume = src.masterVolume;
+}
 
-        const float none[3] = { 0.0f, 0.0f, 0.0f };
+void Core::applyEffects(const Song& src)
+{
+    const float none[3] = { 0.0f, 0.0f, 0.0f };
+    for (int t = 0; t < maxTracks; ++t)
         for (int i = 0; i < maxEffects; ++i)
         {
-            if (i < (int) tr.effects.size())
+            const EffectSlot* slot = (t < (int) src.tracks.size() && i < (int) src.tracks[(size_t) t].effects.size())
+                                         ? &src.tracks[(size_t) t].effects[(size_t) i] : nullptr;
+            if (slot != nullptr)
             {
-                const auto& slot = tr.effects[(size_t) i];
-                if (slot.type != EffectType::vst)
-                    setEffect(t, i, slot.type, slot.bypass, slot.p);
+                if (slot->type != EffectType::vst)
+                    setEffect(t, i, slot->type, slot->bypass, slot->p);
             }
             else if (effectTypes[t][i] != EffectType::vst)
                 setEffect(t, i, EffectType::none, false, none);
         }
-    }
-    masterVolume = song.masterVolume;
+}
+
+void Core::applySettings(const Song& src)
+{
+    applyTrackSettings(src);
+    applyEffects(src);
 }
 
 void Core::setSolo(std::vector<std::pair<int, int>> clips)

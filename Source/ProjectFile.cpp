@@ -162,7 +162,7 @@ namespace ProjectFile
                 for (int k = 0; k <= (int) Instrument::crackle; ++k)
                 {
                     const auto in = (Instrument) k;
-                    const juce::String key = in == Instrument::drums ? juce::String("drums") : juce::String(instrumentLabel(in)).toLowerCase();
+                    const juce::String key = in == Instrument::drums ? juce::String("drums") : in == Instrument::vst ? juce::String("vst") : juce::String(instrumentLabel(in)).toLowerCase();
                     if (instrumentName == key) { track.instrument = in; break; }
                 }
                 track.vstId = tv.getProperty("vstId", "").toString().toStdString();

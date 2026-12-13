@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { projectToSong, writeSnapshot } from './snapshot.mjs';
+import { parseProject } from './model.mjs';
+import { writeSnapshot } from './snapshot.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const SR = 48000;
@@ -39,7 +40,7 @@ check(posted.some((m) => m.type === 'ready'), 'worklet announces ready');
 
 // --- snapshot
 const fixture = JSON.parse(fs.readFileSync(path.join(dir, '../tests/fixtures/all_features.dawproj'), 'utf8'));
-const snap = writeSnapshot(projectToSong(fixture));
+const snap = writeSnapshot(parseProject(fixture));
 send({ type: 'snapshot', id: 7, data: snap });
 check(last('snapshotLoaded')?.id === 7 && last('snapshotLoaded')?.tracks === 8, 'fixture snapshot accepted with 8 tracks');
 send({ type: 'snapshot', id: 8, data: snap.subarray(0, 50).slice() });
@@ -50,10 +51,10 @@ send({ type: 'set', playing: true, metronome: false });
 let peak = 0;
 run(1000, (l) => { for (const x of l) peak = Math.max(peak, Math.abs(x)); });
 const st = last('status');
-const expectedBeats = (1000 * 128) / SR * (projectToSong(fixture).bpm / 60);
+const expectedBeats = (1000 * 128) / SR * (parseProject(fixture).bpm / 60);
 check(peak > 0.01, 'playing produces sound');
 check(st && Math.abs(st.beats - expectedBeats) < 0.2, `position ${st?.beats?.toFixed(2)} ~ ${expectedBeats.toFixed(2)} beats`);
-check(st && st.peaks.length === 9 && st.peaks.some((p) => p > 0), 'status carries meter peaks');
+check(st && st.peaks.length === 17 && st.peaks.some((p) => p > 0), 'status carries meter peaks');
 send({ type: 'position', beats: 1 });
 run(2);
 check(Math.abs(last('status').beats - 1) < 0.1, 'position can be set');
@@ -63,7 +64,7 @@ send({ type: 'solo', clips: [[0, 0]] }); send({ type: 'set', soloTrack: 2 }); se
 run(5);
 
 // --- live MIDI timing: an empty drum track, a kick at audio time 0.5 s (+ the queue latency)
-const lone = projectToSong({ tracks: [{ instrument: 'drums', clips: [] }] });
+const lone = parseProject({ tracks: [{ instrument: 'drums', clips: [] }] });
 send({ type: 'snapshot', id: 9, data: writeSnapshot(lone) });
 send({ type: 'set', armed: 0, midiLatency: 0.010, playing: false });
 let pre = 0; const per = []; run(10, (l) => { let m = 0; for (const x of l) m = Math.max(m, Math.abs(x)); per.push(m.toFixed(3)); pre = Math.max(pre, m); });

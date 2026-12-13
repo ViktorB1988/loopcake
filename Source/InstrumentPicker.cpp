@@ -4,21 +4,26 @@
 
 namespace
 {
-    const juce::Colour panel   = Palette::panel;
-    const juce::Colour edge    = Palette::panelEdge;
-    const juce::Colour text    = Palette::text;
-    const juce::Colour dim     = Palette::dim;
-    const juce::Colour hilite  = Palette::highlight;
+    const juce::Colour& panel   = Palette::panel;
+    const juce::Colour& edge    = Palette::panelEdge;
+    const juce::Colour& text    = Palette::text;
+    const juce::Colour& dim     = Palette::dim;
+    const juce::Colour& hilite  = Palette::highlight;
+}
+
+void InstrumentPicker::applyColours()
+{
+    editor.setColour(juce::TextEditor::backgroundColourId, Palette::bg);
+    editor.setColour(juce::TextEditor::textColourId, text);
+    editor.setColour(juce::TextEditor::outlineColourId, edge);
+    editor.setColour(juce::TextEditor::focusedOutlineColourId, Palette::accent);
 }
 
 InstrumentPicker::InstrumentPicker()
 {
     setSize(380, 160);
 
-    editor.setColour(juce::TextEditor::backgroundColourId, Palette::bg);
-    editor.setColour(juce::TextEditor::textColourId, text);
-    editor.setColour(juce::TextEditor::outlineColourId, edge);
-    editor.setColour(juce::TextEditor::focusedOutlineColourId, Palette::accent);
+    applyColours();
     editor.setFont(juce::FontOptions(16.0f));
     editor.onTextChange = [this] { refilter(); };
     editor.onKey = [this](const juce::KeyPress& k)

@@ -4,7 +4,7 @@
 #include <set>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sequencer.h"
-#include "Song.h"
+#include "../engine/Song.h"
 
 // Piano roll for one clip. Mouse: double-click empty = add note, double-click note = delete,
 // drag = move, drag right edge = resize, drag empty = rubber-band select, shift = add to selection.
@@ -33,6 +33,7 @@ class PianoRollComponent : public juce::Component, private juce::ScrollBar::List
 {
 public:
     PianoRollComponent(Song& s, Sequencer& q);
+    void applyColours();   // (re)sets the widget colours from the current Palette theme
 
     std::function<void()> onChanged;                    // song edited: publish it
     std::function<void(int pitch, bool on)> onAudition; // preview a note

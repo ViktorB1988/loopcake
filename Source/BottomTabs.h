@@ -21,7 +21,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        const juce::Colour bg(0xff2b1f38), edge(0xff5a4670), text(0xfffbeef8), dim(0xffb9a3c4), accent(0xffff85bd);
+        const juce::Colour bg = Palette::bg, edge = Palette::edge, text = Palette::text, dim = Palette::dim, accent = Palette::accent;
         g.fillAll(bg);
         g.setColour(edge);
         g.drawHorizontalLine(0, 0.0f, (float) getWidth());
