@@ -91,7 +91,7 @@ private:
     void openInstrumentPluginWindow(int t);
 
     // Clips
-    void moveClip(int fromTrack, int clip, int toTrack, double newStart);
+    void moveClip(int fromTrack, int clip, int toTrack, double newStart, int lane);
     void duplicateSelectedClip();
     void toggleLoopSelectedClip();
     void copySelectedClip();
@@ -101,6 +101,14 @@ private:
     Clip clipboardClip;
     bool haveClipboardClip = false;
     void splitSelectedClip();
+    double playbackEnd() const;
+    // Section markers
+    void addMarkerAt(double beat);
+    void moveMarker(int i, double beat);
+    void renameMarker(int i);
+    void deleteMarker(int i);
+    void repeatSectionOfMarker(int i, int times);
+    void repeatSectionAtPlayhead(int times);
     void refreshRollIfShowing(int t, int clip);   // reload the roll if it shows this clip
 
     // Undo / redo (whole-song snapshots; mixer settings like level, mute and filter are not undone)
@@ -229,6 +237,9 @@ private:
     void updateChordScale();
     void toggleChordMode();
     bool trackActive = true;                     // false: no track is highlighted (all play, no recording)
+    bool soloed[maxTracks] = {};                 // tracks the user soloed with the S buttons (not saved); only these play
+    size_t soloTrackCount = 0;                   // track count when the solos were set (indices shift when it changes)
+    void setTrackSolo(int t, bool on);
     std::vector<std::pair<int, int>> lastSolo;   // clips that currently play alone
     double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
     bool wasPlayingForStop = false;

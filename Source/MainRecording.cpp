@@ -2,12 +2,42 @@
 #include "MainComponent.h"
 #include "MainCommon.h"
 
+// Where the audible material ends: the highlighted clips, else the clips of the unmuted (and soloed) tracks. -1 = there is none.
+double MainComponent::playbackEnd() const
+{
+    double end = -1.0;
+    bool anySolo = false;
+    for (int t = 0; t < (int) song.tracks.size() && t < maxTracks; ++t)
+        anySolo = anySolo || soloed[t];
+    if (!lastSolo.empty())
+    {
+        for (const auto& p : lastSolo)
+        {
+            const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
+            end = juce::jmax(end, c.start + c.length);
+        }
+    }
+    else
+    {
+        for (int ti = 0; ti < (int) song.tracks.size(); ++ti)
+            if (!song.tracks[(size_t) ti].mute && (!anySolo || soloed[ti]))
+                for (const auto& c : song.tracks[(size_t) ti].clips)
+                    end = juce::jmax(end, c.start + c.length);
+    }
+    return end;
+}
+
 void MainComponent::togglePlay()
 {
     if (sequencer.isPlaying())
         stopAll();
     else
+    {
+        const double end = playbackEnd();
+        if (end >= 0.0 && sequencer.getPositionBeats() >= end && !sequencer.isMetronomeOn())
+            return;   // nothing left to play behind the end: the position line stays where it is
         sequencer.setPlaying(true);
+    }
 }
 
 void MainComponent::toggleRecord()

@@ -284,7 +284,7 @@ void Core::render(float* const* out, int numChannels, int n, const std::vector<M
             SpinLock::Scoped sl(soloLock);
             solo = soloSet;
         }
-        const PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording };   // highlighted clips / track play alone
+        const PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording, soloMaskBits.load() };   // highlighted clips / track play alone
 
         // Song playback: note-offs first so that back-to-back notes retrigger cleanly.
         for (int t = 0; t < numTracks; ++t)
@@ -309,7 +309,7 @@ void Core::render(float* const* out, int numChannels, int n, const std::vector<M
             const auto& cfg = s->tracks[(size_t) t].arp;
             if (cfg.on || arp[t].wasOn)
             {
-                arp[t].process(trackEvents[t], eventsOut, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence);
+                arp[t].process(trackEvents[t], eventsOut, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence || vstOff);   // a stop also lets go of the arpeggiator's held notes
                 trackEvents[t].swap(eventsOut);
                 sortByPosition(trackEvents[t]);
             }

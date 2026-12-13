@@ -373,9 +373,19 @@ inline bool detectTrackKey(const Track& track, int& tonicOut, bool& minorOut)
     return true;
 }
 
+// A named position on the timeline (a section starts here and lasts until the next marker). Kept sorted by beat.
+constexpr int maxMarkers = 64;
+
+struct Marker
+{
+    double beat = 0.0;
+    std::string name;
+};
+
 struct Song
 {
     double bpm = 120.0;
     float masterVolume = 1.0f;   // final output level, 0 .. 1
     std::vector<Track> tracks = std::vector<Track>(1);
+    std::vector<Marker> markers;
 };

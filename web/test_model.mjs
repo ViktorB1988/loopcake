@@ -46,16 +46,21 @@ for (const file of files) {
 
 // ---- the same edit sequences through the desktop SongEdit and the web edits must give the same project
 const webOps = {
-  split: (s, t, i, b) => M.splitClip(s, t, i, b), move: (s, a, i, b, st) => M.moveClip(s, a, i, b, st), moveby: (s, t, i, d) => M.moveClipsBy(s, [[t, i]], d),
+  split: (s, t, i, b) => M.splitClip(s, t, i, b), move: (s, a, i, b, st, l) => M.moveClip(s, a, i, b, st, l), moveby: (s, t, i, d) => M.moveClipsBy(s, [[t, i]], d),
   trim: (s, t, i, a, b) => M.trimClip(s, t, i, a, b), loop: (s, t, i) => M.toggleLoop(s, t, i), dup: (s, t, i) => M.duplicateClip(s, t, i),
   delete: (s, t, i) => M.deleteClips(s, [[t, i]]), transpose: (s, t, n) => M.transposeTrack(s, t, n), addtrack: (s) => M.addTrack(s),
   removetrack: (s, t) => M.removeTrack(s, t),
+  marker: (s, b) => M.addMarker(s, b, 'Section ' + Math.trunc(b)), movemarker: (s, i, b) => M.moveMarker(s, i, b),
+  delmarker: (s, i) => M.deleteMarker(s, i), repeat: (s, a, b, n) => M.repeatSection(s, a, b, n),
   paste: (s, st, sc, t, b) => (s.tracks[st]?.clips[sc] ? M.pasteClip(s, s.tracks[st].clips[sc], t, b) : null),
 };
 const sequences = [
   ['split:0:0:2.6', 'split:0:1:9', 'dup:0:0', 'move:0:0:1:3'],
+  ['move:0:0:0:1:1', 'move:0:1:0:2:1', 'move:0:2:2:1:2', 'move:1:0:1:0:0'],
   ['trim:1:0:1:6', 'trim:1:1:0:100', 'loop:1:2', 'loop:1:2', 'loop:1:2', 'split:1:2:13'],
   ['paste:0:0:2:0', 'paste:0:1:2:1.1', 'moveby:2:0:-50', 'transpose:2:7', 'transpose:2:-200', 'delete:2:1'],
+  ['marker:0', 'marker:8', 'marker:20.3', 'marker:8', 'repeat:0:8:2', 'repeat:8:20:1', 'movemarker:1:30', 'delmarker:0', 'repeat:5:5.5:1', 'repeat:2:9:0'],
+  ['marker:3', 'marker:6.1', 'split:0:0:2.6', 'repeat:3:6:3', 'repeat:0:100:16', 'repeat:0:4:17', 'movemarker:0:3'],
   ['move:3:0:3:2', 'move:4:1:5:0', 'dup:4:0', 'dup:4:0', 'delete:5:99', 'removetrack:7', 'addtrack', 'addtrack', 'addtrack'],
 ];
 for (const ops of sequences) {

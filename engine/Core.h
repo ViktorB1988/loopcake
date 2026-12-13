@@ -83,6 +83,7 @@ namespace engine
         }
         void requestRelease() { releaseAll = true; }
 
+        void setSoloMask(unsigned m) { if (soloMaskBits.exchange(m) != m) jumped = true; }   // (a change restarts what sounds, so no note-off is lost)   // bit n: track n is soloed (0 = none); only those tracks play
         void setSoloTrack(int t)   { soloTrackIdx = t; }   // >= 0: only this track plays (not while recording); -1: all
         void setPlaying(bool b)    { playing = b; }
         void setRecording(bool b)  { recording = b; }
@@ -152,6 +153,7 @@ namespace engine
         std::atomic<bool> jumped { false };
         std::atomic<double> clickStep { 1.0 };
         std::atomic<int> soloTrackIdx { -1 };
+        std::atomic<unsigned> soloMaskBits { 0 };
         SpinLock soloLock;
         std::shared_ptr<const std::vector<std::pair<int, int>>> soloSet;
     };

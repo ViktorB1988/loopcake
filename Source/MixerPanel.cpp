@@ -90,6 +90,12 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setFont(12.5f);
         g.drawText("M", mr, juce::Justification::centred);
 
+        const auto sr = soloRect(t);
+        g.setColour(soloed[t] ? Palette::accent : control);
+        g.fillRoundedRectangle(sr.toFloat(), 4.0f);
+        g.setColour(soloed[t] ? bg : dim);
+        g.drawText("S", sr, juce::Justification::centred);
+
         const auto fr = fxRect(t);
         g.setColour(control);
         g.fillRoundedRectangle(fr.toFloat(), 4.0f);
@@ -153,6 +159,7 @@ MixerPanel::Hit MixerPanel::hitTest(juce::Point<int> p) const
         Hit h;
         h.track = t;
         if (muteRect(t).contains(p))                              h.part = Part::mute;
+        else if (soloRect(t).contains(p))                         h.part = Part::solo;
         else if (fxRect(t).contains(p))                           h.part = Part::fx;
         else if (panRect(t).expanded(2, 6).contains(p))           h.part = Part::pan;
         else if (faderArea(t).expanded(0, 6).contains(p) && p.x < meterRect(t).getX() - 4) h.part = Part::fader;
@@ -195,6 +202,7 @@ void MixerPanel::mouseDown(const juce::MouseEvent& e)
     switch (h.part)
     {
         case Part::mute:  if (onSetMute) onSetMute(h.track, !song.tracks[(size_t) h.track].mute); break;
+        case Part::solo:  if (onSetSolo) onSetSolo(h.track, !soloed[h.track]); break;
         case Part::fx:    if (onOpenEffects) onOpenEffects(h.track); break;
         case Part::pan:   dragTrack = h.track; dragPart = Part::pan;   setPanFromX(h.track, e.x); break;
         case Part::fader: dragTrack = h.track; dragPart = Part::fader; setVolumeFromY(h.track, e.y); break;

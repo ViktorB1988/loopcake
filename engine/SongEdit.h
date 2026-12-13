@@ -22,7 +22,8 @@ namespace SongEdit
     inline bool validClip(const Song& s, int t, int i) { return validTrack(s, t) && i >= 0 && i < (int) s.tracks[(size_t) t].clips.size(); }
 
     // Moves a clip (also to another track) to the nearest free spot at or after `newStart`.
-    inline Result moveClip(Song& s, int from, int clip, int to, double newStart)
+    // `lane` >= 0 puts it on that take lane (where it only has to avoid the clips of that lane); -1 keeps its lane (lane 0 on another track).
+    inline Result moveClip(Song& s, int from, int clip, int to, double newStart, int lane = -1)
     {
         if (!validClip(s, from, clip) || !validTrack(s, to))
             return {};
@@ -30,7 +31,8 @@ namespace SongEdit
         Clip moved = std::move(source[(size_t) clip]);
         source.erase(source.begin() + clip);
         auto& target = s.tracks[(size_t) to].clips;
-        if (from != to) moved.lane = 0;   // lanes are per track; tidyTakes finds the right one
+        if (lane >= 0) moved.lane = lane;
+        else if (from != to) moved.lane = 0;   // lanes are per track; tidyTakes finds the right one
         moved.start = freeClipStart(target, std::max(0.0, newStart), moved.length, -1, false, moved.lane);
         target.push_back(std::move(moved));
         return { true, to, (int) target.size() - 1 };
@@ -212,6 +214,173 @@ namespace SongEdit
         if (s.tracks.size() <= 1 || !validTrack(s, t))
             return false;
         s.tracks.erase(s.tracks.begin() + t);
+        return true;
+    }
+
+    // ---- section markers -------------------------------------------------------------------------------------------
+
+    inline double snapMarker(double beat) { return std::max(0.0, std::round(beat * 4.0) / 4.0); }
+
+    // Adds a marker at `beat` (rounded to a quarter). A marker already there is renamed. Returns its index, or -1 (limit reached).
+    inline int addMarker(Song& s, double beat, const std::string& name)
+    {
+        beat = snapMarker(beat);
+        for (size_t k = 0; k < s.markers.size(); ++k)
+            if (s.markers[k].beat == beat)
+            {
+                s.markers[k].name = name;
+                return (int) k;
+            }
+        if ((int) s.markers.size() >= maxMarkers)
+            return -1;
+        size_t at = 0;
+        while (at < s.markers.size() && s.markers[at].beat < beat)
+            ++at;
+        s.markers.insert(s.markers.begin() + (long) at, Marker { beat, name });
+        return (int) at;
+    }
+
+    inline bool renameMarker(Song& s, int i, const std::string& name)
+    {
+        if (i < 0 || i >= (int) s.markers.size() || s.markers[(size_t) i].name == name)
+            return false;
+        s.markers[(size_t) i].name = name;
+        return true;
+    }
+
+    inline bool deleteMarker(Song& s, int i)
+    {
+        if (i < 0 || i >= (int) s.markers.size())
+            return false;
+        s.markers.erase(s.markers.begin() + i);
+        return true;
+    }
+
+    // Moves a marker to `beat` (rounded to a quarter). Returns its new index, or -1 when nothing changed (another marker is there).
+    inline int moveMarker(Song& s, int i, double beat)
+    {
+        if (i < 0 || i >= (int) s.markers.size())
+            return -1;
+        beat = snapMarker(beat);
+        if (s.markers[(size_t) i].beat == beat)
+            return -1;
+        for (const auto& m : s.markers)
+            if (m.beat == beat)
+                return -1;
+        Marker m = s.markers[(size_t) i];
+        s.markers.erase(s.markers.begin() + i);
+        m.beat = beat;
+        size_t at = 0;
+        while (at < s.markers.size() && s.markers[at].beat < m.beat)
+            ++at;
+        s.markers.insert(s.markers.begin() + (long) at, std::move(m));
+        return (int) at;
+    }
+
+    // The section around `beat`: from the marker at or before it to the next marker (or the end of the last clip).
+    // Returns false when there is no marker before `beat` or the section is empty.
+    inline bool sectionAt(const Song& s, double beat, double& start, double& end, int* markerIndex = nullptr)
+    {
+        int found = -1;
+        for (size_t k = 0; k < s.markers.size(); ++k)
+            if (s.markers[k].beat <= beat + 1.0e-9)
+                found = (int) k;
+        if (found < 0)
+            return false;
+        start = s.markers[(size_t) found].beat;
+        if (found + 1 < (int) s.markers.size())
+            end = s.markers[(size_t) found + 1].beat;
+        else
+        {
+            end = start;
+            for (const auto& t : s.tracks)
+                for (const auto& c : t.clips)
+                    end = std::max(end, c.start + c.length);
+        }
+        if (markerIndex != nullptr)
+            *markerIndex = found;
+        return end - start >= 1.0;
+    }
+
+    // Cuts every clip that crosses `beat` in two (all lanes), so sections start and end on clip borders.
+    inline void splitAllAt(Track& tr, int trackIndexForResult, Song& s, double beat)
+    {
+        for (int i = 0; i < (int) tr.clips.size(); ++i)
+        {
+            const auto& c = tr.clips[(size_t) i];
+            if (beat > c.start + 1.0e-9 && beat < c.start + c.length - 1.0e-9)
+                splitClip(s, trackIndexForResult, i, beat);
+        }
+    }
+
+    // Repeats the section [start, end) `times` more times right after itself. Everything from `end` on (clips, volume lines,
+    // markers) moves right by the section length * times. Clips crossing the borders are cut first.
+    inline bool repeatSection(Song& s, double start, double end, int times)
+    {
+        start = snapMarker(start);
+        end = snapMarker(end);
+        const double len = end - start;
+        if (len < 1.0 || times < 1 || times > 16)
+            return false;
+        const double eps = 1.0e-9;
+        for (int t = 0; t < (int) s.tracks.size(); ++t)
+        {
+            splitAllAt(s.tracks[(size_t) t], t, s, start);
+            splitAllAt(s.tracks[(size_t) t], t, s, end);
+        }
+        for (auto& tr : s.tracks)
+        {
+            std::vector<Clip> copies;
+            for (auto& c : tr.clips)
+            {
+                if (c.start >= end - eps)
+                    c.start += len * times;
+                else if (c.start >= start - eps)
+                    for (int k = 1; k <= times; ++k)
+                    {
+                        Clip copy = c;
+                        copy.start += len * k;
+                        copies.push_back(std::move(copy));
+                    }
+            }
+            for (auto& c : copies)
+                tr.clips.push_back(std::move(c));
+
+            std::vector<AutoPoint> pts;
+            for (auto p : tr.volumeAuto)
+            {
+                if (p.beat >= end)
+                {
+                    p.beat += len * times;
+                    pts.push_back(p);
+                }
+                else
+                {
+                    pts.push_back(p);
+                    if (p.beat >= start)
+                        for (int k = 1; k <= times; ++k)
+                            pts.push_back({ p.beat + len * k, p.value });
+                }
+            }
+            std::stable_sort(pts.begin(), pts.end(), [](const AutoPoint& a, const AutoPoint& b) { return a.beat < b.beat; });
+            tr.volumeAuto = std::move(pts);
+            tidyTakes(tr);
+        }
+
+        std::vector<Marker> marks;
+        for (auto m : s.markers)
+        {
+            if (m.beat >= end)
+                m.beat += len * times;
+            else if (m.beat >= start)
+                for (int k = 1; k <= times; ++k)
+                    marks.push_back({ m.beat + len * k, m.name });
+            marks.push_back(m);
+        }
+        if ((int) marks.size() > maxMarkers)
+            marks.resize((size_t) maxMarkers);
+        std::stable_sort(marks.begin(), marks.end(), [](const Marker& a, const Marker& b) { return a.beat < b.beat; });
+        s.markers = std::move(marks);
         return true;
     }
 }

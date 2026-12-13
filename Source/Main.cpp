@@ -19,7 +19,10 @@ public:
             // the saved theme must be active before any component is created
             const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
             if (auto xml = juce::XmlDocument::parse(file))
+            {
                 Palette::setTheme(xml->getIntAttribute("theme", 0));
+                Palette::applyUiScale(juce::jlimit(70, 200, xml->getIntAttribute("uiPercent", 90)));
+            }
         }
         window = std::make_unique<MainWindow>(getApplicationName());
     }

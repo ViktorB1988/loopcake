@@ -166,7 +166,7 @@ void MainComponent::openProject()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, timeline.trackHeight })
         v << x << ",";
     return v;
 }
@@ -188,6 +188,7 @@ void MainComponent::loadSettings()
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
         if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
             setTheme(th);
+        timeline.setTrackHeight(xml->getIntAttribute("trackHeight", 64));
         updateQuantizeButton();
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
             toggleMixer();
@@ -218,6 +219,8 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("bottomHeight", bottomH);
     xml.setAttribute("theme", Palette::currentTheme);
+    xml.setAttribute("uiPercent", Palette::uiPercent);
+    xml.setAttribute("trackHeight", timeline.trackHeight);
     const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
     file.getParentDirectory().createDirectory();
     xml.writeTo(file);

@@ -1,6 +1,7 @@
 // The menu bar
 #include "MainComponent.h"
 #include "MainCommon.h"
+#include "../engine/SongEdit.h"
 
 juce::StringArray MainComponent::AppMenu::getMenuBarNames()
 {
@@ -46,6 +47,18 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(19, "Loop clip (drag its right edge to repeat)\tL", hasClip, hasClip && o.song.tracks[(size_t) o.timeline.selectedClipTrack].clips[(size_t) o.timeline.selectedClip].patternLength > 0.0);
             m.addItem(14, "Split clip at playhead\tS", hasClip);
             m.addItem(15, "Delete clip\tDel", hasClip);
+            m.addSeparator();
+            m.addItem(150, "Add section marker at playhead\tK");
+            {
+                double a = 0.0, b = 0.0;
+                const bool inSection = SongEdit::sectionAt(o.song, o.sequencer.getPositionBeats(), a, b);
+                juce::PopupMenu rep;
+                rep.addItem(151, "once more", inSection);
+                rep.addItem(152, "2 more times", inSection);
+                rep.addItem(153, "3 more times", inSection);
+                rep.addItem(154, "7 more times", inSection);
+                m.addSubMenu("Repeat section at playhead", rep, inSection);
+            }
             break;
         case 2:
             m.addItem(20, "Add track\tT");
@@ -106,6 +119,16 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                     themes.addItem(140 + k, Palette::themeName(k), true, Palette::currentTheme == k);
                 m.addSeparator();
                 m.addSubMenu("Theme", themes);
+                juce::PopupMenu sizes;
+                for (int k = 0; k < (int) std::size(Palette::uiPercents); ++k)
+                    sizes.addItem(160 + k, juce::String(Palette::uiPercents[k]) + " %", true, Palette::uiPercent == Palette::uiPercents[k]);
+                m.addSubMenu("Interface size", sizes);
+                juce::PopupMenu heights;
+                static const char* heightNames[] = { "Small", "Medium", "Large" };
+                static const int heightValues[] = { 48, 64, 92 };
+                for (int k = 0; k < 3; ++k)
+                    heights.addItem(170 + k, heightNames[k], true, o.timeline.trackHeight == heightValues[k]);
+                m.addSubMenu("Track height", heights);
             }
             break;
     }
@@ -121,6 +144,19 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         o.chordKeyMinor = id >= 112;
         o.updateChordScale();
         o.grabKeyboardFocus();
+        return;
+    }
+    if (id >= 170 && id < 173)
+    {
+        static const int heightValues[] = { 48, 64, 92 };
+        o.timeline.setTrackHeight(heightValues[id - 170]);
+        return;
+    }
+    if (id >= 160 && id < 160 + (int) std::size(Palette::uiPercents))
+    {
+        Palette::applyUiScale(Palette::uiPercents[id - 160]);
+        o.resized();
+        o.repaint();
         return;
     }
     if (id >= 140 && id < 140 + Palette::numThemes)
@@ -152,6 +188,11 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 18: o.pasteClip(); break;
         case 14: o.splitSelectedClip(); break;
         case 15: o.deleteSelectedClip(); break;
+        case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
+        case 151: o.repeatSectionAtPlayhead(1); break;
+        case 152: o.repeatSectionAtPlayhead(2); break;
+        case 153: o.repeatSectionAtPlayhead(3); break;
+        case 154: o.repeatSectionAtPlayhead(7); break;
         case 20: o.addTrack(); break;
         case 21: o.openInstrumentPicker(o.armedTrack); return;   // picker takes focus itself
         case 22: o.openEffectPicker(o.armedTrack); return;

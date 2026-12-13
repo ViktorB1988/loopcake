@@ -1,6 +1,6 @@
 #pragma once
 
-#include <juce_graphics/juce_graphics.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 
 // Loopcake colours: every track is a layer of the cake (own pastel colour), every note is a sprinkle
 // (colour follows the pitch).
@@ -27,6 +27,15 @@ namespace Palette
         return names[t < 0 || t >= numThemes ? 0 : t];
     }
     inline int currentTheme = -1;
+
+    // Size of the whole interface (text and layout). 90 % is the size the layout was designed at; other sizes scale it.
+    inline constexpr int uiPercents[] = { 80, 90, 100, 110, 125, 150 };
+    inline int uiPercent = 90;
+    inline void applyUiScale(int percent)
+    {
+        uiPercent = percent;
+        juce::Desktop::getInstance().setGlobalScaleFactor((float) percent / 90.0f);
+    }
 
     inline void setTheme(int t)
     {

@@ -18,6 +18,8 @@ public:
     std::function<void(int track, float volume)> onSetVolume;
     std::function<void(int track, float pan)> onSetPan;
     std::function<void(int track, bool mute)> onSetMute;
+    std::function<void(int track, bool solo)> onSetSolo;
+    bool soloed[maxTracks] = {};   // set by the owner
     std::function<void(int track)> onOpenEffects;
     std::function<void(float volume)> onSetMaster;
 
@@ -43,7 +45,7 @@ private:
         return juce::jlimit(minStripW, maxStripW, (getWidth() - 8 - maxStripW - 16) / n - gap);
     }
 
-    enum class Part { none, name, pan, fader, mute, fx };
+    enum class Part { none, name, pan, fader, mute, solo, fx };
     struct Hit { Part part = Part::none; int track = -1; };
 
     juce::Rectangle<int> strip(int t) const
@@ -62,7 +64,8 @@ private:
     }
     juce::Rectangle<int> faderRect(int t) const { auto a = faderArea(t); return { a.getX() + 18, a.getY(), 14, a.getHeight() }; }
     juce::Rectangle<int> meterRect(int t) const { auto a = faderArea(t); return { a.getRight() - 34, a.getY(), 10, a.getHeight() }; }
-    juce::Rectangle<int> muteRect(int t) const  { auto s = strip(t); return { s.getCentreX() - 22, s.getBottom() - 50, 44, 22 }; }
+    juce::Rectangle<int> muteRect(int t) const  { auto s = strip(t); return { s.getCentreX() - 23, s.getBottom() - 50, 22, 22 }; }
+    juce::Rectangle<int> soloRect(int t) const  { auto s = strip(t); return { s.getCentreX() + 1, s.getBottom() - 50, 22, 22 }; }
     juce::Rectangle<int> fxRect(int t) const    { auto s = strip(t); return { s.getCentreX() - 30, s.getBottom() - 24, 60, 18 }; }
 
     Hit hitTest(juce::Point<int>) const;

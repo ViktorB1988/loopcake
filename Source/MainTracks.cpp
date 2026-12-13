@@ -68,6 +68,7 @@ void MainComponent::setArmedTrack(int t)
     armedTrack = t;
     trackActive = true;   // choosing another track highlights it
     syncEngines();
+    timeline.ensureTrackVisible(t);
     showNotesForTrack(t);
 }
 
@@ -280,6 +281,7 @@ void MainComponent::addTrack()
     armedTrack = t;
     publishSong();
     syncEngines();
+    timeline.ensureTrackVisible(t);   // the new track is brought into view
 }
 
 void MainComponent::confirmDeleteTrack(int t)
@@ -323,4 +325,16 @@ void MainComponent::deleteTrack(int t)
         --armedTrack;
     publishSong();
     syncEngines();
+}
+
+// S button: soloed tracks are the only ones that play (a highlighted clip still plays alone).
+// Solo is a listening state, not part of the project.
+void MainComponent::setTrackSolo(int t, bool on)
+{
+    if (t < 0 || t >= (int) song.tracks.size() || t >= maxTracks)
+        return;
+    soloed[t] = on;
+    timeline.soloed[t] = mixer.soloed[t] = on;
+    timeline.repaint();
+    mixer.repaint();
 }

@@ -9,18 +9,23 @@
 
 namespace engine
 {
-    // Which clips are audible: highlighted clips play alone; else a highlighted track plays alone
+    // Which clips are audible: highlighted clips play alone; else the tracks soloed by the user; else the track being edited
     // (not while recording); else everything plays.
     struct PlaybackFilter
     {
         const std::vector<std::pair<int, int>>* soloClips = nullptr;   // (track, clip); empty or null = no clip solo
         int soloTrack = -1;                                            // >= 0: only this track
         bool recording = false;
+        unsigned soloMask = 0;                                         // bit n: track n is soloed by the user (any bit set: only those tracks play)
 
         bool allows(int track, int clip) const
         {
             if (soloClips == nullptr || soloClips->empty())
+            {
+                if (soloMask != 0)
+                    return track < 32 && ((soloMask >> track) & 1u) != 0;
                 return soloTrack < 0 || recording || track == soloTrack;
+            }
             for (const auto& p : *soloClips)
                 if (p.first == track && p.second == clip)
                     return true;

@@ -37,7 +37,8 @@ export const newTrack = (name = 'Track 1') => ({
   effects: [], clips: [], volumeAuto: [], arp: { on: false, pattern: 0, rate: 2, octaves: 1, gate: f(0.6) },
   collapsed: false, colour: -1, env: newEnv(), envStash: [],
 });
-export const newSong = () => ({ bpm: 120, master: 1, tracks: [newTrack()] });
+export const MAX_MARKERS = 64;
+export const newSong = () => ({ bpm: 120, master: 1, tracks: [newTrack()], markers: [] });
 
 // ---- clips and lanes (Song.h) -----------------------------------------------------------------------------------
 
@@ -150,7 +151,7 @@ const fileInstrumentName = (i) => INSTRUMENTS[i] ?? 'synth';
 // Accepts the parsed JSON of a .dawproj; returns a song, or null when it is not a project.
 export function parseProject(root) {
   if (!root || typeof root !== 'object' || Array.isArray(root) || !('tracks' in root)) return null;
-  const song = { bpm: num(root.bpm, 0) > 0 ? clamp(root.bpm, 40, 240) : 120, master: 1, tracks: [] };
+  const song = { bpm: num(root.bpm, 0) > 0 ? clamp(root.bpm, 40, 240) : 120, master: 1, tracks: [], markers: [] };
   if ('master' in root) song.master = f(clamp(num(root.master, 1), 0, 1));
   const legacyCutoff = unit(root.cutoff, 0.65), legacyRes = unit(root.resonance, 0.1);   // version 1: one filter for the whole song
   const readEnv = (e) => ({ custom: true, attack: f(clamp(num(e.a, 0.01), 0.001, 8)), decay: f(clamp(num(e.d, 0.2), 0.001, 8)),
@@ -210,6 +211,10 @@ export function parseProject(root) {
     song.tracks.push(tr);
   }
   if (song.tracks.length === 0) song.tracks.push(newTrack());
+  if (Array.isArray(root.markers))
+    for (const mv of root.markers)
+      if (song.markers.length < MAX_MARKERS && Array.isArray(mv) && mv.length >= 2) song.markers.push({ beat: Math.max(0, num(mv[0], 0)), name: str(mv[1]) });
+  song.markers.sort((a, b) => a.beat - b.beat);   // stable
   return song;
 }
 
@@ -244,6 +249,7 @@ export function projectToObject(song) {
       });
       return o;
     }),
+    ...(song.markers.length ? { markers: song.markers.map((m) => [m.beat, m.name]) } : {}),
   };
 }
 
@@ -259,10 +265,11 @@ const validClip = (s, t, i) => validTrack(s, t) && Number.isInteger(i) && i >= 0
 const done = (song, track = -1, clip = -1) => ({ song, track, clip });
 const edit = (song, fn) => { const s = structuredClone(song); const r = fn(s); return r ? (r === true ? done(s) : r) : null; };
 
-export const moveClip = (song, from, clip, to, newStart) => !validClip(song, from, clip) || !validTrack(song, to) ? null : edit(song, (s) => {
+export const moveClip = (song, from, clip, to, newStart, lane = -1) => !validClip(song, from, clip) || !validTrack(song, to) ? null : edit(song, (s) => {
   const [moved] = s.tracks[from].clips.splice(clip, 1);
   const target = s.tracks[to].clips;
-  if (from !== to) moved.lane = 0;
+  if (lane >= 0) moved.lane = lane;
+  else if (from !== to) moved.lane = 0;
   moved.start = freeClipStart(target, Math.max(0, newStart), moved.length, -1, false, moved.lane);
   target.push(moved);
   return done(s, to, target.length - 1);
@@ -321,12 +328,12 @@ export function clipAt(song, t, beat) {
 }
 
 // Splits a clip at `beat` (rounded to a quarter). A looped clip is baked first. The left half keeps the index, the right is appended.
-export const splitClip = (song, t, i, beat) => !validClip(song, t, i) ? null : edit(song, (s) => {
-  const clips = s.tracks[t].clips;
+// Cuts clips[i] at `beat` in place (see splitClip). Returns false when the cut is not inside the clip.
+function splitInPlace(clips, i, beat) {
   bakeLoop(clips[i]);
   const orig = clips[i];
   const cut = Math.round((beat - orig.start) * 4) / 4;
-  if (cut <= 0 || cut >= orig.length) return null;
+  if (cut <= 0 || cut >= orig.length) return false;
   const left = { start: orig.start, length: cut, loop: 0, lane: orig.lane, notes: [] };
   const right = { start: orig.start + cut, length: orig.length - cut, loop: 0, lane: orig.lane, notes: [] };
   for (const n of orig.notes) {
@@ -337,8 +344,9 @@ export const splitClip = (song, t, i, beat) => !validClip(song, t, i) ? null : e
   }
   clips[i] = left;
   clips.push(right);
-  return done(s, t, i);
-});
+  return true;
+}
+export const splitClip = (song, t, i, beat) => !validClip(song, t, i) ? null : edit(song, (s) => splitInPlace(s.tracks[t].clips, i, beat) ? done(s, t, i) : null);
 
 export const deleteClips = (song, sel) => !sel.some(([t, i]) => validClip(song, t, i)) ? null : edit(song, (s) => {
   const order = [...sel].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : b[1] - a[1]));   // highest clip numbers first
@@ -387,3 +395,94 @@ export class History {
   undo() { if (!this.past.length) return null; this.future.push(this.current); this.current = this.past.pop(); this.lastKey = null; return this.current; }
   redo() { if (!this.future.length) return null; this.past.push(this.current); this.current = this.future.pop(); this.lastKey = null; return this.current; }
 }
+
+// ---- section markers (SongEdit.h) -------------------------------------------------------------------------------
+
+export const snapMarker = (beat) => Math.max(0, Math.round(beat * 4) / 4);
+const insertMarker = (markers, m) => {
+  let at = 0;
+  while (at < markers.length && markers[at].beat < m.beat) ++at;
+  markers.splice(at, 0, m);
+  return at;
+};
+
+// Adds a marker at `beat` (rounded to a quarter); one already there is renamed. Result: { song, marker } or null (limit reached).
+export function addMarker(song, beat, name) {
+  beat = snapMarker(beat);
+  const s = structuredClone(song);
+  const k = s.markers.findIndex((m) => m.beat === beat);
+  if (k >= 0) { s.markers[k].name = name; return { song: s, marker: k }; }
+  if (s.markers.length >= MAX_MARKERS) return null;
+  return { song: s, marker: insertMarker(s.markers, { beat, name }) };
+}
+export const renameMarker = (song, i, name) => !(i >= 0 && i < song.markers.length) || song.markers[i].name === name ? null
+  : edit(song, (s) => { s.markers[i].name = name; return true; });
+export const deleteMarker = (song, i) => !(i >= 0 && i < song.markers.length) ? null : edit(song, (s) => { s.markers.splice(i, 1); return true; });
+// Moves a marker (rounded to a quarter). Result: { song, marker } or null (nothing changed / another marker is there).
+export function moveMarker(song, i, beat) {
+  if (!(i >= 0 && i < song.markers.length)) return null;
+  beat = snapMarker(beat);
+  if (song.markers.some((m) => m.beat === beat)) return null;
+  const s = structuredClone(song);
+  const [m] = s.markers.splice(i, 1);
+  m.beat = beat;
+  return { song: s, marker: insertMarker(s.markers, m) };
+}
+
+// The section around `beat`: from the marker at or before it to the next marker (or the end of the last clip). null if none.
+export function sectionAt(song, beat) {
+  let found = -1;
+  song.markers.forEach((m, k) => { if (m.beat <= beat + EPS) found = k; });
+  if (found < 0) return null;
+  const start = song.markers[found].beat;
+  let end = start;
+  if (found + 1 < song.markers.length) end = song.markers[found + 1].beat;
+  else for (const t of song.tracks) for (const c of t.clips) end = Math.max(end, c.start + c.length);
+  return end - start >= 1 ? { start, end, marker: found } : null;
+}
+
+// Repeats the section [start, end) `times` more times right after itself; everything from `end` on moves right.
+export const repeatSection = (song, start, end, times) => {
+  start = snapMarker(start); end = snapMarker(end);
+  const len = end - start;
+  if (len < 1 || !Number.isInteger(times) || times < 1 || times > 16) return null;
+  return edit(song, (s) => {
+    s.tracks.forEach((tr, t) => {
+      for (const beat of [start, end])
+        for (let i = 0; i < tr.clips.length; ++i) {
+          const c = tr.clips[i];
+          if (beat > c.start + EPS && beat < c.start + c.length - EPS) splitInPlace(tr.clips, i, beat);
+        }
+    });
+    for (const tr of s.tracks) {
+      const copies = [];
+      for (const c of tr.clips) {
+        if (c.start >= end - EPS) c.start += len * times;
+        else if (c.start >= start - EPS)
+          for (let k = 1; k <= times; ++k) copies.push({ ...structuredClone(c), start: c.start + len * k });
+      }
+      tr.clips.push(...copies);
+      const pts = [];
+      for (const p of tr.volumeAuto) {
+        if (p.beat >= end) pts.push({ beat: p.beat + len * times, value: p.value });
+        else {
+          pts.push(p);
+          if (p.beat >= start) for (let k = 1; k <= times; ++k) pts.push({ beat: p.beat + len * k, value: p.value });
+        }
+      }
+      tr.volumeAuto = pts.sort((a, b) => a.beat - b.beat);
+      tidyTakes(tr);
+    }
+    let marks = [];
+    for (const m of s.markers) {
+      if (m.beat >= end) marks.push({ beat: m.beat + len * times, name: m.name });
+      else {
+        if (m.beat >= start) for (let k = 1; k <= times; ++k) marks.push({ beat: m.beat + len * k, name: m.name });
+        marks.push(m);
+      }
+    }
+    if (marks.length > MAX_MARKERS) marks = marks.slice(0, MAX_MARKERS);
+    s.markers = marks.sort((a, b) => a.beat - b.beat);
+    return true;
+  });
+};

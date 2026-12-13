@@ -39,6 +39,7 @@ target_sources(CustomDAW PRIVATE
     Source/MainComponent.h
     Source/MainCommon.h
     Source/MainClips.cpp
+    Source/MainMarkers.cpp
     Source/MainEffects.cpp
     Source/MainExport.cpp
     Source/MainHistory.cpp

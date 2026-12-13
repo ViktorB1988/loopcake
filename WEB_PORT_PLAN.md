@@ -242,3 +242,7 @@ track was saved as "vst" but loaded back as a synth.
 **Desktop clean-up before the UI work (done):** `syncEngines` now uses `Core::applyTrackSettings` (the effects part stays in `syncEffects` because of VST handling);
 `Song.h`, `SongEdit.h`, `Music.h`, `DrumKit.h` live in `engine/`; `test_model.mjs` runs edit sequences through the desktop `SongEdit` (`SnapshotDump edit`)
 and the TS edits and compares the resulting projects. Golden render still 76/76 identical.
+
+## Section markers and repeat section
+
+`Song.markers` (`{beat, name}`, sorted, max 64) is saved in `.dawproj` as optional `"markers": [[beat, "name"]]`. A section runs from a marker to the next one (the last: to the end of the last clip). `SongEdit::repeatSection` / `repeatSection` in `web/model.mjs` (plus add/move/rename/delete marker) are cross-checked against the desktop in `web/test_model.mjs`. The engine ignores markers.

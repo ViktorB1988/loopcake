@@ -82,7 +82,7 @@ int main(int argc, char** argv)
             auto n = [&](size_t i) { return i < v.size() ? v[i] : 0.0; };
             bool ok = false;
             if (name == "split")          ok = (bool) SongEdit::splitClip(song, (int) n(0), (int) n(1), n(2));
-            else if (name == "move")      ok = (bool) SongEdit::moveClip(song, (int) n(0), (int) n(1), (int) n(2), n(3));
+            else if (name == "move")      ok = (bool) SongEdit::moveClip(song, (int) n(0), (int) n(1), (int) n(2), n(3), v.size() > 4 ? (int) n(4) : -1);
             else if (name == "moveby")    ok = SongEdit::moveClipsBy(song, { { (int) n(0), (int) n(1) } }, n(2));
             else if (name == "trim")      ok = SongEdit::trimClip(song, (int) n(0), (int) n(1), n(2), n(3));
             else if (name == "loop")      ok = SongEdit::toggleLoop(song, (int) n(0), (int) n(1));
@@ -91,6 +91,10 @@ int main(int argc, char** argv)
             else if (name == "transpose") ok = SongEdit::transposeTrack(song, (int) n(0), (int) n(1));
             else if (name == "addtrack")  ok = SongEdit::addTrack(song) >= 0;
             else if (name == "removetrack") ok = SongEdit::removeTrack(song, (int) n(0));
+            else if (name == "marker")      ok = SongEdit::addMarker(song, n(0), "Section " + std::to_string((int) n(0))) >= 0;
+            else if (name == "movemarker")  ok = SongEdit::moveMarker(song, (int) n(0), n(1)) >= 0;
+            else if (name == "delmarker")   ok = SongEdit::deleteMarker(song, (int) n(0));
+            else if (name == "repeat")      ok = SongEdit::repeatSection(song, n(0), n(1), (int) n(2));
             else if (name == "paste")
             {
                 if (SongEdit::validClip(song, (int) n(0), (int) n(1)))

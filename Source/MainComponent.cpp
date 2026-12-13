@@ -217,6 +217,11 @@ MainComponent::MainComponent()
         }
     };
     timeline.onAddTrack = [this] { addTrack(); };
+    timeline.onAddMarker = [this](double beat) { addMarkerAt(beat); };
+    timeline.onMoveMarker = [this](int i, double beat) { moveMarker(i, beat); };
+    timeline.onRenameMarker = [this](int i) { renameMarker(i); };
+    timeline.onDeleteMarker = [this](int i) { deleteMarker(i); };
+    timeline.onRepeatSection = [this](int i, int times) { repeatSectionOfMarker(i, times); };
     timeline.onSetFilter = [this](int t, int which, float value)
     {
         auto& tr = song.tracks[(size_t) t];
@@ -243,7 +248,7 @@ MainComponent::MainComponent()
     };
     timeline.onPickInstrument = [this](int t) { openInstrumentPicker(t); };
     timeline.onPickEffect = [this](int t) { showEffectsPopup(t); };
-    timeline.onMoveClip = [this](int from, int clip, int to, double start) { moveClip(from, clip, to, start); };
+    timeline.onMoveClip = [this](int from, int clip, int to, double start, int lane) { moveClip(from, clip, to, start, lane); };
     timeline.onRenameTrack = [this](int t, const juce::String& name)
     {
         if (t >= 0 && t < (int) song.tracks.size())
@@ -325,6 +330,8 @@ MainComponent::MainComponent()
     };
     timeline.onSetMaster = mixer.onSetMaster;
     mixer.onSetMute = timeline.onSetMute;
+    timeline.onSetSolo = [this](int t, bool on) { setTrackSolo(t, on); };
+    mixer.onSetSolo = timeline.onSetSolo;
     mixer.onSelectTrack = [this](int t) { setArmedTrack(t); };
     mixer.onOpenEffects = [this](int t)
     {
@@ -516,6 +523,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (c == '+')                                                         timeline.zoomBy(1.25);
     else if (c == '-')                                                         timeline.zoomBy(0.8);
     else if (c == '0')                                                         timeline.zoomBy(0.0);
+    else if (c == 'k' || c == 'K')                                             addMarkerAt(sequencer.getPositionBeats());
     else if (c == 'd' || c == 'D')                                             duplicateSelectedClip();
     else if (c == 's' || c == 'S')                                             splitSelectedClip();
     else if (k == juce::KeyPress::homeKey || k == juce::KeyPress::endKey)
@@ -563,7 +571,19 @@ void MainComponent::timerCallback()
     if (chordMode.load() && tick % 6 == 0)
         updateChordScale();
 
-    sequencer.setSoloTrack(trackActive ? armedTrack : -1);   // a highlighted track plays alone
+    if (song.tracks.size() != soloTrackCount)   // tracks were added or removed: the indices no longer mean the same tracks
+    {
+        soloTrackCount = song.tracks.size();
+        std::fill(std::begin(soloed), std::end(soloed), false);
+    }
+    unsigned soloMask = 0;
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        if (soloed[t]) soloMask |= 1u << t;
+        timeline.soloed[t] = mixer.soloed[t] = soloed[t];
+    }
+    sequencer.setSoloMask(soloMask);
+    sequencer.setSoloTrack(-1);   // highlighting a track or opening the piano roll never isolates it: only S buttons and highlighted clips do
 
     // Highlighted clips play alone; with nothing highlighted everything plays.
     {
@@ -588,26 +608,13 @@ void MainComponent::timerCallback()
         else
         {
             const double pos = sequencer.getPositionBeats();
-            double end = -1.0;
-            if (!lastSolo.empty())
-            {
-                for (const auto& p : lastSolo)
-                {
-                    const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
-                    end = juce::jmax(end, c.start + c.length);
-                }
-            }
-            else
-            {
-                for (int ti = 0; ti < (int) song.tracks.size(); ++ti)
-                    if (!song.tracks[(size_t) ti].mute && (!trackActive || ti == armedTrack))
-                        for (const auto& c : song.tracks[(size_t) ti].clips)
-                            end = juce::jmax(end, c.start + c.length);
-            }
-
+            const double end = playbackEnd();
             if (!wasPlayingForStop)
-                stopAtBeat = (end >= 0.0 && pos < end) ? 1.0 : -1.0;   // here: "armed" flag, 1 = may stop
-            if (stopAtBeat >= 0.0 && end >= 0.0 && pos >= end)
+                stopAtBeat = (end >= 0.0 && pos < end) ? 1.0 : -1.0;   // here: "armed" flag, 1 = started before the end
+
+            // Playback that started before the end stops there. Started behind the end (or jumped there) it only keeps running
+            // with the metronome on (practising along to the click); without it nothing is left to hear, so it stops.
+            if (end >= 0.0 && pos >= end && (stopAtBeat >= 0.0 || !sequencer.isMetronomeOn()))
             {
                 stopAtBeat = -1.0;
                 stopAll();

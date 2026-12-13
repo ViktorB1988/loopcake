@@ -233,6 +233,12 @@ int main()
         engine::PlaybackFilter f2 { nullptr, 1, false };                 // only track 1 plays
         CHECK(!f2.allows(0, 0) && f2.allows(1, 0));
         engine::PlaybackFilter f3 { nullptr, 1, true };                  // ... but everything plays while recording
+        engine::PlaybackFilter f4 { nullptr, -1, false, 0b101 };         // tracks 0 and 2 soloed by the user
+        CHECK(f4.allows(0, 0) && !f4.allows(1, 0) && f4.allows(2, 0));
+        engine::PlaybackFilter f5 { nullptr, 1, true, 0b100 };           // user solo also counts while recording
+        CHECK(!f5.allows(1, 0) && f5.allows(2, 0));
+        engine::PlaybackFilter f6 { &solo, -1, false, 0b100 };           // highlighted clips still win
+        CHECK(f6.allows(solo[0].first, solo[0].second));
         CHECK(f3.allows(0, 0));
 
         // Arpeggiator: pattern Up over a held chord, 1/16 steps (stepLen 250 samples at 1000 samples per beat)
@@ -380,6 +386,30 @@ int main()
         CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // unknown version
         bad = a; bad[3] = 1.0e9;
         CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // absurd track count
+    }
+    {   // section markers and repeat section
+        Song s = twoTracks();
+        s.tracks[0].clips = { mk(0, 8), mk(8, 8) };
+        s.tracks[0].clips[0].notes.push_back(note(0, 1, 60));
+        s.tracks[1].clips = { mk(4, 8) };   // crosses the section border at 8
+        s.tracks[0].volumeAuto = { { 2.0, 0.5f }, { 9.0, 1.0f } };
+        CHECK(SongEdit::addMarker(s, 8.1, "Verse") == 0 && s.markers[0].beat == 8.0);
+        CHECK(SongEdit::addMarker(s, 0, "Intro") == 0 && s.markers[1].name == "Verse");   // sorted
+        CHECK(SongEdit::addMarker(s, 8, "Chorus") == 1 && s.markers.size() == 2);          // same beat: renamed
+        double a = 0, b = 0;
+        CHECK(SongEdit::sectionAt(s, 3.0, a, b) && a == 0.0 && b == 8.0);
+        CHECK(SongEdit::sectionAt(s, 9.0, a, b) && a == 8.0 && b == 16.0);   // last section ends at the last clip
+        CHECK(SongEdit::repeatSection(s, 0, 8, 2));
+        CHECK(s.markers.size() == 4 && s.markers[1].beat == 8.0 && s.markers[1].name == "Intro" && s.markers[3].beat == 24.0 && s.markers[3].name == "Chorus");
+        CHECK(s.tracks[0].clips.size() == 4);                                  // two shifted, two copies
+        CHECK(s.tracks[0].clips[0].start == 0.0 && s.tracks[0].clips[1].start == 24.0 && s.tracks[0].clips[2].start == 8.0 && s.tracks[0].clips[3].start == 16.0);
+        CHECK(s.tracks[0].clips[2].notes.size() == 1);
+        CHECK(s.tracks[1].clips.size() == 4);                                  // the clip over the border was cut in two, inner half copied twice
+        CHECK(s.tracks[0].volumeAuto.size() == 4 && s.tracks[0].volumeAuto[3].beat == 25.0);
+        CHECK(!SongEdit::repeatSection(s, 0, 0.5, 1) && !SongEdit::repeatSection(s, 0, 8, 0));
+        CHECK(SongEdit::moveMarker(s, 0, 4.0) == 0 && s.markers[0].beat == 4.0);
+        CHECK(SongEdit::moveMarker(s, 0, 8.0) == -1);   // taken
+        CHECK(SongEdit::deleteMarker(s, 0) && s.markers.size() == 3);
     }
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;

@@ -27,11 +27,11 @@ void MainComponent::refreshRollIfShowing(int t, int clip)
         pianoRoll.setClip(t, clip);
 }
 
-void MainComponent::moveClip(int from, int clip, int to, double newStart)
+void MainComponent::moveClip(int from, int clip, int to, double newStart, int lane)
 {
     if (tracksLocked())
         return;
-    const auto r = SongEdit::moveClip(song, from, clip, to, newStart);
+    const auto r = SongEdit::moveClip(song, from, clip, to, newStart, lane);
     if (!r)
         return;
     timeline.extraSel.clear();   // clip numbers shift

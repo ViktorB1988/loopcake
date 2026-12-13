@@ -19,6 +19,20 @@ public:
     std::function<void()> onOpenClip;                  // double-click on a clip
     std::function<void(int track, int clip)> onSelect; // a track was armed and/or a clip selected (clip -1 = none)
     std::function<void(int track, bool mute)> onSetMute;
+    std::function<void(int track, bool solo)> onSetSolo;   // S button: only soloed tracks play
+    bool soloed[maxTracks] = {};   // set by the owner
+    bool anySolo() const { for (int t = 0; t < numTracks(); ++t) if (soloed[t]) return true; return false; }
+    // Does this clip sound? Highlighted clips play alone; else soloed tracks; else everything.
+    bool clipSounds(int t, int i) const
+    {
+        if (selectedClip >= 0) return isSelected(t, i);
+        return trackSounds(t);
+    }
+    bool trackSounds(int t) const
+    {
+        if (selectedClip >= 0) { for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size(); ++i) if (isSelected(t, i)) return true; return false; }
+        return !anySolo() || soloed[t];
+    }
     std::function<void(int track, float volume)> onSetVolume;
     std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
     std::function<void(std::vector<std::pair<int, int>> clips, double delta)> onMoveClips;   // several highlighted clips dragged sideways
@@ -32,11 +46,16 @@ public:
     std::function<void(int track)> onDeleteTrack;
     std::function<void(int track, int semitones)> onTransposeTrack;   // move all notes of the track (adjust key)
     std::function<void()> onAddTrack;
+    std::function<void(double beat)> onAddMarker;           // right-click on the ruler
+    std::function<void(int marker, double beat)> onMoveMarker;   // a marker flag was dragged
+    std::function<void(int marker)> onRenameMarker;
+    std::function<void(int marker)> onDeleteMarker;
+    std::function<void(int marker, int times)> onRepeatSection;   // repeat the section that starts at the marker
     std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
     std::function<void(int track)> onPickInstrument;
     std::function<void(int track)> onPickEffect;   // opens the add-effect dropdown
     std::function<void(int track, const juce::String& name)> onRenameTrack;
-    std::function<void(int fromTrack, int clip, int toTrack, double newStart)> onMoveClip;
+    std::function<void(int fromTrack, int clip, int toTrack, double newStart, int lane)> onMoveClip;   // lane: the take lane it was dropped on
     std::function<void(int track, int clip, double newStart, double newEnd)> onTrimClip;   // dragged a clip's left or right edge
 
     double heldSince[128] {}, heldStartBeat[128] {};
@@ -55,6 +74,18 @@ public:
             else
                 heldSince[p] = 0.0;
         }
+    }
+    int trackHeight = 64;   // height of a track lane in pixels (View > Track height)
+    void setTrackHeight(int h) { trackHeight = juce::jlimit(40, 140, h); clampScroll(); repaint(); }
+    void ensureTrackVisible(int t)   // scrolls just enough to bring a track fully into view
+    {
+        if (t < 0 || t >= numTracks()) return;
+        const int top = laneTop(t) + scrollY - rulerH, bottom = top + blockH(t);   // in scroll-free coordinates
+        const int viewH = getHeight() - rulerH;
+        if (top < scrollY) scrollY = top;
+        else if (bottom + 10 > scrollY + viewH) scrollY = bottom + 10 - viewH;
+        clampScroll();
+        repaint();
     }
     void deselectEverything();   // no clip and no track highlighted
     void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
@@ -125,11 +156,14 @@ private:
         TimelineComponent& owner;
     };
     void paintPlayhead(juce::Graphics&);
+    void paintRulerBand(juce::Graphics&);
+    void paintScrollBar(juce::Graphics&);
     void tickPlayhead();
     double playheadBeat() const;
     PlayheadOverlay overlay { *this };
     juce::VBlankAttachment vblank { &overlay, [this] { tickPlayhead(); } };
     int shownX = -1000, shownBottom = 0;
+    float pulse[maxTracks] = {};     // 0 .. 1: how strongly a track's background wave shows while it is audible (smoothed; drawn in the overlay)
     bool shownRec = false;
     juce::uint64 lastSoundSig = 0;
 
@@ -152,21 +186,15 @@ private:
         const int n = laneCountOf(song.tracks[(size_t) t]);
         return t == armedTrack && liveLane() > 0 ? juce::jmax(n, liveLane() + 1) : n;
     }
-    int laneH() const     // height of an expanded track's first lane: the rest of the space is shared between the tracks
-    {
-        int collapsed = 0, rows = 0;   // rows: every expanded track counts once per take lane
-        for (int i = 0; i < numTracks(); ++i)
-        {
-            if (isCollapsed(i)) ++collapsed;
-            else rows += laneCount(i);
-        }
-        return juce::jlimit(40, 92, (int) (0.5 * (getHeight() - rulerH - collapsed * collH) / juce::jmax(1, rows)));   // slim tracks
-    }
+    int laneH() const { return trackHeight; }   // height of an expanded track's first lane: fixed, the tracks scroll when they do not fit
     int laneHeight(int t) const { return isCollapsed(t) ? collH : laneH(); }          // first lane (with the header controls)
-    int blockH(int t) const { return laneHeight(t) * laneCount(t); }                 // every take lane is as high as the first
+    int autoRowH(int t) const { return t >= 0 && t < numTracks() && autoEdit[t] && !isCollapsed(t) ? 60 : 0; }   // the volume line has its own row under the take lanes
+    int blockH(int t) const { return laneHeight(t) * laneCount(t) + autoRowH(t); }   // every take lane is as high as the first
+    int autoRowTop(int t) const { return laneTop(t) + laneHeight(t) * laneCount(t); }
+    bool inAutoRow(int t, int y) const { return autoRowH(t) > 0 && y >= autoRowTop(t) && y < autoRowTop(t) + autoRowH(t); }
     int laneTop(int t) const
     {
-        int y = rulerH;
+        int y = rulerH - scrollY;
         for (int i = 0; i < t; ++i)
             y += blockH(i);
         return y;
@@ -181,7 +209,7 @@ private:
     {
         if (y < rulerH)
             return -1;
-        int top = rulerH;
+        int top = rulerH - scrollY;
         for (int i = 0; i < numTracks(); ++i)
         {
             top += blockH(i);
@@ -192,11 +220,11 @@ private:
     }
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + 4, 16, 16 }; }
 
-    juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + 4, headerW - 104, 18 }; }
-    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 82, laneTop(t) + 3, 28, 16 }; }   // opens the arpeggiator popup
-    juce::Rectangle<int> autoRect(int t) const       { return { headerW - 52, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
-    float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneHeight(t) - 14); return bot - v * (bot - top); }
-    float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + laneHeight(t) - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
+    juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + 4, headerW - 114, 18 }; }
+    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 100, laneTop(t) + 3, 28, 16 }; }   // opens the arpeggiator popup
+    juce::Rectangle<int> autoRect(int t) const       { return { headerW - 70, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
+    float autoY(int t, float v) const { const float top = (float) autoRowTop(t) + 10.0f, bot = (float) (autoRowTop(t) + autoRowH(t) - 10); return bot - v * (bot - top); }
+    float autoValueAt(int t, float y) const { const float top = (float) autoRowTop(t) + 10.0f, bot = (float) (autoRowTop(t) + autoRowH(t) - 10); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
     bool toggleOnUp = false;
     bool dragGroup = false, groupMoving = false;   // several highlighted clips are being dragged
     double groupGrab = 0.0, groupDelta = 0.0;
@@ -206,6 +234,7 @@ private:
     juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 98, 14 }; }
     juce::Rectangle<int> envRect(int t) const        { return { headerW - 84, laneTop(t) + 21, 36, 14 }; }   // opens the envelope popup
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
+    juce::Rectangle<int> soloRect(int t) const       { return { headerW - 50, laneTop(t) + 3, 18, 16 }; }
     juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 3, 22, 16 }; }
     juce::Rectangle<int> volumeRect(int t) const     { return { 8, laneTop(t) + juce::jmin(38, laneHeight(t) - 14), 62, 8 }; }
     juce::Rectangle<int> panRect(int t) const        { return { 78, laneTop(t) + juce::jmin(38, laneHeight(t) - 14), headerW - 86, 8 }; }
@@ -223,6 +252,10 @@ private:
     void seekTo(float x, double grid = 1.0);
     bool nearPlayhead(int x, int y) const;
     bool draggingHead = false;
+    int markerDrag = -1;            // marker flag being dragged
+    double markerDragBeat = 0.0;
+    juce::Rectangle<int> markerRect(int i, double beat) const;
+    int markerAt(int x, int y) const;
 
     void beginRename(int t);
     void commitRename();
@@ -230,6 +263,10 @@ private:
     const Song& song;
     Sequencer& sequencer;
     double viewStart = 0.0;
+    int scrollY = 0;   // pixels the tracks are scrolled up (the ruler stays where it is)
+    int contentHeight() const { int h = 0; for (int i = 0; i < numTracks(); ++i) h += blockH(i); return h; }
+    int maxScrollY() const { return juce::jmax(0, contentHeight() + 10 - (getHeight() - rulerH)); }
+    void clampScroll() { scrollY = juce::jlimit(0, maxScrollY(), scrollY); }
     float shownBase = 48.0f, shownSpan = 36.0f;   // eased pitch range of the lanes
     double lastRangeMs = 0.0;
     bool shownInit = false;
@@ -246,6 +283,7 @@ private:
     int edgeAt(int x, int y, int& track, int& clip) const;   // 1 / 2 if (x,y) is on a clip's left / right edge
     int ghostTrack = 0;
     double ghostStart = 0.0;
+    int ghostLane = 0;
     juce::Point<int> downPos;
 
     juce::TextEditor nameEditor;

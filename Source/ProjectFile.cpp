@@ -126,6 +126,18 @@ namespace ProjectFile
             tracks.add(juce::var(t));
         }
         root->setProperty("tracks", juce::var(tracks));
+        if (!song.markers.empty())
+        {
+            juce::Array<juce::var> markers;
+            for (auto& m : song.markers)
+            {
+                juce::Array<juce::var> pair;
+                pair.add(m.beat);
+                pair.add(juce::String(m.name));
+                markers.add(juce::var(pair));
+            }
+            root->setProperty("markers", juce::var(markers));
+        }
         return juce::JSON::toString(juce::var(root));
     }
 
@@ -277,6 +289,13 @@ namespace ProjectFile
             }
         if (s.tracks.empty())
             s.tracks.resize(1);
+
+        if (auto* markers = root->getProperty("markers").getArray())
+            for (auto& mv : *markers)
+                if ((int) s.markers.size() < maxMarkers)
+                    if (auto* pair = mv.getArray(); pair != nullptr && pair->size() >= 2)
+                        s.markers.push_back({ juce::jmax(0.0, (double) (*pair)[0]), (*pair)[1].toString().toStdString() });
+        std::stable_sort(s.markers.begin(), s.markers.end(), [](const Marker& a, const Marker& b) { return a.beat < b.beat; });
 
         song = std::move(s);
         return true;
