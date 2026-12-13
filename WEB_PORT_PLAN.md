@@ -149,6 +149,13 @@ Out of scope for v1 (controller-centric desktop app). Do not break basic scrolli
 10. **Persistence/PWA/offline, settings, autosave, error banners, help/shortcut sheet.**
 11. **CI/CD to Pages, README, licence check, browser matrix (Chrome/Edge/Firefox), combined performance and polish pass before the first public release.**
 
+**Progress on step 2 (engine extraction):** the sequencing logic is already JUCE-free in `engine/` (scheduler with solo rules,
+arpeggiator, metronome/click, track gain and pan, stop fade, plain `MidiEvent`/`Rng`), and `Song.h`/`Music.h` no longer use JUCE.
+`tests/SongEditTest.cpp` compiles them with no JUCE at all. `tests/GoldenRender.cpp` (CMake target `GoldenRender`) renders 27 fixed
+scenarios through the real `Sequencer` and prints a hash per scenario; `tests/golden_baseline.txt` holds the reference. Still to do: the
+voice engines (`SynthEngine`, `PianoEngine`, `ToneEngine`, `DrumEngine`: `juce::Synthesiser`, `ADSR`, `dsp` filter), `Effects`
+(`dsp::Compressor`, `AudioBuffer`) and the buffer plumbing in `Sequencer` (`AudioBuffer`, `MidiBuffer`, VST hosting).
+
 Rough size for full parity: 14-20 weeks for a single developer (engine extraction 3-4, UI canvases 5-7, remainder 4-6, polish 2-3). The estimate is coarse; the spike and step 2 should refine it.
 
 ## 10. Testing

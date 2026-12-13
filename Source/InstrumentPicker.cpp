@@ -1,23 +1,24 @@
 #include "InstrumentPicker.h"
+#include "Palette.h"
 #include <algorithm>
 
 namespace
 {
-    const juce::Colour panel   { 0xff3a2c4a };
-    const juce::Colour edge    { 0xff6d5688 };
-    const juce::Colour text    { 0xfffbeef8 };
-    const juce::Colour dim     { 0xffb9a3c4 };
-    const juce::Colour hilite  { 0xff7a2f55 };
+    const juce::Colour panel   = Palette::panel;
+    const juce::Colour edge    = Palette::panelEdge;
+    const juce::Colour text    = Palette::text;
+    const juce::Colour dim     = Palette::dim;
+    const juce::Colour hilite  = Palette::highlight;
 }
 
 InstrumentPicker::InstrumentPicker()
 {
     setSize(380, 160);
 
-    editor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff2b1f38));
+    editor.setColour(juce::TextEditor::backgroundColourId, Palette::bg);
     editor.setColour(juce::TextEditor::textColourId, text);
     editor.setColour(juce::TextEditor::outlineColourId, edge);
-    editor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xffff85bd));
+    editor.setColour(juce::TextEditor::focusedOutlineColourId, Palette::accent);
     editor.setFont(juce::FontOptions(16.0f));
     editor.onTextChange = [this] { refilter(); };
     editor.onKey = [this](const juce::KeyPress& k)
@@ -220,7 +221,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
             continue;
         if (l.item < 0)
         {
-            g.setColour(juce::Colour(0xffff85bd));
+            g.setColour(Palette::accent);
             g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
             g.drawText(l.title.toUpperCase(), 16, y + 4, getWidth() - 32, 16, juce::Justification::left);
             continue;
@@ -240,9 +241,9 @@ void InstrumentPicker::paint(juce::Graphics& g)
         {
             const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(15.0f)), item.name);
             const juce::Rectangle<float> chip((float) r.getX() + 26.0f + nameW, (float) textY + 2.0f, 30.0f, 14.0f);
-            g.setColour(juce::Colour(0xffff85bd));
+            g.setColour(Palette::accent);
             g.fillRoundedRectangle(chip, 3.0f);
-            g.setColour(juce::Colour(0xff2b1f38));
+            g.setColour(Palette::bg);
             g.setFont(10.0f);
             g.drawText("ENV", chip, juce::Justification::centred);
         }

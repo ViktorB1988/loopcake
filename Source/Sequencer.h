@@ -11,6 +11,10 @@
 #include "ToneEngine.h"
 #include "Song.h"
 #include "SynthEngine.h"
+#include "../engine/Arpeggiator.h"
+#include "../engine/Metronome.h"
+#include "../engine/Mix.h"
+#include "../engine/Scheduler.h"
 
 // One recorded MIDI note event, stamped with its position in samples on the transport.
 struct RecEvent
@@ -100,6 +104,9 @@ public:
     bool isMetronomeOn() const { return metronome; }
 
     double getPositionBeats() const;
+    // Position for drawing: while playing it is advanced by the time since the last audio block, so the position line
+    // moves evenly instead of in block-sized steps.
+    double getSmoothPositionBeats() const;
     void setPositionBeats(double beats);
     double getSampleRate() const { return sampleRate; }
     void drainRecorded(std::vector<RecEvent>& dest);
@@ -125,6 +132,8 @@ private:
     std::atomic<int> armedTrack { 0 };
     std::atomic<bool> releaseAll { false };
     std::atomic<int> instrument[maxTracks] {};   // Instrument per track
+    std::atomic<juce::int64> blockPos { 0 };       // position at the start of the last audio block ...
+    std::atomic<double> blockStampMs { 0.0 };      // ... and when that block was rendered (for getSmoothPositionBeats)
     std::atomic<juce::int64> position { 0 };   // transport position in samples; may be negative (count-in)
     std::atomic<double> sampleRate { 44100.0 }, bpm { 120.0 };
 
@@ -144,30 +153,19 @@ private:
     // audio-thread-only state
     juce::MidiBuffer trackMidi[maxTracks];
 
-    // Per-track arpeggiator state (audio thread only).
-    struct ArpState
-    {
-        std::vector<std::pair<int, float>> held;   // notes held down, in the order they came
-        int stepIndex = 0;
-        std::vector<int> sounding;                 // notes currently held on by the arp (several in chord mode)
-        double gateOffAt = -1.0;                   // absolute sample position where the sounding note ends
-        bool wasOn = false;
-        juce::Random rng;
-    };
-    ArpState arpState[maxTracks];
-    juce::MidiBuffer arpOut;
+    // Per-track arpeggiator (audio thread only); the logic lives in engine/Arpeggiator.h.
+    engine::Arpeggiator arp[maxTracks];
+    std::vector<engine::MidiEvent> eventsIn, eventsOut, songEvents;   // scratch, reserved up front
     double freeClock = 0.0;                        // arp clock while the song is stopped
-    void processArp(int t, int n, const Arp& cfg, double clock, double stepLen, bool reset);
     juce::MidiBuffer emptyMidi;
     juce::AudioBuffer<float> scratch;
     bool wasPlaying = false;
-    int fadeLeft = 0, fadeTotal = 0;   // stop: short fade-out before everything is cut
+    engine::StopFade stopFade;   // stop: short fade-out before everything is cut
     void killVoices();
     std::atomic<bool> jumped { false };
     std::atomic<double> clickStep { 1.0 };
     std::atomic<int> soloTrackIdx { -1 };
     juce::SpinLock soloLock;
     std::shared_ptr<const std::vector<std::pair<int, int>>> soloSet;
-    int clickPos = -1;
-    double clickFreq = 1000.0;
+    engine::ClickGenerator click;
 };

@@ -3,6 +3,7 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Song.h"
+#include "Palette.h"
 
 // Envelope (ADSR) popup of one track: a draggable curve plus four sliders.
 class EnvPanel : public juce::Component
@@ -103,9 +104,9 @@ private:
         void paint(juce::Graphics& g) override
         {
             const auto b = box();
-            g.setColour(juce::Colour(0xff1f1629));
+            g.setColour(Palette::deep);
             g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
-            g.setColour(juce::Colour(0xff473659));
+            g.setColour(Palette::control);
             for (int i = 1; i < 4; ++i)
                 g.drawVerticalLine((int) (b.getX() + segW() * i), b.getY(), b.getBottom());
 
@@ -116,14 +117,14 @@ private:
             juce::Path fill(line);
             fill.lineTo(p4().x, b.getBottom());
             fill.closeSubPath();
-            g.setColour(juce::Colour(0xffff85bd).withAlpha(owner->env.custom ? 0.22f : 0.08f));
+            g.setColour(Palette::accent.withAlpha(owner->env.custom ? 0.22f : 0.08f));
             g.fillPath(fill);
-            g.setColour(juce::Colour(0xffff85bd).withAlpha(owner->env.custom ? 1.0f : 0.5f));
+            g.setColour(Palette::accent.withAlpha(owner->env.custom ? 1.0f : 0.5f));
             g.strokePath(line, juce::PathStrokeType(2.0f));
             for (auto p : { p1(), p2(), p4() })
                 g.fillEllipse(p.x - 5.0f, p.y - 5.0f, 10.0f, 10.0f);
 
-            g.setColour(juce::Colour(0xffb9a3c4));
+            g.setColour(Palette::dim);
             g.setFont(10.0f);
             const char* names[4] = { "A", "D", "S", "R" };
             for (int i = 0; i < 4; ++i)

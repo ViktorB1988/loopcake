@@ -3,17 +3,17 @@
 
 namespace
 {
-    const juce::Colour bg      { 0xff1f1629 };
-    const juce::Colour card    { 0xff30243f };
-    const juce::Colour armed   { 0xff40305a };
-    const juce::Colour edge    { 0xff5a4670 };
-    const juce::Colour text    { 0xfffbeef8 };
-    const juce::Colour dim     { 0xffb9a3c4 };
-    const juce::Colour control { 0xff473659 };
-    const juce::Colour accent  { 0xffff85bd };
-    const juce::Colour warn    { 0xffd9a43f };
-    const juce::Colour hot     { 0xffff6b6b };
-    const juce::Colour muted   { 0xffd9a43f };
+    const juce::Colour bg      = Palette::deep;
+    const juce::Colour card    = Palette::card;
+    const juce::Colour armed   = Palette::laneArmed;
+    const juce::Colour edge    = Palette::edge;
+    const juce::Colour text    = Palette::text;
+    const juce::Colour dim     = Palette::dim;
+    const juce::Colour control = Palette::control;
+    const juce::Colour accent  = Palette::accent;
+    const juce::Colour warn    = Palette::amber;
+    const juce::Colour hot     = Palette::alert;
+    const juce::Colour muted   = Palette::amber;
 }
 
 void MixerPanel::paint(juce::Graphics& g)

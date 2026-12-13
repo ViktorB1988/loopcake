@@ -1,0 +1,72 @@
+#pragma once
+
+#include "MidiEvent.h"
+#include "../Source/Song.h"
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace engine
+{
+    // Which clips are audible: highlighted clips play alone; else a highlighted track plays alone
+    // (not while recording); else everything plays.
+    struct PlaybackFilter
+    {
+        const std::vector<std::pair<int, int>>* soloClips = nullptr;   // (track, clip); empty or null = no clip solo
+        int soloTrack = -1;                                            // >= 0: only this track
+        bool recording = false;
+
+        bool allows(int track, int clip) const
+        {
+            if (soloClips == nullptr || soloClips->empty())
+                return soloTrack < 0 || recording || track == soloTrack;
+            for (const auto& p : *soloClips)
+                if (p.first == track && p.second == clip)
+                    return true;
+            return false;
+        }
+    };
+
+    // Appends the song's note events of one track that fall into the block [b0, b1) (in beats): all note-offs first,
+    // then all note-ons, so that back-to-back notes retrigger cleanly. `samplesPerBeat` places them inside the block of `n` samples.
+    // `restartInside`: playback just started or jumped, so notes already sounding at b0 are started right away.
+    inline void scheduleTrack(const Song& song, int track, const PlaybackFilter& filter, double b0, double b1, double samplesPerBeat,
+                              int n, bool restartInside, std::vector<MidiEvent>& out)
+    {
+        const auto& clips = song.tracks[(size_t) track].clips;
+        auto offsetOf = [&](double beat) { return std::clamp((int) ((beat - b0) * samplesPerBeat), 0, n - 1); };
+        auto relevant = [&](int ci, const Clip& clip)
+        {
+            return filter.allows(track, ci) && !(clip.start + clip.length < b0 || clip.start >= b1);
+        };
+
+        for (int ci = 0; ci < (int) clips.size(); ++ci)
+        {
+            const auto& clip = clips[(size_t) ci];
+            if (!relevant(ci, clip))
+                continue;
+            forEachClipNote(clip, [&](double start, double length, const Note& note)
+            {
+                const double end = start + length;
+                if (end >= b0 && end < b1)
+                    out.push_back(MidiEvent::noteOff(1, note.pitch, offsetOf(end)));
+            });
+        }
+
+        for (int ci = 0; ci < (int) clips.size(); ++ci)
+        {
+            const auto& clip = clips[(size_t) ci];
+            if (!relevant(ci, clip))
+                continue;
+            forEachClipNote(clip, [&](double start, double length, const Note& note)
+            {
+                const int velocity = std::clamp((int) std::lround(note.velocity * 127.0f), 0, 127);
+                if (start >= b0 && start < b1)
+                    out.push_back(MidiEvent::noteOn(1, note.pitch, velocity, offsetOf(start)));
+                else if (restartInside && start < b0 && start + length > b0)
+                    out.push_back(MidiEvent::noteOn(1, note.pitch, velocity, 0));   // playback starts inside this note
+            });
+        }
+    }
+}

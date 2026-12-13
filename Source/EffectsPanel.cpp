@@ -1,16 +1,17 @@
 #include "EffectsPanel.h"
+#include "Palette.h"
 #include "EffectInfo.h"
 
 namespace
 {
-    const juce::Colour bg     { 0xff2b1f38 };
-    const juce::Colour card   { 0xff30243f };
-    const juce::Colour edge   { 0xff5a4670 };
-    const juce::Colour text   { 0xfffbeef8 };
-    const juce::Colour dim    { 0xffb9a3c4 };
-    const juce::Colour trackCol { 0xff473659 };
-    const juce::Colour accent { 0xffff85bd };
-    const juce::Colour off    { 0xff8f7a9e };
+    const juce::Colour bg     = Palette::bg;
+    const juce::Colour card   = Palette::card;
+    const juce::Colour edge   = Palette::edge;
+    const juce::Colour text   = Palette::text;
+    const juce::Colour dim    = Palette::dim;
+    const juce::Colour trackCol = Palette::control;
+    const juce::Colour accent = Palette::accent;
+    const juce::Colour off    = Palette::faint;
 }
 
 void EffectsPanel::paint(juce::Graphics& g)

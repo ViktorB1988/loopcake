@@ -1,0 +1,178 @@
+// The menu bar
+#include "MainComponent.h"
+#include "MainCommon.h"
+
+juce::StringArray MainComponent::AppMenu::getMenuBarNames()
+{
+    return { "File", "Edit", "Track", "Transport", "View" };
+}
+
+juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::String&)
+{
+    juce::PopupMenu m;
+    auto& o = owner;
+    const bool hasClip = o.timeline.selectedClip >= 0;
+    switch (index)
+    {
+        case 0:
+            m.addItem(1, "New project\tCtrl+N");
+            m.addItem(2, "Open...\tCtrl+O");
+            m.addSeparator();
+            m.addItem(3, "Save\tCtrl+S");
+            m.addItem(4, "Save as...\tCtrl+Shift+S");
+            m.addSeparator();
+            m.addItem(8, "Audio settings...\tCtrl+,");
+            m.addItem(9, "MIDI input devices...");
+            m.addItem(51, "Scan for VST3 plugins (new ones)");
+            m.addItem(52, "Full rescan of VST3 plugins");
+            m.addItem(50, "MIDI learn...");
+            m.addItem(34, "Count-in before recording", true, o.countIn);
+            m.addSeparator();
+            m.addItem(6, "Export MIDI file...");
+            m.addItem(7, "Export WAV (audio)...");
+            m.addSeparator();
+            m.addItem(5, "Quit");
+            break;
+        case 1:
+            m.addItem(10, "Undo\tCtrl+Z", !o.undoStack.empty());
+            m.addItem(11, "Redo\tCtrl+Y", !o.redoStack.empty());
+            m.addSeparator();
+            m.addItem(16, "Cut clip\tCtrl+X", hasClip);
+            m.addItem(17, "Copy clip\tCtrl+C", hasClip);
+            m.addItem(18, "Paste clip at position line\tCtrl+V", o.haveClipboardClip);
+            m.addSeparator();
+            m.addItem(12, "Edit notes (piano roll)\tEnter", hasClip);
+            m.addItem(13, "Duplicate clip\tD", hasClip);
+            m.addItem(19, "Loop clip (drag its right edge to repeat)\tL", hasClip, hasClip && o.song.tracks[(size_t) o.timeline.selectedClipTrack].clips[(size_t) o.timeline.selectedClip].patternLength > 0.0);
+            m.addItem(14, "Split clip at playhead\tS", hasClip);
+            m.addItem(15, "Delete clip\tDel", hasClip);
+            break;
+        case 2:
+            m.addItem(20, "Add track\tT");
+            m.addItem(21, "Change instrument...\tI");
+            m.addItem(22, "Add effect...");
+            m.addItem(24, "Rename track\tF2");
+            m.addItem(25, "Open plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
+            m.addItem(23, "Next track\tTab");
+            m.addSeparator();
+            m.addItem(70, "Chord mode (one key plays a chord)\tH", true, o.chordMode.load());
+            {
+                juce::PopupMenu keys;
+                for (int mode = 0; mode < 2; ++mode)
+                {
+                    if (mode == 1) keys.addSeparator();
+                    for (int k = 0; k < 12; ++k)
+                        keys.addItem(100 + mode * 12 + k, juce::String(Music::keyName(k, mode == 1)), true,
+                                     o.chordKeyTonic == k && o.chordKeyMinor == (mode == 1));
+                }
+                m.addSubMenu("Chord key for empty tracks", keys);
+            }
+            break;
+        case 3:
+            m.addItem(30, "Play / stop\tSpace");
+            m.addItem(31, "Record\tR");
+            m.addItem(32, "Start of track\tHome");
+            m.addItem(35, "End of track\tEnd");
+            m.addItem(36, "Show position line\tJ");
+            m.addSeparator();
+            m.addItem(33, "Metronome click\tM", true, o.sequencer.isMetronomeOn());
+            {
+                juce::PopupMenu speed;
+                static const char* speedNames[] = { "Half speed (every 2 beats)", "Normal (every beat)", "Double (1/8 notes)", "Four times (1/16 notes)" };
+                static const double speedSteps[] = { 2.0, 1.0, 0.5, 0.25 };
+                for (int k = 0; k < 4; ++k)
+                    speed.addItem(80 + k, speedNames[k], true, o.sequencer.getClickStep() == speedSteps[k]);
+                m.addSubMenu("Metronome speed", speed);
+            }
+            m.addItem(37, "Quantize while recording", true, o.quantizeRec);
+            {
+                juce::PopupMenu grid;
+                static const char* gridNames[] = { "1/4 note", "1/8 note", "1/16 note", "1/32 note" };
+                for (int k = 0; k < 4; ++k)
+                    grid.addItem(60 + k, gridNames[k], true, o.quantizeIndex == k);
+                m.addSubMenu("Quantize grid", grid);
+            }
+            break;
+        case 4:
+            m.addItem(42, "Mixer\tX", true, o.mixerOpen);
+            m.addSeparator();
+            m.addItem(43, "Zoom in\t+", true, false);
+            m.addItem(44, "Zoom out\t-", true, false);
+            m.addItem(45, "Reset zoom\t0", true, false);
+            m.addItem(41, "Piano roll\tEnter", hasClip, o.pianoRollOpen);
+            break;
+    }
+    return m;
+}
+
+void MainComponent::AppMenu::menuItemSelected(int id, int)
+{
+    auto& o = owner;
+    if (id >= 100 && id < 124)
+    {
+        o.chordKeyTonic = (id - 100) % 12;
+        o.chordKeyMinor = id >= 112;
+        o.updateChordScale();
+        o.grabKeyboardFocus();
+        return;
+    }
+    switch (id)
+    {
+        case 1:  o.newProject(); break;
+        case 2:  o.openProject(); break;
+        case 3:  o.saveProject(false); break;
+        case 4:  o.saveProject(true); break;
+        case 5:  o.requestQuit(); break;
+        case 6:  o.exportMidi(); break;
+        case 8:  o.openAudioSettings(); return;
+        case 9:  o.openMidiSettings(); return;
+        case 51: o.scanPlugins(false); return;
+        case 52: o.scanPlugins(true); return;
+        case 50: o.openMidiLearn(); return;
+        case 7:  o.exportWav(); break;
+        case 10: o.undo(); break;
+        case 11: o.redo(); break;
+        case 12: case 41: o.openPianoRoll(); break;
+        case 13: o.duplicateSelectedClip(); break;
+        case 19: o.toggleLoopSelectedClip(); break;
+        case 16: o.cutSelectedClip(); break;
+        case 17: o.copySelectedClip(); break;
+        case 18: o.pasteClip(); break;
+        case 14: o.splitSelectedClip(); break;
+        case 15: o.deleteSelectedClip(); break;
+        case 20: o.addTrack(); break;
+        case 21: o.openInstrumentPicker(o.armedTrack); return;   // picker takes focus itself
+        case 22: o.openEffectPicker(o.armedTrack); return;
+        case 24: o.timeline.startRename(o.armedTrack); return;
+        case 25: o.openInstrumentPluginWindow(o.armedTrack); return;
+        case 23: o.setArmedTrack((o.armedTrack + 1) % (int) o.song.tracks.size()); break;
+        case 30: o.togglePlay(); break;
+        case 31: o.toggleRecord(); break;
+        case 32: case 35:
+        {
+            double first = 0.0, last = 0.0; bool any = false;
+            for (const auto& cl : o.song.tracks[(size_t) o.armedTrack].clips)
+            { first = any ? juce::jmin(first, cl.start) : cl.start; last = juce::jmax(last, cl.start + cl.length); any = true; }
+            o.seek(id == 32 ? first : last);
+            o.timeline.scrollToPlayhead();
+            break;
+        }
+        case 36: o.timeline.scrollToPlayhead(); break;
+        case 33: o.sequencer.setMetronome(!o.sequencer.isMetronomeOn()); break;
+        case 34: o.countIn = !o.countIn; break;
+        case 37: o.quantizeRec = !o.quantizeRec; o.updateQuantizeButton(); break;
+        case 80: case 81: case 82: case 83:
+        {
+            static const double speedSteps[] = { 2.0, 1.0, 0.5, 0.25 };
+            o.sequencer.setClickStep(speedSteps[id - 80]);
+            break;
+        }
+        case 60: case 61: case 62: case 63: o.quantizeIndex = id - 60; o.quantizeRec = true; o.updateQuantizeButton(); break;
+        case 70: o.toggleChordMode(); break;
+        case 42: o.toggleMixer(); break;
+        case 43: o.timeline.zoomBy(1.25); break;
+        case 44: o.timeline.zoomBy(0.8); break;
+        case 45: o.timeline.zoomBy(0.0); break;
+    }
+    o.grabKeyboardFocus();
+}

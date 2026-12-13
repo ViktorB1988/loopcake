@@ -99,6 +99,7 @@ private:
     Clip clipboardClip;
     bool haveClipboardClip = false;
     void splitSelectedClip();
+    void refreshRollIfShowing(int t, int clip);   // reload the roll if it shows this clip
 
     // Undo / redo (whole-song snapshots; mixer settings like level, mute and filter are not undone)
     void undo();

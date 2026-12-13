@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Palette.h"
 
 // Flat, borderless look for the transport bar: icon buttons (component id "play" / "rec"),
 // plain buttons for the rest, and the tempo slider drawn as a big "130 BPM" number.
@@ -71,9 +72,9 @@ public:
     void drawAlertBox(juce::Graphics& g, juce::AlertWindow& a, const juce::Rectangle<int>& textArea, juce::TextLayout& layout) override
     {
         const auto bounds = a.getLocalBounds().toFloat();
-        g.setColour(juce::Colour(0xff2b1f38));
+        g.setColour(Palette::bg);
         g.fillRect(bounds);
-        g.setColour(juce::Colour(0xff473659));
+        g.setColour(Palette::control);
         g.drawRect(bounds, 1.0f);
 
         const auto type = a.getAlertType();
@@ -81,14 +82,14 @@ public:
         {
             const juce::String glyph = type == juce::MessageBoxIconType::WarningIcon ? "!" : type == juce::MessageBoxIconType::InfoIcon ? "i" : "?";
             const auto badge = juce::Rectangle<float>(32.0f, 32.0f).withPosition((float) textArea.getX() - 52.0f, (float) textArea.getY() + 2.0f);
-            g.setColour(juce::Colour(0xffff85bd).withAlpha(0.18f));
+            g.setColour(Palette::accent.withAlpha(0.18f));
             g.fillEllipse(badge);
-            g.setColour(juce::Colour(0xffff85bd));
+            g.setColour(Palette::accent);
             g.setFont(juce::Font(juce::FontOptions(19.0f, juce::Font::bold)));
             g.drawText(glyph, badge.toNearestInt(), juce::Justification::centred);
         }
 
-        g.setColour(juce::Colour(0xfffbeef8));
+        g.setColour(Palette::text);
         layout.draw(g, textArea.toFloat());
     }
 
@@ -115,10 +116,10 @@ public:
         }
         const auto alpha = s.isEnabled() ? 1.0f : 0.5f;
         auto r = s.getLocalBounds();
-        g.setColour(juce::Colour(0xfffbeef8).withAlpha(alpha));
+        g.setColour(Palette::text.withAlpha(alpha));
         g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
         g.drawText(juce::String((int) s.getValue()), r.removeFromLeft(r.getWidth() - 40), juce::Justification::centredRight);
-        g.setColour(juce::Colour(0xffb9a3c4).withAlpha(alpha));
+        g.setColour(Palette::dim.withAlpha(alpha));
         g.setFont(11.0f);
         g.drawText("BPM", r.withTrimmedLeft(4), juce::Justification::centredLeft);
     }

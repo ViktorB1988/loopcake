@@ -1,0 +1,342 @@
+// Tracks: arming, instruments, picker, add / delete, syncing track settings to the engines, piano roll open / close
+#include "MainComponent.h"
+#include "MainCommon.h"
+#include "SongEdit.h"
+
+void MainComponent::scanPlugins(bool full)
+{
+    if (pluginHost.isScanning())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "VST3 scan", "A scan is already running. You will be told when it is finished.");
+        return;
+    }
+    manualScan = true;
+    pluginHost.startScan(full);
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "VST3 scan",
+                                           juce::String(full ? "Full rescan: every plugin is checked again. " : "")
+                                           + "Scanning the VST3 folders in the background. You can keep working; a message appears when it is done.");
+}
+
+void MainComponent::openPianoRoll()
+{
+    int t = timeline.selectedClipTrack, i = timeline.selectedClip;
+    if (t < 0 || t >= (int) song.tracks.size() || i < 0 || i >= (int) song.tracks[(size_t) t].clips.size())
+    {
+        // Only a track is selected: open the notes of its clip under (or next to) the position line.
+        t = armedTrack;
+        i = defaultClipFor(t);
+        if (i < 0)
+            return;
+    }
+    pianoRoll.setClip(t, i);
+    fxOpen = false;                 // one panel at a time: the tabs switch between them
+    fxPanel.setVisible(false);
+    mixerOpen = false;
+    mixer.setVisible(false);
+    pianoRollOpen = true;
+    pianoRoll.setVisible(true);
+    resized();
+}
+
+void MainComponent::closePianoRoll()
+{
+    pianoRollOpen = false;
+    pianoRoll.setVisible(false);
+    resized();
+}
+
+void MainComponent::syncEngines()
+{
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        auto& p = sequencer.synths[t].params;
+        const Track tr = t < (int) song.tracks.size() ? song.tracks[(size_t) t] : Track();
+        p.cutoff = tr.cutoff;
+        p.resonance = tr.resonance;
+        p.volume = tr.volume;
+        p.pan = tr.pan;
+        p.mute = tr.mute;
+        p.envCustom = tr.env.custom;
+        p.envA = tr.env.attack;
+        p.envD = tr.env.decay;
+        p.envS = tr.env.sustain;
+        p.envR = tr.env.release;
+        sequencer.setInstrument(t, tr.instrument);
+    }
+
+    if (armedTrack >= (int) song.tracks.size())
+        armedTrack = (int) song.tracks.size() - 1;
+    sequencer.masterVolume = song.masterVolume;
+    syncInstrumentPlugins();
+    timeline.armedTrack = trackActive ? armedTrack : -1;
+    fxPanel.track = armedTrack;
+    fxPanel.repaint();
+    mixer.armedTrack = trackActive ? armedTrack : -1;
+    mixer.repaint();
+    sequencer.setArmedTrack(trackActive ? armedTrack : -1);
+    syncEffects();
+}
+
+void MainComponent::setArmedTrack(int t)
+{
+    if (tracksLocked() || t < 0 || t >= (int) song.tracks.size() || t == armedTrack)
+        return;
+    armedTrack = t;
+    trackActive = true;   // choosing another track highlights it
+    syncEngines();
+    showNotesForTrack(t);
+}
+
+// The clip of a track that the Notes area shows when only the track is selected:
+// the one under the position line, else the next one after it, else the last one.
+int MainComponent::defaultClipFor(int t) const
+{
+    if (t < 0 || t >= (int) song.tracks.size())
+        return -1;
+    const auto& clips = song.tracks[(size_t) t].clips;
+    if (clips.empty())
+        return -1;
+    const double head = sequencer.getPositionBeats();
+    int best = -1;
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        const auto& c = clips[(size_t) i];
+        if (head >= c.start && head < c.start + c.length)
+            return i;
+        if (c.start >= head && (best < 0 || c.start < clips[(size_t) best].start))
+            best = i;
+    }
+    if (best >= 0)
+        return best;
+    best = 0;
+    for (int i = 1; i < (int) clips.size(); ++i)
+        if (clips[(size_t) i].start > clips[(size_t) best].start)
+            best = i;
+    return best;
+}
+
+void MainComponent::showNotesForTrack(int t)
+{
+    if (!pianoRollOpen || t < 0 || t >= (int) song.tracks.size())
+        return;
+    if (pianoRoll.getTrack() == t && pianoRoll.getClip() >= 0 && pianoRoll.getClip() < (int) song.tracks[(size_t) t].clips.size())
+        return;   // already showing a clip of this track
+    // Only the Notes area changes; the track stays "selected" (Del still means delete the track, not a clip).
+    pianoRoll.setClip(t, defaultClipFor(t));
+}
+
+void MainComponent::setTrackInstrument(int t, Instrument instrument)
+{
+    if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
+        return;
+    auto& tr = song.tracks[(size_t) t];
+    if (tr.instrument == instrument)
+        return;
+
+    // Every instrument keeps its own envelope: put the current custom one aside, bring back the new instrument's.
+    if (tr.env.custom)
+    {
+        bool found = false;
+        for (auto& [id, e] : tr.envStash)
+            if (id == (int) tr.instrument) { e = tr.env; found = true; }
+        if (!found)
+            tr.envStash.emplace_back((int) tr.instrument, tr.env);
+    }
+    tr.env = Env();
+    for (size_t k = 0; k < tr.envStash.size(); ++k)
+        if (tr.envStash[k].first == (int) instrument)
+        {
+            tr.env = tr.envStash[k].second;
+            tr.envStash.erase(tr.envStash.begin() + (long) k);
+            break;
+        }
+
+    tr.instrument = instrument;
+    // Sensible starting values for the new instrument.
+    switch (instrument)
+    {
+        case Instrument::synth: tr.cutoff = 0.65f; tr.resonance = 0.1f; break;   // filter cutoff / resonance
+        case Instrument::drums: tr.cutoff = 1.0f;  tr.resonance = 0.5f; break;   // tone open / normal decay
+        case Instrument::piano: tr.cutoff = 0.5f;  tr.resonance = 0.5f; break;   // tone / decay
+        case Instrument::vst:   break;
+        case Instrument::bass:    tr.cutoff = 0.45f; tr.resonance = 0.4f; break;   // tone / decay
+        case Instrument::organ:   tr.cutoff = 0.6f;  tr.resonance = 0.5f; break;
+        case Instrument::pluck:   tr.cutoff = 0.7f;  tr.resonance = 0.6f; break;
+        case Instrument::strings: tr.cutoff = 0.6f;  tr.resonance = 0.5f; break;
+        case Instrument::bell:    tr.cutoff = 0.5f;  tr.resonance = 0.5f; break;
+        case Instrument::lead:    tr.cutoff = 0.7f;  tr.resonance = 0.3f; break;
+        case Instrument::subBass: case Instrument::acidBass: case Instrument::brass: case Instrument::sawLead:
+        case Instrument::chip:    case Instrument::warmPad:  case Instrument::vibes: case Instrument::marimba:
+        case Instrument::kalimba: case Instrument::harp:     case Instrument::flute:
+        case Instrument::drone:   case Instrument::glassPad: case Instrument::choirPad: case Instrument::shimmerPad:
+        case Instrument::darkPad: case Instrument::airPad:   case Instrument::bowed:    case Instrument::crystal:
+        case Instrument::acidSquare: case Instrument::acidLead: case Instrument::squelch: case Instrument::acidStab:
+        case Instrument::raveStab:   case Instrument::acidPluck:
+        case Instrument::aurora:     case Instrument::tapePad:  case Instrument::cathedral: case Instrument::frozen:
+        case Instrument::nebula:     case Instrument::musicBox: case Instrument::wind:      case Instrument::waves:
+            tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
+        case Instrument::whiteNoise: case Instrument::pinkNoise: case Instrument::brownNoise:
+        case Instrument::steam:      case Instrument::crackle:
+            tr.cutoff = 0.9f; tr.resonance = 0.5f; break;
+    }
+    syncEngines();
+    recordEdit();
+}
+
+void MainComponent::openInstrumentPicker(int t)
+{
+    if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
+        return;
+    setArmedTrack(t);
+
+    std::vector<InstrumentPicker::Item> items = {
+        { "Synth", "Subtractive: saw oscillator, low-pass filter", "synth subtractive saw filter", (int) Instrument::synth, "Classic" },
+        { "Piano", "Electric piano, FM style", "piano keys electric ep rhodes tine", (int) Instrument::piano, "Classic" },
+        { "Drum machine", "16 synthesized pads, notes C1 and up", "drum drums kit beat percussion kick snare", (int) Instrument::drums, "Classic" },
+        { "Organ", "Drawbar organ: sustained, no decay", "organ drawbar hammond church keys", (int) Instrument::organ, "Keys" },
+        { "Bass", "Punchy saw plus sub-octave, low-pass filtered", "bass sub low 808 bassline", (int) Instrument::bass, "Bass" },
+        { "Sub bass", "Pure low sine, very deep", "sub bass sine deep low 808", (int) Instrument::subBass, "Bass" },
+        { "Acid bass", "Resonant saw with a filter sweep on every note", "acid bass 303 resonant squelch sweep tb", (int) Instrument::acidBass, "Acid" },
+        { "Acid square", "Square wave 303 bass with a filter sweep", "acid square 303 bass resonant tb sweep", (int) Instrument::acidSquare, "Acid" },
+        { "Acid lead", "Higher, squelchy saw lead", "acid lead 303 squelch resonant melody", (int) Instrument::acidLead, "Acid" },
+        { "Squelch", "Extreme resonance and a fast filter zap", "squelch zap resonant acid scream", (int) Instrument::squelch, "Acid" },
+        { "Acid stab", "Short, snappy filtered chord stab", "acid stab chord short house", (int) Instrument::acidStab, "Acid" },
+        { "Rave stab", "Five detuned saws, short and bright", "rave stab supersaw hoover chord", (int) Instrument::raveStab, "Acid" },
+        { "Acid pluck", "Resonant saw pluck with a sweep", "acid pluck 303 short sweep", (int) Instrument::acidPluck, "Acid" },
+        { "Lead", "Square lead with pulse-width movement", "lead square pulse melody solo", (int) Instrument::lead, "Leads and winds" },
+        { "Saw lead", "Two detuned saws with vibrato", "saw lead supersaw detuned trance solo", (int) Instrument::sawLead, "Leads and winds" },
+        { "Chip lead", "25 % pulse wave, 8-bit game sound", "chip chiptune 8-bit game pulse square", (int) Instrument::chip, "Leads and winds" },
+        { "Brass", "Saw section whose filter opens after the attack", "brass trumpet horn section stab", (int) Instrument::brass, "Leads and winds" },
+        { "Flute", "Soft sine with breath noise and vibrato", "flute wind breath recorder woodwind", (int) Instrument::flute, "Leads and winds" },
+        { "Strings", "Warm detuned pad with a slow attack", "strings pad ensemble warm ambient orchestra", (int) Instrument::strings, "Pads and strings" },
+        { "Warm pad", "Slow, dark and wide pad", "pad warm ambient soft atmosphere", (int) Instrument::warmPad, "Pads and strings" },
+        { "Drone", "Deep, slowly breathing low drone", "drone ambient dark low sustain atmosphere", (int) Instrument::drone, "Ambient" },
+        { "Glass pad", "Pure, glassy pad with slow shimmer", "glass pad ambient pure crystal atmosphere", (int) Instrument::glassPad, "Ambient" },
+        { "Choir pad", "Soft, airy vocal-like pad", "choir pad voice vocal ambient aah", (int) Instrument::choirPad, "Ambient" },
+        { "Shimmer", "Octave and fifth partials that swell and fade", "shimmer ambient octave swell evolving", (int) Instrument::shimmerPad, "Ambient" },
+        { "Dark pad", "Heavy, muffled, very slow pad", "dark pad ambient heavy cinematic low", (int) Instrument::darkPad, "Ambient" },
+        { "Air pad", "Breathy pad with filtered noise", "air breath wind noise texture ambient", (int) Instrument::airPad, "Ambient" },
+        { "Bowed pad", "Slow bowed string swell", "bowed strings cello swell ambient", (int) Instrument::bowed, "Ambient" },
+        { "Crystal", "Slow FM bell pad that evolves", "crystal bell fm evolving ambient glass", (int) Instrument::crystal, "Ambient" },
+        { "Aurora", "Glowing partials that drift in and out", "aurora ambient shimmer glow evolving northern lights", (int) Instrument::aurora, "Ambient" },
+        { "Tape pad", "Warm pad with wobbling tape pitch", "tape pad lofi wobble warm vintage ambient", (int) Instrument::tapePad, "Ambient" },
+        { "Cathedral", "Huge, slow church organ", "cathedral organ church choir pipe ambient", (int) Instrument::cathedral, "Ambient" },
+        { "Frozen", "Icy detuned saws with a slowly moving filter", "frozen ice cold pad saw ambient evolving", (int) Instrument::frozen, "Ambient" },
+        { "Nebula", "Evolving FM cloud with a touch of noise", "nebula space cloud fm evolving ambient texture", (int) Instrument::nebula, "Ambient" },
+        { "Music box", "Tiny, delicate music box", "music box lullaby toy bell ambient", (int) Instrument::musicBox, "Ambient" },
+        { "White noise", "Steady white noise, tone sets the brightness", "white noise hiss static sound effect", (int) Instrument::whiteNoise, "Noise" },
+        { "Pink noise", "Softer noise with less treble", "pink noise rain soft hiss", (int) Instrument::pinkNoise, "Noise" },
+        { "Brown noise", "Deep rumbling noise", "brown noise red rumble low thunder", (int) Instrument::brownNoise, "Noise" },
+        { "Wind", "Noise that whistles around the played pitch", "wind whistle noise ambient air howl", (int) Instrument::wind, "Noise" },
+        { "Waves", "Swelling, rolling ocean noise", "waves ocean sea surf noise ambient", (int) Instrument::waves, "Noise" },
+        { "Steam", "Short hissing burst", "steam hiss burst noise snare riser", (int) Instrument::steam, "Noise" },
+        { "Crackle", "Sparse pops like vinyl or fire", "crackle vinyl fire pops dust noise", (int) Instrument::crackle, "Noise" },
+        { "Pluck", "Plucked string (Karplus-Strong)", "pluck guitar string acoustic karplus", (int) Instrument::pluck, "Plucked and mallets" },
+        { "Harp", "Bright, long ringing string", "harp string pluck ring", (int) Instrument::harp, "Plucked and mallets" },
+        { "Bell", "FM bell, rings and fades", "bell chime glockenspiel fm", (int) Instrument::bell, "Plucked and mallets" },
+        { "Vibraphone", "Soft mallet tone with tremolo", "vibraphone vibes mallet tremolo jazz", (int) Instrument::vibes, "Plucked and mallets" },
+        { "Marimba", "Short, woody mallet", "marimba xylophone mallet wood", (int) Instrument::marimba, "Plucked and mallets" },
+        { "Kalimba", "Plinky thumb piano", "kalimba thumb piano mbira pluck", (int) Instrument::kalimba, "Plucked and mallets" },
+    };
+    const auto vsts = pluginHost.instruments();
+    for (size_t k = 0; k < vsts.size(); ++k)
+        items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
+                          vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k, "VST3 plugins" });
+    {
+        // No subtitles in the overview; an "ENV" chip marks instruments for which this track has a custom envelope.
+        const auto& tr = song.tracks[(size_t) t];
+        for (auto& it : items)
+        {
+            it.detail = {};
+            if (it.id < 100)
+            {
+                bool custom = tr.instrument == (Instrument) it.id && tr.env.custom;
+                for (auto& [id, e] : tr.envStash)
+                    if (id == it.id) custom = true;
+                it.chipEnv = custom;
+            }
+        }
+    }
+    // Drop down directly beneath the track's instrument name.
+    const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
+    picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
+                              juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
+    pickerTrack = t;
+    picker.onHighlight = [this](int id)
+    {
+        // Playing a key while hovering an instrument sounds that instrument (audio only; the song is unchanged).
+        if (pickerTrack < 0 || pickerTrack >= (int) song.tracks.size())
+            return;
+        sequencer.setInstrument(pickerTrack, id >= 0 && id < 100 ? (Instrument) id : song.tracks[(size_t) pickerTrack].instrument);
+    };
+    picker.open(std::move(items), (int) song.tracks[(size_t) t].instrument,
+                [this, t, vsts](int id)
+                {
+                    if (id >= 100 && id - 100 < (int) vsts.size())
+                        setTrackVst(t, vsts[(size_t) (id - 100)]);
+                    else
+                        setTrackInstrument(t, (Instrument) id);
+                }, "Type to search instruments...");
+    pickerJustOpened = true;
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
+}
+
+void MainComponent::cycleArmedTrack()
+{
+    setArmedTrack((armedTrack + 1) % (int) song.tracks.size());
+}
+
+void MainComponent::addTrack()
+{
+    if (tracksLocked())
+        return;
+    const int t = SongEdit::addTrack(song);
+    if (t < 0)
+        return;
+    armedTrack = t;
+    publishSong();
+    syncEngines();
+}
+
+void MainComponent::confirmDeleteTrack(int t)
+{
+    if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
+        return;
+    if (song.tracks.size() <= 1)
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Delete track",
+                                               "A project needs at least one track, so the last track cannot be deleted. Add another track first (T).");
+        return;
+    }
+    const auto& tr = song.tracks[(size_t) t];
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, "Delete track",
+        "Do you want to delete \"" + juce::String(tr.name) + "\"" + (tr.clips.empty() ? juce::String() : " and its " + juce::String((int) tr.clips.size()) + " clip(s)")
+            + "?\nYou can undo this with Ctrl+Z.",
+        "Delete", "Cancel", this,
+        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), t](int result)
+        {
+            if (result == 1 && safe != nullptr)
+                safe->deleteTrack(t);
+        }));
+}
+
+void MainComponent::deleteTrack(int t)
+{
+    if (tracksLocked() || song.tracks.size() <= 1 || t < 0 || t >= (int) song.tracks.size())
+        return;
+    if (pianoRollOpen)
+        closePianoRoll();
+
+    captureVstStates();
+    closePluginWindows();
+    SongEdit::removeTrack(song, t);
+    for (int k = t; k < maxTracks; ++k)
+        loadedInstrId[k].clear();   // tracks after the deleted one move up: reload their plugins from the captured state
+    timeline.selectedClip = -1;
+    timeline.selectedClipTrack = 0;
+    if (armedTrack > t || armedTrack >= (int) song.tracks.size())
+        --armedTrack;
+    publishSong();
+    syncEngines();
+}

@@ -1,5 +1,6 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "MainComponent.h"
+#include "Palette.h"
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -32,7 +33,7 @@ private:
     {
     public:
         explicit MainWindow(const juce::String& name)
-            : DocumentWindow(name, juce::Colour(0xff2b1f38), DocumentWindow::allButtons)
+            : DocumentWindow(name, Palette::bg, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar(true);
             setContentOwned(new MainComponent(), true);

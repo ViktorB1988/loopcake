@@ -36,14 +36,14 @@ public:
             juce::Path slice;
             const float a0 = sweep * (float) b + gap, a1 = sweep * (float) (b + 1) - gap;
             slice.addPieSegment(area.withSizeKeepingCentre(radius * 2.0f, radius * 2.0f), a0, a1, 0.34f);
-            g.setColour(owner >= 0 ? Palette::trackColour(song.tracks[(size_t) owner].colour).withAlpha(0.85f) : juce::Colour(0xff473659));
+            g.setColour(owner >= 0 ? Palette::trackColour(song.tracks[(size_t) owner].colour).withAlpha(0.85f) : Palette::control);
             g.fillPath(slice);
         }
 
         // playhead
         const double beat = juce::jmax(0.0, sequencer.getPositionBeats());
         const float angle = (float) std::fmod(beat / 4.0 / bars, 1.0) * juce::MathConstants<float>::twoPi;
-        g.setColour(sequencer.isRecording() ? juce::Colour(0xffff6b6b) : juce::Colour(0xfffff0b8));
+        g.setColour(sequencer.isRecording() ? Palette::alert : Palette::playhead);
         g.drawLine(c.x + std::sin(angle) * radius * 0.30f, c.y - std::cos(angle) * radius * 0.30f,
                    c.x + std::sin(angle) * radius * 1.02f, c.y - std::cos(angle) * radius * 1.02f, 2.0f);
     }

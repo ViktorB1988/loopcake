@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(SongEditTest CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_executable(SongEditTest SongEditTest.cpp)
+target_include_directories(SongEditTest PRIVATE ../Source)

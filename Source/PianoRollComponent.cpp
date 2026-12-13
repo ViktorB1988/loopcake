@@ -4,23 +4,19 @@
 
 namespace
 {
-    const juce::Colour bg       { 0xff2b1f38 };
+    const juce::Colour bg       = Palette::bg;
     const juce::Colour rollBg   { 0xff1d1428 };   // darker than the timeline, so the editor reads as its own panel
     const juce::Colour rowWhite { 0xff271b34 };
     const juce::Colour rowBlack { 0xff1d1428 };
-    const juce::Colour text     { 0xfffbeef8 };
-    const juce::Colour dim      { 0xffb9a3c4 };
+    const juce::Colour text     = Palette::text;
+    const juce::Colour dim      = Palette::dim;
     const juce::Colour gridSub  { 0xff2f2340 };
-    const juce::Colour gridBeat { 0xff473659 };
+    const juce::Colour gridBeat = Palette::control;
     const juce::Colour gridBar  { 0xff6e5a82 };
-    const juce::Colour accent   { 0xffff85bd };
-    const juce::Colour play     { 0xfffff0b8 };
+    const juce::Colour accent   = Palette::accent;
+    const juce::Colour play     = Palette::playhead;
 
-    bool isBlackKey(int pitch)
-    {
-        const int pc = pitch % 12;
-        return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-    }
+    using Music::isBlackKey;
 }
 
 PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequencer(q)
@@ -28,7 +24,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     snapButton.setButtonText(juce::String("Snap ") + snapNames[snapIndex]);
     snapButton.setWantsKeyboardFocus(false);
     snapButton.setMouseClickGrabsKeyboardFocus(false);
-    snapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    snapButton.setColour(juce::TextButton::buttonColourId, Palette::control);
     snapButton.setColour(juce::TextButton::textColourOffId, text);
     snapButton.onClick = [this]
     {
@@ -40,7 +36,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     equalButton.setWantsKeyboardFocus(false);
     equalButton.setMouseClickGrabsKeyboardFocus(false);
-    equalButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    equalButton.setColour(juce::TextButton::buttonColourId, Palette::control);
     equalButton.setColour(juce::TextButton::textColourOffId, text);
     equalButton.setTooltip("Give the selected notes (or all) the length of the earliest one  [L]");
     equalButton.onClick = [this] { equalizeLengths(); };
@@ -48,7 +44,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     gapButton.setWantsKeyboardFocus(false);
     gapButton.setMouseClickGrabsKeyboardFocus(false);
-    gapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    gapButton.setColour(juce::TextButton::buttonColourId, Palette::control);
     gapButton.setColour(juce::TextButton::textColourOffId, text);
     gapButton.setTooltip("Same gap (one snap step) between all notes, keeping their lengths  [G]");
     gapButton.onClick = [this] { evenGaps(); };
@@ -56,7 +52,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     arpButton.setWantsKeyboardFocus(false);
     arpButton.setMouseClickGrabsKeyboardFocus(false);
-    arpButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff473659));
+    arpButton.setColour(juce::TextButton::buttonColourId, Palette::control);
     arpButton.setColour(juce::TextButton::buttonOnColourId, accent);
     arpButton.setColour(juce::TextButton::textColourOffId, text);
     arpButton.setColour(juce::TextButton::textColourOnId, bg);
@@ -77,7 +73,7 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     startTimerHz(20);   // watches the Alt key for the Ripple checkbox
     hScroll.addListener(this);
     hScroll.setAutoHide(false);
-    hScroll.setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff7a62a0));
+    hScroll.setColour(juce::ScrollBar::thumbColourId, Palette::gridBeat);
     addAndMakeVisible(hScroll);
 }
 
@@ -395,32 +391,11 @@ void PianoRollComponent::suitableChord()
     double weight[12] = {};
     for (auto& n : c->notes)
         weight[n.pitch % 12] += juce::jmax(0.1, n.length);
-    static const int major[7] = { 0, 2, 4, 5, 7, 9, 11 }, minor[7] = { 0, 2, 3, 5, 7, 8, 10 };
-    double best = -1.0;
-    bool inScale[12] = {};
-    for (int tonic = 0; tonic < 12; ++tonic)
-        for (int mode = 0; mode < 2; ++mode)
-        {
-            bool s[12] = {};
-            double score = 0.0;
-            for (int k = 0; k < 7; ++k)
-                s[(tonic + (mode == 0 ? major[k] : minor[k])) % 12] = true;
-            for (int pc = 0; pc < 12; ++pc)
-                if (s[pc]) score += weight[pc];
-            score += 0.2 * weight[tonic] + (mode == 1 ? 0.05 * weight[tonic] : 0.0);
-            if (score > best)
-            {
-                best = score;
-                for (int pc = 0; pc < 12; ++pc) inScale[pc] = s[pc];
-            }
-        }
-
-    auto next = [&](int from, int lo, int hi)   // first scale note above 'from' that is lo..hi semitones away
-    {
-        for (int d = lo; d <= hi; ++d)
-            if (inScale[(from + d) % 12]) return from + d;
-        return -1;
-    };
+    int tonic = 0;
+    bool isMinor = false;
+    Music::detectKey(weight, tonic, isMinor);
+    const int scale = Music::scaleMask(tonic, isMinor);
+    auto next = [&](int from, int lo, int hi) { return Music::nextScaleNote(scale, from, lo, hi); };   // first scale note lo..hi semitones above 'from'
 
     const std::vector<int> roots(selection.begin(), selection.end());
     std::set<int> added;

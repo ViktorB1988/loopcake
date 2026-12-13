@@ -55,10 +55,11 @@ public:
                 heldSince[p] = 0.0;
         }
     }
+    void deselectEverything();   // no clip and no track highlighted
     void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
 
     int armedTrack = 0;         // receives live MIDI and new recordings; -1 = no track is highlighted
-    bool lit(int t) const { return armedTrack < 0 || t == armedTrack; }   // drawn at full strength
+    bool lit(int t) const { return t == armedTrack; }   // the highlighted track is drawn at full strength; with no highlight all tracks look like "not highlighted"
     int selectedClipTrack = 0;  // track of the selected clip
     int editTrack = -1, editClip = -1;   // clip open in the piano roll: everything else is dimmed (-1 = none)
     int selectedClip = -1;      // -1 = none
@@ -103,6 +104,10 @@ public:
     }
 
     void paint(juce::Graphics&) override;
+    void resized() override;
+    // False while nothing visible in the lanes has changed since the last call (playing without a new note starting or ending),
+    // so that the lanes are not redrawn thirty times a second for nothing. The position line is drawn on its own (see PlayheadOverlay).
+    bool needsFullRepaint();
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -111,6 +116,22 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
+    // The position line lives in its own transparent layer: moving it repaints only a thin strip.
+    struct PlayheadOverlay : public juce::Component
+    {
+        explicit PlayheadOverlay(TimelineComponent& o) : owner(o) { setInterceptsMouseClicks(false, false); }
+        void paint(juce::Graphics& g) override { owner.paintPlayhead(g); }
+        TimelineComponent& owner;
+    };
+    void paintPlayhead(juce::Graphics&);
+    void tickPlayhead();
+    double playheadBeat() const;
+    PlayheadOverlay overlay { *this };
+    juce::VBlankAttachment vblank { &overlay, [this] { tickPlayhead(); } };
+    int shownX = -1000, shownBottom = 0;
+    bool shownRec = false;
+    juce::uint64 lastSoundSig = 0;
+
     static constexpr int headerW = 164, rulerH = 28;
     static constexpr double minViewStart = 0.0, minPpb = 2.0;
 

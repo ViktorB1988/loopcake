@@ -103,6 +103,17 @@ double Sequencer::getPositionBeats() const
     return (double) position.load() / samplesPerBeat();
 }
 
+double Sequencer::getSmoothPositionBeats() const
+{
+    if (!playing.load())
+        return getPositionBeats();
+    juce::int64 p;
+    double stamp;
+    do { stamp = blockStampMs.load(); p = blockPos.load(); } while (stamp != blockStampMs.load());
+    const double elapsedMs = juce::jlimit(0.0, 60.0, juce::Time::getMillisecondCounterHiRes() - stamp);
+    return ((double) p + elapsedMs * 0.001 * sampleRate.load()) / samplesPerBeat();
+}
+
 void Sequencer::setPositionBeats(double beats)
 {
     position = (juce::int64) std::llround(beats * samplesPerBeat());
@@ -133,120 +144,27 @@ void Sequencer::pushRecorded(juce::int64 samplePos, const juce::MidiMessage& m)
     }
 }
 
-void Sequencer::processArp(int t, int n, const Arp& cfg, double clock, double stepLen, bool reset)
+namespace
 {
-    auto& st = arpState[t];
-    auto& in = trackMidi[t];
-    arpOut.clear();
-
-    auto stopNote = [&](int at)
+    // Conversions between JUCE's MIDI buffer and the engine core's plain events.
+    void toEvents(const juce::MidiBuffer& buf, std::vector<engine::MidiEvent>& out)
     {
-        for (int p : st.sounding)
-            arpOut.addEvent(juce::MidiMessage::noteOff(1, p), at);
-        st.sounding.clear();
-        st.gateOffAt = -1.0;
-    };
-
-    if (reset)
-    {
-        st.held.clear();
-        st.sounding.clear();
-        st.stepIndex = 0;
-        st.gateOffAt = -1.0;
-    }
-
-    if (!cfg.on)   // switched off: let go of the last note and pass the notes through again
-    {
-        stopNote(0);
-        st.held.clear();
-        st.wasOn = false;
-        for (const auto meta : in)
-            arpOut.addEvent(meta.getMessage(), meta.samplePosition);
-        in.swapWith(arpOut);
-        return;
-    }
-    st.wasOn = true;
-
-    // All input events, in order.
-    std::vector<std::pair<int, juce::MidiMessage>> events;
-    for (const auto meta : in)
-        events.emplace_back(meta.samplePosition, meta.getMessage());
-    size_t next = 0;
-    auto applyUpTo = [&](int pos)
-    {
-        while (next < events.size() && events[next].first <= pos)
+        out.clear();
+        for (const auto meta : buf)
         {
-            const auto& m = events[next].second;
-            if (m.isNoteOn())
-            {
-                if (st.held.empty())
-                    st.stepIndex = 0;   // a new chord starts the pattern from the beginning
-                st.held.emplace_back(m.getNoteNumber(), m.getFloatVelocity());
-            }
-            else if (m.isNoteOff())
-            {
-                for (size_t i = 0; i < st.held.size(); ++i)
-                    if (st.held[i].first == m.getNoteNumber()) { st.held.erase(st.held.begin() + (long) i); break; }
-                if (st.held.empty())
-                    stopNote(events[next].first);
-            }
-            else if (m.isAllNotesOff() || m.isAllSoundOff())
-            {
-                st.held.clear();
-                stopNote(events[next].first);
-            }
-            else
-                arpOut.addEvent(m, events[next].first);   // pitch wheel, controllers ... pass through
-            ++next;
+            const int size = meta.numBytes;
+            if (size < 1 || size > 3)
+                continue;   // system messages are not for the arpeggiator
+            const auto* d = meta.data;
+            out.push_back({ meta.samplePosition, d[0], size > 1 ? d[1] : (juce::uint8) 0, size > 2 ? d[2] : (juce::uint8) 0 });
         }
-    };
-
-    auto gateEndsBefore = [&](int limit)   // the gate closes inside this block
-    {
-        if (!st.sounding.empty() && st.gateOffAt >= 0.0 && st.gateOffAt < clock + limit)
-            stopNote(juce::jmax(0, (int) (st.gateOffAt - clock)));
-    };
-
-    double k = std::ceil(clock / stepLen - 1.0e-9);
-    while (k * stepLen < clock + n)
-    {
-        const int sp = juce::jlimit(0, n - 1, (int) (k * stepLen - clock));
-        gateEndsBefore(sp);
-        applyUpTo(sp);
-        stopNote(sp);
-        if (!st.held.empty())
-        {
-            std::vector<int> pitches;
-            for (auto& h : st.held) pitches.push_back(h.first);
-            if (cfg.pattern != 4)
-                std::sort(pitches.begin(), pitches.end());
-            std::vector<int> seq;
-            for (int o = 0; o < cfg.octaves; ++o)
-                for (int p : pitches)
-                    if (p + 12 * o <= 127) seq.push_back(p + 12 * o);
-            const int size = (int) seq.size();
-            if (cfg.pattern == 9)   // chord: every note at once
-            {
-                for (int p : seq)
-                {
-                    arpOut.addEvent(juce::MidiMessage::noteOn(1, p, st.held.front().second), sp);
-                    st.sounding.push_back(p);
-                }
-            }
-            else
-            {
-                const int note = seq[(size_t) arpPick(cfg.pattern, st.stepIndex, size, st.rng)];
-                arpOut.addEvent(juce::MidiMessage::noteOn(1, note, st.held.front().second), sp);
-                st.sounding.push_back(note);
-            }
-            ++st.stepIndex;
-            st.gateOffAt = k * stepLen + stepLen * cfg.gate;
-        }
-        k += 1.0;
     }
-    gateEndsBefore(n);
-    applyUpTo(n);
-    in.swapWith(arpOut);
+
+    void addEvents(juce::MidiBuffer& buf, const std::vector<engine::MidiEvent>& events)
+    {
+        for (const auto& e : events)
+            buf.addEvent(juce::MidiMessage(e.status, e.data1, e.data2), e.pos);
+    }
 }
 
 void Sequencer::prepareToPlay(int, double sr)
@@ -276,6 +194,7 @@ void Sequencer::prepareToPlay(int, double sr)
     }
     pluginWork.setSize(8, PluginEffect::maxBlock);
     collector.reset(sr);
+    eventsIn.reserve(512); eventsOut.reserve(512); songEvents.reserve(4096);
 }
 
 void Sequencer::killVoices()
@@ -306,16 +225,16 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 
     const bool panic = releaseAll.exchange(false);
     bool vstOff = false;   // hosted plugins get all-notes-off when a stop begins and again when it ends
-    if (wasPlaying && !isPlaying && fadeLeft == 0)
+    if (wasPlaying && !isPlaying && !stopFade.active())
     {
         vstOff = true;
-        fadeLeft = fadeTotal = juce::jmax(1, (int) (0.06 * sr));   // stop: fade out over 60 ms, then cut the voices
+        stopFade.begin((int) (0.06 * sr));   // stop: fade out over 60 ms, then cut the voices
     }
-    if (fadeLeft > 0 && fadeLeft <= n)
+    if (stopFade.endsWithin(n))
         vstOff = true;
-    const bool silence = panic || (songChanged.exchange(false) && isPlaying) || (jumpedNow && isPlaying) || (justStarted && fadeLeft > 0);
+    const bool silence = panic || (songChanged.exchange(false) && isPlaying) || (jumpedNow && isPlaying) || (justStarted && stopFade.active());
     if (justStarted)
-        fadeLeft = 0;
+        stopFade.cancel();
     if (silence)
     {
         for (auto& syn : synths)
@@ -342,9 +261,7 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     if (armedTrack.load() >= 0)
         trackMidi[juce::jmin(armedTrack.load(), maxTracks - 1)].addEvents(live, 0, n, 0);
 
-    int triggers[8];
-    bool accents[8];
-    int numTriggers = 0;
+    engine::ClickTriggers clicks;
 
     if (isPlaying)
     {
@@ -352,8 +269,6 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         const juce::int64 pos = position.load();
         const double b0 = (double) pos / spb;
         const double b1 = (double) (pos + n) / spb;
-        auto offsetOf = [&](double beat) { return juce::jlimit(0, n - 1, (int) ((beat - b0) * spb)); };
-
         if (isRecording)
         {
             for (const auto meta : live)
@@ -369,78 +284,18 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             const juce::SpinLock::ScopedLockType sl(soloLock);
             solo = soloSet;
         }
-        auto inSolo = [&](int t, int ci)
-        {
-            if (solo == nullptr || solo->empty())
-                return soloTrackIdx.load() < 0 || isRecording || t == soloTrackIdx.load();   // a highlighted track plays alone (all play while recording)
-            for (const auto& p : *solo)
-                if (p.first == t && p.second == ci)
-                    return true;
-            return false;
-        };
+        const engine::PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording };   // highlighted clips / track play alone
 
         // Song playback: note-offs first so that back-to-back notes retrigger cleanly.
         for (int t = 0; t < numTracks; ++t)
-            for (int ci = 0; ci < (int) s->tracks[(size_t) t].clips.size(); ++ci)
-            {
-                const auto& clip = s->tracks[(size_t) t].clips[(size_t) ci];
-                if (!inSolo(t, ci) || clip.start + clip.length < b0 || clip.start >= b1)
-                    continue;   // selected clips play alone
-                forEachClipNote(clip, [&](double start, double length, const Note& note)
-                {
-                    const double end = start + length;
-                    if (end >= b0 && end < b1)
-                        trackMidi[t].addEvent(juce::MidiMessage::noteOff(1, note.pitch), offsetOf(end));
-                });
-            }
-
-        for (int t = 0; t < numTracks; ++t)
-            for (int ci = 0; ci < (int) s->tracks[(size_t) t].clips.size(); ++ci)
-            {
-                const auto& clip = s->tracks[(size_t) t].clips[(size_t) ci];
-                if (!inSolo(t, ci) || clip.start + clip.length < b0 || clip.start >= b1)
-                    continue;   // selected clips play alone
-                forEachClipNote(clip, [&](double start, double length, const Note& note)
-                {
-                    if (start >= b0 && start < b1)
-                        trackMidi[t].addEvent(juce::MidiMessage::noteOn(1, note.pitch, note.velocity), offsetOf(start));
-                    else if ((justStarted || jumpedNow) && start < b0 && start + length > b0)
-                        trackMidi[t].addEvent(juce::MidiMessage::noteOn(1, note.pitch, note.velocity), 0);   // playback starts inside this note
-                });
-            }
-
-        const double ciEnd = countInEnd.load();
-        const bool counting = b0 < ciEnd;
-        if (counting)
         {
-            // Three clicks leading up to the recording start, whether or not the metronome is on.
-            for (int k = 3; k >= 1 && numTriggers < 8; --k)
-            {
-                const double cb = ciEnd - k;
-                if (cb >= b0 && cb < b1)
-                {
-                    triggers[numTriggers] = offsetOf(cb);
-                    accents[numTriggers] = (k == 3);
-                    ++numTriggers;
-                }
-            }
+            songEvents.clear();
+            engine::scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, songEvents);
+            addEvents(trackMidi[t], songEvents);
         }
-        else if (ciEnd > -1.0e8)
-        {
+
+        if (engine::computeClicks(b0, b1, spb, n, countInEnd.load(), metronome.load(), clickStep.load(), clicks))
             countInEnd = -1.0e9;   // count-in is over
-        }
-
-        if (metronome.load() && !counting)
-        {
-            const double step = clickStep.load();
-            for (auto b = (juce::int64) std::ceil(b0 / step - 1.0e-9); (double) b * step < b1 && numTriggers < 8; ++b)
-            {
-                const double beat = (double) b * step;
-                triggers[numTriggers] = offsetOf(beat);
-                accents[numTriggers] = std::fmod(beat, 4.0) < 1.0e-6;   // first beat of the bar
-                ++numTriggers;
-            }
-        }
     }
 
     // Arpeggiators: turn the notes that arrive for a track into a stepped pattern before the instrument sees them.
@@ -450,8 +305,13 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         for (int t = 0; t < numTracks; ++t)
         {
             const auto& cfg = s->tracks[(size_t) t].arp;
-            if (cfg.on || arpState[t].wasOn)
-                processArp(t, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence);
+            if (cfg.on || arp[t].wasOn)
+            {
+                toEvents(trackMidi[t], eventsIn);
+                arp[t].process(eventsIn, eventsOut, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence);
+                trackMidi[t].clear();
+                addEvents(trackMidi[t], eventsOut);
+            }
         }
         if (!isPlaying)
             freeClock += n;
@@ -504,30 +364,21 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                 if (e != nullptr && !e->bypass.load())
                     e->process(scratch, s->bpm);
 
-        const float baseGain = synths[t].params.mute.load() ? 0.0f : synths[t].params.volume.load();
-        // Volume automation: the line's value at the start and end of this block, ramped across it.
-        float gain0 = baseGain, gain1 = baseGain;
-        if (t < numTracks && !s->tracks[(size_t) t].volumeAuto.empty())
-        {
-            const double spbA = 60.0 / s->bpm * sr;
-            const double a0 = (double) position.load() / spbA;
-            const double a1 = isPlaying ? (double) (position.load() + n) / spbA : a0;
-            gain0 = baseGain * autoVolumeAt(s->tracks[(size_t) t].volumeAuto, a0);
-            gain1 = baseGain * autoVolumeAt(s->tracks[(size_t) t].volumeAuto, a1);
-        }
-        const float gain = juce::jmax(gain0, gain1);
+        const auto g = engine::trackGain(t < numTracks ? &s->tracks[(size_t) t] : nullptr, synths[t].params.volume.load(), synths[t].params.mute.load(),
+                                         (double) position.load(), n, isPlaying, sr, s->bpm);
+        const float gain0 = g.start, gain1 = g.end;
         {
             float blockPeak = 0.0f;
             for (int c = 0; c < juce::jmin(2, outChannels); ++c)
                 blockPeak = juce::jmax(blockPeak, scratch.getMagnitude(c, 0, n));
-            blockPeak *= gain;
+            blockPeak *= g.loudest;
             float cur = trackPeak[t].load();
             while (blockPeak > cur && !trackPeak[t].compare_exchange_weak(cur, blockPeak)) {}
         }
         const float pan = synths[t].params.pan.load();   // balance: the centre stays at full level
         for (int c = 0; c < outChannels; ++c)
         {
-            const float side = c == 0 ? juce::jmin(1.0f, 1.0f - pan) : c == 1 ? juce::jmin(1.0f, 1.0f + pan) : 1.0f;
+            const float side = engine::panSide(c, pan);
             info.buffer->addFromWithRamp(c, info.startSample, scratch.getReadPointer(c), n, gain0 * side, gain1 * side);
         }
     }
@@ -535,15 +386,13 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     // Master level (the metronome stays outside it) and master meter.
     {
         const float mg = masterVolume.load();
-        if (fadeLeft > 0)
+        if (stopFade.active())
         {
-            const float g0 = (float) fadeLeft / (float) fadeTotal;
-            const int left = juce::jmax(0, fadeLeft - n);
-            const float g1 = (float) left / (float) fadeTotal;
+            float g0 = 1.0f, g1 = 1.0f;
+            const bool over = stopFade.step(n, g0, g1);
             for (int c = 0; c < outChannels; ++c)
                 info.buffer->applyGainRamp(c, info.startSample, n, g0, g1);
-            fadeLeft = left;
-            if (fadeLeft == 0)
+            if (over)
                 killVoices();   // silent by now: nothing is left to ring on
         }
         float peak = 0.0f;
@@ -557,32 +406,29 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         while (peak > cur && !masterPeak.compare_exchange_weak(cur, peak)) {}
     }
 
-    // Metronome click: short decaying sine burst, higher on the first beat of a bar.
-    if (numTriggers > 0 || clickPos >= 0)
+    // Metronome click (engine/Metronome.h): added on top of the master level.
+    if (clicks.count > 0 || click.active())
     {
         const int channels = info.buffer->getNumChannels();
-        const int clickLength = (int) (0.06 * sr);
         for (int i = 0; i < n; ++i)
         {
-            for (int t = 0; t < numTriggers; ++t)
-                if (triggers[t] == i)
-                {
-                    clickPos = 0;
-                    clickFreq = accents[t] ? 1600.0 : 1000.0;
-                }
+            for (int k = 0; k < clicks.count; ++k)
+                if (clicks.pos[k] == i)
+                    click.trigger(clicks.accent[k]);
 
-            if (clickPos >= 0)
+            if (click.active())
             {
-                const double env = std::exp(-clickPos / (0.008 * sr));
-                const float v = (float) (std::sin(juce::MathConstants<double>::twoPi * clickFreq * clickPos / sr) * env * 0.3);
+                const float v = click.tick(sr);
                 for (int c = 0; c < channels; ++c)
                     info.buffer->addSample(c, info.startSample + i, v);
-                if (++clickPos > clickLength)
-                    clickPos = -1;
             }
         }
     }
 
     if (isPlaying)
+    {
+        blockPos = position.load();
+        blockStampMs = juce::Time::getMillisecondCounterHiRes();
         position += n;
+    }
 }

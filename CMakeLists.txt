@@ -37,9 +37,27 @@ target_sources(CustomDAW PRIVATE
     Source/Main.cpp
     Source/MainComponent.cpp
     Source/MainComponent.h
+    Source/MainCommon.h
+    Source/MainClips.cpp
+    Source/MainEffects.cpp
+    Source/MainExport.cpp
+    Source/MainHistory.cpp
+    Source/MainMenu.cpp
+    Source/MainMidi.cpp
+    Source/MainProject.cpp
+    Source/MainRecording.cpp
+    Source/MainTracks.cpp
+    Source/SongEdit.h
     Source/SynthEngine.cpp
     Source/SynthEngine.h
     Source/Song.h
+    engine/MidiEvent.h
+    engine/Rng.h
+    engine/Arpeggiator.h
+    engine/Scheduler.h
+    engine/Metronome.h
+    engine/Mix.h
+    Source/Music.h
     Source/Effects.cpp
     Source/Effects.h
     Source/ToneEngine.cpp
@@ -85,3 +103,21 @@ target_link_libraries(CustomDAW PRIVATE
     juce::juce_dsp
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
+
+# Offline render of the Sequencer for before/after comparisons when the engine is refactored (not part of the app).
+juce_add_console_app(GoldenRender PRODUCT_NAME "GoldenRender")
+target_sources(GoldenRender PRIVATE
+    tests/GoldenRender.cpp
+    Source/Sequencer.cpp
+    Source/SynthEngine.cpp
+    Source/PianoEngine.cpp
+    Source/DrumEngine.cpp
+    Source/ToneEngine.cpp
+    Source/Effects.cpp)
+target_include_directories(GoldenRender PRIVATE Source)
+target_compile_definitions(GoldenRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
+target_link_libraries(GoldenRender PRIVATE
+    juce::juce_audio_devices
+    juce::juce_audio_processors
+    juce::juce_dsp
+    juce::juce_recommended_config_flags)

@@ -1,0 +1,27 @@
+instrument 0                 c2f4c3866f4a89d3 peak 0.3135
+instrument 1                 de6f191a5661d2f7 peak 0.3570
+instrument 2                 f52267033e13ea47 peak 0.4589
+instrument 4                 4358a7cbd12853b7 peak 0.4260
+instrument 7                 36e47d6eb12f8d47 peak 0.3903
+instrument 11                cc5a0603ddda2c0d peak 0.7217
+instrument 15                73a901d2d288182d peak 0.3430
+instrument 8                 04ed64b56f45afa7 peak 0.3170
+instrument 9                 7079c5a925e43e3d peak 0.4191
+instrument 14                f595c91b5ad1c75b peak 0.4415
+instrument 12                83633333bef90e3d peak 0.3643
+instrument 17                44e1e0358088ce29 peak 0.2107
+metronome step 1.00          88623a13f8b41d19 peak 0.2940
+metronome step 2.00          2e51633804652ed1 peak 0.2940
+metronome step 0.50          27b412b3a0a8f3ad peak 0.2940
+metronome step 0.25          c135a62dec462645 peak 0.2940
+count-in                     016b1260dfacf471 peak 0.2940
+arp pattern 0                eb101278583c05df peak 0.3378
+arp pattern 1                5698aa41acae6091 peak 0.3160
+arp pattern 2                a68ee51605a42a11 peak 0.3365
+arp pattern 4                eb101278583c05df peak 0.3378
+arp pattern 5                0758c835f470ab1f peak 0.3290
+arp pattern 6                2a3b1a176a5b0905 peak 0.3365
+arp pattern 7                833ae0d80db78141 peak 0.2981
+arp pattern 8                124b52776956ea39 peak 0.3054
+arp pattern 9                b879f115506214e7 peak 0.9340
+multi-track + fx + auto      9c92a47f499e37af peak 0.7503

@@ -1,0 +1,265 @@
+// Standalone tests for SongEdit.h, Music.h and the engine/ core (no JUCE needed at all). Build: cmake -S tests -B build_tests && cmake --build build_tests --config Release
+#include "SongEdit.h"
+#include "../engine/Arpeggiator.h"
+#include "../engine/Metronome.h"
+#include "../engine/Mix.h"
+#include "../engine/Scheduler.h"
+#include <cstdio>
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+static Clip mk(double start, double len, int lane = 0)
+{
+    Clip c; c.start = start; c.length = len; c.lane = lane; return c;
+}
+static Note note(double s, double l, int p) { Note n; n.start = s; n.length = l; n.pitch = p; return n; }
+
+static Song twoTracks()
+{
+    Song s;
+    s.tracks.resize(2);
+    return s;
+}
+
+int main()
+{
+    // --- addTrack / removeTrack
+    {
+        Song s; s.tracks.resize(1);
+        CHECK(SongEdit::addTrack(s) == 1 && s.tracks[1].name == "Track 2");
+        while ((int) s.tracks.size() < maxTracks) SongEdit::addTrack(s);
+        CHECK(SongEdit::addTrack(s) == -1);
+        CHECK(SongEdit::removeTrack(s, 0) && (int) s.tracks.size() == maxTracks - 1);
+        Song one; one.tracks.resize(1);
+        CHECK(!SongEdit::removeTrack(one, 0));
+        CHECK(!SongEdit::removeTrack(s, 99));
+    }
+    // --- moveClip: same track, onto another clip -> nearest free spot, never overlapping
+    {
+        Song s = twoTracks();
+        s.tracks[0].clips = { mk(0, 4), mk(8, 4) };
+        auto r = SongEdit::moveClip(s, 0, 0, 0, 7.0);   // wants 7..11, overlaps clip at 8
+        CHECK(r.ok && r.track == 0 && r.clip == 1);     // moved clip is appended (index 1 after erase+push)
+        const auto& cl = s.tracks[0].clips;
+        CHECK(cl.size() == 2);
+        for (auto& a : cl) for (auto& b : cl) if (&a != &b) CHECK(!(a.start < b.start + b.length && b.start < a.start + a.length));
+        // to another track, lane reset, negative start clamped
+        Song s2 = twoTracks();
+        s2.tracks[0].clips = { mk(2, 4, 1) };
+        auto r2 = SongEdit::moveClip(s2, 0, 0, 1, -5.0);
+        CHECK(r2.ok && r2.track == 1 && r2.clip == 0);
+        CHECK(s2.tracks[0].clips.empty() && s2.tracks[1].clips.size() == 1);
+        CHECK(s2.tracks[1].clips[0].start == 0.0 && s2.tracks[1].clips[0].lane == 0);
+        CHECK(!SongEdit::moveClip(s2, 0, 0, 1, 0));      // no clip left
+        CHECK(!SongEdit::moveClip(s2, 1, 0, 7, 0));      // bad target
+    }
+    // --- moveClipsBy
+    {
+        Song s = twoTracks();
+        s.tracks[0].clips = { mk(1, 2) }; s.tracks[1].clips = { mk(4, 2) };
+        CHECK(SongEdit::moveClipsBy(s, { {0, 0}, {1, 0}, {5, 5} }, -2.0));
+        CHECK(s.tracks[0].clips[0].start == 0.0);        // clamped at 0
+        CHECK(s.tracks[1].clips[0].start == 2.0);
+        CHECK(!SongEdit::moveClipsBy(s, { {9, 9} }, 1.0));
+    }
+    // --- trimClip
+    {
+        Song s = twoTracks();
+        Clip c = mk(4, 8); c.notes = { note(0, 1, 60), note(6, 1, 62) };
+        s.tracks[0].clips = { c };
+        CHECK(SongEdit::trimClip(s, 0, 0, 6.0, 12.0));   // cut 2 beats from the start
+        auto& t = s.tracks[0].clips[0];
+        CHECK(t.start == 6.0 && t.length == 6.0);
+        CHECK(t.notes.size() == 2 && t.notes[0].start == -2.0 && t.notes[1].start == 4.0);   // notes keep their timeline place, none deleted
+        CHECK(!SongEdit::trimClip(s, 0, 0, 6.0, 6.5));   // too short
+        CHECK(!SongEdit::trimClip(s, 0, 5, 0, 8));       // bad index
+        // looped clip: notes are not shifted
+        Song l = twoTracks();
+        Clip lc = mk(0, 8); lc.patternLength = 4; lc.notes = { note(1, 1, 60) };
+        l.tracks[0].clips = { lc };
+        CHECK(SongEdit::trimClip(l, 0, 0, 2.0, 8.0));
+        CHECK(l.tracks[0].clips[0].notes[0].start == 1.0 && l.tracks[0].clips[0].start == 2.0);
+        // never into a neighbour
+        Song n = twoTracks();
+        n.tracks[0].clips = { mk(0, 4), mk(8, 4) };
+        SongEdit::trimClip(n, 0, 0, 0.0, 20.0);
+        CHECK(n.tracks[0].clips[0].start + n.tracks[0].clips[0].length <= 8.0 + 1e-9);
+    }
+    // --- toggleLoop
+    {
+        Song s = twoTracks();
+        Clip c = mk(0, 4); c.notes = { note(0, 1, 60) };
+        s.tracks[0].clips = { c };
+        CHECK(SongEdit::toggleLoop(s, 0, 0) && s.tracks[0].clips[0].patternLength == 4.0);
+        s.tracks[0].clips[0].length = 8.0;                 // dragged out: two repeats
+        CHECK(SongEdit::toggleLoop(s, 0, 0));
+        CHECK(s.tracks[0].clips[0].patternLength <= 0.0 && s.tracks[0].clips[0].notes.size() == 2);   // repeats baked
+        CHECK(!SongEdit::toggleLoop(s, 3, 0));
+    }
+    // --- duplicate / paste
+    {
+        Song s = twoTracks();
+        s.tracks[0].clips = { mk(0, 4), mk(8, 4) };
+        auto r = SongEdit::duplicateClip(s, 0, 0);
+        CHECK(r.ok && r.track == 0 && r.clip == 2);
+        CHECK(s.tracks[0].clips[2].start >= 4.0 && s.tracks[0].clips[2].start + 4.0 <= 8.0 + 1e-9 || s.tracks[0].clips[2].start >= 12.0);
+        CHECK(!SongEdit::duplicateClip(s, 0, 9));
+        Clip src = mk(100, 2); src.lane = 3; src.notes = { note(0, 1, 64) };
+        auto p = SongEdit::pasteClip(s, src, 1, 5.1);
+        CHECK(p.ok && p.track == 1 && p.clip == 0);
+        CHECK(s.tracks[1].clips[0].start == 5.0 && s.tracks[1].clips[0].lane == 0 && s.tracks[1].clips[0].notes.size() == 1);
+        auto p2 = SongEdit::pasteClip(s, src, 1, 5.0);     // lands after the existing clip, not on top
+        CHECK(p2.ok && s.tracks[1].clips[1].start >= 7.0);
+        CHECK(!SongEdit::pasteClip(s, src, -1, 0));
+        auto p3 = SongEdit::pasteClip(s, src, 1, -3.0);
+        CHECK(p3.ok);
+    }
+    // --- clipAt / splitClip
+    {
+        Song s = twoTracks();
+        Clip c = mk(4, 8, 2);
+        c.notes = { note(0, 1, 60), note(3, 2, 62), note(6, 1, 64) };   // middle one crosses the cut at 5
+        s.tracks[0].clips = { c };
+        CHECK(SongEdit::clipAt(s, 0, 6.0) == 0 && SongEdit::clipAt(s, 0, 4.0) == -1 && SongEdit::clipAt(s, 0, 20.0) == -1);
+        auto r = SongEdit::splitClip(s, 0, 0, 9.1);       // rounds to 9.0 => cut at 5
+        CHECK(r.ok && r.track == 0 && r.clip == 0);
+        auto& cl = s.tracks[0].clips;
+        CHECK(cl.size() == 2);
+        CHECK(cl[0].start == 4 && cl[0].length == 5 && cl[1].start == 9 && cl[1].length == 3);
+        CHECK(cl[0].lane == 2 && cl[1].lane == 2);
+        CHECK(cl[0].notes.size() == 2 && cl[1].notes.size() == 1 && cl[1].notes[0].start == 1.0);   // notes 0..1 and 3..5 stay left, 6..7 moves right
+        Song x = twoTracks();
+        Clip cc = mk(0, 8); cc.notes = { note(2, 4, 60) };   // 2..6, cut at 4
+        x.tracks[0].clips = { cc };
+        CHECK(SongEdit::splitClip(x, 0, 0, 4.0).ok);
+        auto& xl = x.tracks[0].clips;
+        CHECK(xl[0].notes.size() == 1 && xl[0].notes[0].start == 2 && xl[0].notes[0].length == 2);
+        CHECK(xl[1].notes.size() == 1 && xl[1].notes[0].start == 0 && xl[1].notes[0].length == 2);
+        CHECK(!SongEdit::splitClip(x, 0, 0, 0.0));        // playhead at the clip start
+        CHECK(!SongEdit::splitClip(x, 0, 0, 100.0));
+        CHECK(!SongEdit::splitClip(x, 0, 9, 4.0));
+    }
+    // --- deleteClips: highest numbers first, several tracks, bad entries ignored
+    {
+        Song s = twoTracks();
+        s.tracks[0].clips = { mk(0, 1), mk(2, 1), mk(4, 1) };
+        s.tracks[1].clips = { mk(0, 1), mk(2, 1) };
+        CHECK(SongEdit::deleteClips(s, { {0, 0}, {0, 2}, {1, 1}, {7, 7} }));
+        CHECK(s.tracks[0].clips.size() == 1 && s.tracks[0].clips[0].start == 2.0);
+        CHECK(s.tracks[1].clips.size() == 1 && s.tracks[1].clips[0].start == 0.0);
+        CHECK(!SongEdit::deleteClips(s, { {9, 9} }));
+    }
+    // --- transposeTrack
+    {
+        Song s = twoTracks();
+        Clip c = mk(0, 4); c.notes = { note(0, 1, 60), note(1, 1, 126), note(2, 1, 2) };
+        s.tracks[0].clips = { c };
+        CHECK(SongEdit::transposeTrack(s, 0, 12));
+        CHECK(s.tracks[0].clips[0].notes[0].pitch == 72 && s.tracks[0].clips[0].notes[1].pitch == 127);   // clamped
+        CHECK(SongEdit::transposeTrack(s, 0, -12));
+        CHECK(!SongEdit::transposeTrack(s, 0, 0) && !SongEdit::transposeTrack(s, 5, 1));
+    }
+    // --- Music helpers
+    {
+        CHECK(Music::scaleMask(0, false) == 0xAB5);                       // C major
+        CHECK(Music::scaleMask(9, true) == 0xAB5);                        // A minor holds the same notes
+        CHECK(Music::keyMask(-1) == 0 && Music::keyMask(12 + 9) == 0xAB5);
+        CHECK(Music::keyName(0) == "C major" && Music::keyName(12 + 9) == "A minor" && Music::keyName(3, true) == "Eb minor");
+        CHECK(!Music::isBlackKey(60) && Music::isBlackKey(61) && Music::isBlackKey(70) && !Music::isBlackKey(71));
+        CHECK(Music::nearestInMask(0xAB5, 61) == 60);                     // C# is between C and D: ties go down
+        CHECK(Music::nearestInMask(0xAB5, 62) == 62);
+        CHECK(Music::nearestInMask(0xAB5, 0) == 0 && Music::nearestInMask(0xAB5, 127) == 127);
+        CHECK(Music::nearestInMask(0, 61) == 61);                         // no scale: unchanged
+        CHECK(Music::nextScaleNote(0xAB5, 60, 3, 4) == 64);               // third above C in C major
+        CHECK(Music::nextScaleNote(0xAB5, 64, 3, 4) == 67);
+        double w[12] = {}; w[0] = 4; w[4] = 2; w[7] = 2; w[2] = 1;
+        int tonic = -1; bool minor = true;
+        Music::detectKey(w, tonic, minor);
+        CHECK(tonic == 0 && !minor);
+        Song s; s.tracks.resize(1);
+        Clip c = mk(0, 4); c.notes = { note(0, 1, 57), note(1, 1, 60), note(2, 1, 64), note(3, 2, 57) };   // A C E A
+        s.tracks[0].clips = { c };
+        int tn = -1; bool mn = false;
+        CHECK(detectTrackKey(s.tracks[0], tn, mn) && tn == 9 && mn);      // A minor
+    }
+    // --- engine core: scheduler, arpeggiator, metronome, mix
+    {
+        // Scheduler: note-offs before note-ons, positions inside the block, solo filter
+        Song s; s.tracks.resize(2);
+        Clip c = mk(0, 4); c.notes = { note(0, 1, 60), note(1, 1, 62) };   // 60 ends exactly when 62 starts
+        s.tracks[0].clips = { c };
+        s.tracks[1].clips = { c };
+        std::vector<engine::MidiEvent> ev;
+        engine::PlaybackFilter all;
+        const double spb = 1000.0;                                       // samples per beat
+        engine::scheduleTrack(s, 0, all, 0.5, 1.5, spb, 1000, false, ev);   // block covers beats 0.5 .. 1.5
+        CHECK(ev.size() == 2);
+        CHECK(ev[0].isNoteOff() && ev[0].note() == 60 && ev[0].pos == 500);  // off first ...
+        CHECK(ev[1].isNoteOn() && ev[1].note() == 62 && ev[1].pos == 500);   // ... then the next note on
+        ev.clear();
+        engine::scheduleTrack(s, 0, all, 0.5, 1.5, spb, 1000, true, ev);     // restart inside note 60 (0..1): sounding at 0.5
+        CHECK(ev.size() == 3 && ev[1].isNoteOn() && ev[1].note() == 60 && ev[1].pos == 0 && ev[2].note() == 62);   // restart on, then the next note
+        std::vector<std::pair<int, int>> solo { {1, 0} };
+        engine::PlaybackFilter f1 { &solo, -1, false };
+        ev.clear(); engine::scheduleTrack(s, 0, f1, 0.0, 1.0, spb, 1000, false, ev);
+        CHECK(ev.empty());                                              // track 0's clip is not highlighted
+        ev.clear(); engine::scheduleTrack(s, 1, f1, 0.0, 1.0, spb, 1000, false, ev);
+        CHECK(!ev.empty());
+        engine::PlaybackFilter f2 { nullptr, 1, false };                 // only track 1 plays
+        CHECK(!f2.allows(0, 0) && f2.allows(1, 0));
+        engine::PlaybackFilter f3 { nullptr, 1, true };                  // ... but everything plays while recording
+        CHECK(f3.allows(0, 0));
+
+        // Arpeggiator: pattern Up over a held chord, 1/16 steps (stepLen 250 samples at 1000 samples per beat)
+        engine::Arpeggiator arp;
+        Arp cfg; cfg.on = true; cfg.pattern = 0; cfg.rate = 2; cfg.octaves = 1; cfg.gate = 0.5f;
+        std::vector<engine::MidiEvent> in, out;
+        in.push_back(engine::MidiEvent::noteOn(1, 64, 100, 0));
+        in.push_back(engine::MidiEvent::noteOn(1, 60, 100, 0));
+        in.push_back(engine::MidiEvent::noteOn(1, 67, 100, 0));
+        arp.process(in, out, 1000, cfg, 0.0, 250.0, false);
+        std::vector<int> played;
+        for (auto& e : out) if (e.isNoteOn()) played.push_back(e.note());
+        CHECK((played == std::vector<int>{ 60, 64, 67, 60 }));          // up through the chord, then around
+        int offs = 0; for (auto& e : out) if (e.isNoteOff()) ++offs;
+        CHECK(offs >= 3);                                               // every step releases its note
+        Arp off = cfg; off.on = false;
+        in.clear(); in.push_back(engine::MidiEvent::noteOn(1, 50, 90, 10));
+        arp.process(in, out, 100, off, 1000.0, 250.0, false);           // switched off: lets go, passes notes through
+        CHECK(!arp.wasOn && !out.empty() && out.back().isNoteOn() && out.back().note() == 50);
+
+        // Metronome
+        engine::ClickTriggers ct;
+        CHECK(!engine::computeClicks(0.0, 2.0, spb, 2000, -1.0e9, true, 1.0, ct));
+        CHECK(ct.count == 2 && ct.pos[0] == 0 && ct.accent[0] && ct.pos[1] == 1000 && !ct.accent[1]);
+        engine::ClickTriggers ci;
+        CHECK(!engine::computeClicks(-3.0, -1.5, spb, 1500, 0.0, false, 1.0, ci));   // count-in: clicks at -3, -2 (always audible)
+        CHECK(ci.count == 2 && ci.accent[0] && !ci.accent[1]);
+        engine::ClickTriggers co;
+        CHECK(engine::computeClicks(0.0, 1.0, spb, 1000, 0.0, false, 1.0, co) && co.count == 0);   // count-in just ended
+        engine::ClickGenerator gen;
+        CHECK(!gen.active());
+        gen.trigger(true);
+        int len = 0; float peak = 0.0f;
+        while (gen.active() && len < 10000) { peak = std::max(peak, std::abs(gen.tick(44100.0))); ++len; }
+        CHECK(len == (int) (0.06 * 44100.0) + 1 && peak > 0.0f && peak <= 0.3f);
+
+        // Mix
+        CHECK(engine::panSide(0, 0.5f) == 0.5f && engine::panSide(1, 0.5f) == 1.0f && engine::panSide(1, -0.5f) == 0.5f && engine::panSide(2, 0.5f) == 1.0f);
+        Track tr; tr.volumeAuto = { {0.0, 0.0f}, {4.0, 1.0f} };
+        const double spbMix = 60.0 / 120.0 * 44100.0;
+        auto g = engine::trackGain(&tr, 0.8f, false, 2.0 * spbMix, 441, true, 44100.0, 120.0);   // beat 2: automation at 0.5
+        CHECK(std::abs(g.start - 0.4f) < 1e-4f && g.end > g.start && g.loudest == g.end);
+        CHECK(engine::trackGain(&tr, 0.8f, true, 0.0, 441, true, 44100.0, 120.0).loudest == 0.0f);   // muted
+        CHECK(engine::trackGain(nullptr, 0.7f, false, 0.0, 441, false, 44100.0, 120.0).start == 0.7f);
+        engine::StopFade fade;
+        fade.begin(1000);
+        float a = 0, b = 0;
+        CHECK(fade.active() && fade.endsWithin(1000) && !fade.endsWithin(999));
+        CHECK(!fade.step(400, a, b) && a == 1.0f && std::abs(b - 0.6f) < 1e-6f);
+        CHECK(fade.step(1000, a, b) && b == 0.0f && !fade.active());
+    }
+    std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
+    return failures == 0 ? 0 : 1;
+}

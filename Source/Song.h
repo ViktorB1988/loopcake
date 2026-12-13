@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Music.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -239,25 +240,26 @@ constexpr int arpNumRates = 11, arpNumPatterns = 10;
 inline double arpStepBeats(int rate)
 {
     static const double v[arpNumRates] = { 1.0, 0.5, 0.25, 0.125, 2.0, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 0.75, 1.5, 0.375 };
-    return v[juce::jlimit(0, arpNumRates - 1, rate)];
+    return v[std::clamp(rate, 0, arpNumRates - 1)];
 }
 inline const char* arpRateName(int rate)
 {
     static const char* n[arpNumRates] = { "1/4", "1/8", "1/16", "1/32", "1/2", "1/4 triplet", "1/8 triplet", "1/16 triplet", "1/8 dotted", "1/4 dotted", "1/16 dotted" };
-    return n[juce::jlimit(0, arpNumRates - 1, rate)];
+    return n[std::clamp(rate, 0, arpNumRates - 1)];
 }
 inline const char* arpPatternName(int p)
 {
     static const char* n[arpNumPatterns] = { "Up", "Down", "Up and down", "Random", "As played", "Down and up",
                                              "Up and down (ends twice)", "Converge (outside in)", "Diverge (inside out)", "Chord (all at once)" };
-    return n[juce::jlimit(0, arpNumPatterns - 1, p)];
+    return n[std::clamp(p, 0, arpNumPatterns - 1)];
 }
 // Which of the `size` notes (sorted low to high, or in playing order for "as played") sounds at this step.
-inline int arpPick(int pattern, int step, int size, juce::Random& rng)
+template <class Rng>
+inline int arpPick(int pattern, int step, int size, Rng& rng)   // rng needs nextInt(n): juce::Random or engine::Rng
 {
     if (size <= 1)
         return 0;
-    const int period = juce::jmax(1, 2 * size - 2);
+    const int period = std::max(1, 2 * size - 2);
     switch (pattern)
     {
         case 1:  return size - 1 - (step % size);
@@ -361,26 +363,13 @@ inline bool detectTrackKey(const Track& track, int& tonicOut, bool& minorOut)
         for (const auto& n : c.notes)
         {
             const double w = n.length > 0.1 ? n.length : 0.1;
-            weight[((n.pitch % 12) + 12) % 12] += w;
+            weight[Music::pitchClass(n.pitch)] += w;
             total += w;
         }
     if (total <= 0.0)
         return false;
 
-    static const int major[7] = { 0, 2, 4, 5, 7, 9, 11 }, minor[7] = { 0, 2, 3, 5, 7, 8, 10 };
-    double best = -1.0;
-    for (int tonic = 0; tonic < 12; ++tonic)
-        for (int mode = 0; mode < 2; ++mode)
-        {
-            bool in[12] = {};
-            for (int k = 0; k < 7; ++k)
-                in[(tonic + (mode == 0 ? major[k] : minor[k])) % 12] = true;
-            double score = 0.0;
-            for (int pc = 0; pc < 12; ++pc)
-                if (in[pc]) score += weight[pc];
-            score += 0.2 * weight[tonic] + (mode == 1 ? 0.05 * weight[tonic] : 0.0);
-            if (score > best) { best = score; tonicOut = tonic; minorOut = (mode == 1); }
-        }
+    Music::detectKey(weight, tonicOut, minorOut);
     return true;
 }
 
