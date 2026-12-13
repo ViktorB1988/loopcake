@@ -68,7 +68,7 @@ namespace engine::snapshot
         s.bpm = r.next();
         if (!(s.bpm > 0.0)) s.bpm = 120.0;
         s.masterVolume = (float) r.next();
-        const int numTracks = r.count(20);
+        const int numTracks = r.count(19);   // an empty track still takes 19 values
         if (!r.ok || numTracks > maxTracks)
             return false;
 

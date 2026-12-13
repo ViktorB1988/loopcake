@@ -3,3 +3,4 @@ build/
 *.user
 build_tests/
 web/spike/engine.wasm
+web/host/engine.wasm

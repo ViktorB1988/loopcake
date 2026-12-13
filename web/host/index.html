@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Loopcake web host</title>
+<style>
+ body{background:#1a1226;color:#eee;font:15px system-ui;margin:2rem;max-width:46rem}
+ button,select,input{font:inherit;padding:.35rem .7rem;margin:.15rem;border-radius:6px;border:1px solid #6a4a9a;background:#2c1d44;color:#eee}
+ button:hover:not(:disabled){background:#4a2f78} button:disabled{opacity:.4}
+ .row{margin:.5rem 0} .meters{display:flex;gap:6px;align-items:flex-end;height:70px;margin:.6rem 0}
+ .m{width:26px;background:#2c1d44;border-radius:4px;position:relative;height:100%;overflow:hidden} .m div{position:absolute;bottom:0;width:100%;background:linear-gradient(0deg,#b45cff,#ff5cb4)}
+ .m span{position:absolute;bottom:2px;width:100%;text-align:center;font-size:11px;color:#fff;mix-blend-mode:difference}
+ .key{display:inline-block;width:2.2rem;padding:.5rem 0;margin:2px;text-align:center;border:1px solid #6a4a9a;border-radius:4px}
+ .key.on{background:#b45cff} code{color:#ff9ad5} pre{background:#120b1d;padding:.6rem;border-radius:6px}
+</style></head><body>
+<h2>Loopcake web host</h2>
+<p>The engine (C++ as WebAssembly) in an AudioWorklet, driven through <code>engine-client.mjs</code>.</p>
+<div class="row">
+ <button id="start">Start audio</button>
+ <button id="demo" disabled>Load demo song</button>
+ <label class="row">Open a .dawproj: <input id="file" type="file" accept=".dawproj,.json" disabled></label>
+</div>
+<div class="row">
+ <button id="play" disabled>Play</button>
+ <button id="rec" disabled>Record (count-in)</button>
+ <button id="rewind" disabled>Rewind</button>
+ <label><input id="metro" type="checkbox" disabled> metronome</label>
+ <select id="click" disabled><option value="2">2 beats</option><option value="1" selected>1 beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option></select>
+</div>
+<div class="row">
+ armed track <select id="armed" disabled></select>
+ solo track <select id="solo" disabled></select>
+ master <input id="master" type="range" min="0" max="1" step="0.01" value="1" disabled>
+</div>
+<div class="meters" id="meters"></div>
+<pre id="log">idle</pre>
+<div id="keys"></div>
+<p>Play the armed track with the computer keyboard (<code>A W S E D F T G Y H U J K</code>) or a MIDI keyboard.</p>
+<script type="module">
+import { EngineClient } from './engine-client.mjs';
+import { projectToSong, writeSnapshot } from '../snapshot.mjs';
+
+const $ = (id) => document.getElementById(id);
+const state = { info: 'idle', tracks: 0, recorded: [], midi: 'MIDI: not asked yet', error: '' };
+let ctx, engine, playing = false, recording = false;
+const hold = new Array(9).fill(0);
+
+// --- meters
+const meters = $('meters');
+for (let i = 0; i < 9; ++i) { const m = document.createElement('div'); m.className = 'm'; m.innerHTML = `<div id="m${i}" style="height:0"></div><span>${i < 8 ? i + 1 : 'M'}</span>`; meters.appendChild(m); }
+
+function show() {
+  $('log').textContent = state.error ? 'ERROR: ' + state.error
+    : `${state.info}\nposition ${engine ? engine.beats.toFixed(2) : '-'} beats   tracks ${state.tracks}   recorded notes ${state.recorded.length}\n` +
+      `audio ${ctx ? ctx.state : '-'} ${ctx ? ctx.sampleRate : ''} Hz, base latency ${ctx ? (ctx.baseLatency * 1000).toFixed(1) : '-'} ms\n${state.midi}`;
+}
+window.onerror = (m) => { state.error = m; show(); };
+window.onunhandledrejection = (e) => { state.error = e.reason?.message ?? String(e.reason); show(); };
+
+// --- demo song (same data format as a .dawproj)
+function demoProject() {
+  const clips = (fn) => Array.from({ length: 8 }, (_, bar) => ({ start: bar * 4, length: 4, notes: fn(bar, bar % 2 ? 53 : 57) }));
+  const hat = [0.5, 1.5, 2.5, 3.5].map((s) => [s, 0.25, 42, 0.5]);
+  return { version: 2, bpm: 110, master: 0.9, tracks: [
+    { name: 'Chords', instrument: 'synth', volume: 0.7, effects: [{ type: 'delay', p: [0.5, 0.45, 0.3] }, { type: 'reverb', p: [0.6, 0.5, 0.3] }],
+      clips: clips((b, r) => [[0, 3.5, r, 0.7], [0, 3.5, r + 3, 0.7], [0, 3.5, r + 7, 0.7]]) },
+    { name: 'Drums', instrument: 'drums', volume: 0.8,
+      clips: clips(() => [[0, 0.25, 36, 1], [1, 0.25, 38, 0.9], [2, 0.25, 36, 1], [3, 0.25, 38, 0.9], ...hat]) },
+    { name: 'Bass', instrument: 'bass', volume: 0.8, clips: clips((b, r) => [[0, 1, r - 24, 0.9], [2, 1, r - 24, 0.9], [3, 0.5, r - 17, 0.8]]) },
+    { name: 'Keys', instrument: 'piano', volume: 0.6, clips: clips((b, r) => [[0.5, 0.5, r + 12, 0.6], [1.5, 0.5, r + 15, 0.6], [2.5, 1, r + 19, 0.6]]) },
+    { name: 'Empty (record here)', instrument: 'synth', clips: [] },
+  ] };
+}
+
+async function loadProject(obj, label) {
+  const song = projectToSong(obj);
+  if (!song) { state.error = 'not a project file'; return show(); }
+  const n = await engine.loadSong(writeSnapshot(song));
+  if (n < 0) { state.error = 'the engine rejected the song'; return show(); }
+  state.error = ''; state.tracks = n; state.info = `loaded: ${label}`;
+  for (const id of ['armed', 'solo']) {
+    const sel = $(id); sel.innerHTML = id === 'solo' ? '<option value="-1">all</option>' : '';
+    song.tracks.forEach((t, i) => sel.insertAdjacentHTML('beforeend', `<option value="${i}">${i + 1}</option>`));
+  }
+  engine.setArmed(0); $('armed').value = '0'; engine.setSoloTrack(-1);
+  show();
+}
+
+// --- start
+$('start').onclick = async () => {
+  try {
+    ctx = new AudioContext({ latencyHint: 'interactive' });
+    await ctx.resume();
+    engine = await EngineClient.create(ctx, { wasmUrl: 'engine.wasm', workletUrl: 'worklet.js' });
+  } catch (e) { state.error = e.message; return show(); }
+  engine.onError = (e) => { state.error = e.message; show(); };
+  engine.onStatus = (m) => {
+    m.peaks.forEach((p, i) => { hold[i] = Math.max(p, hold[i] * 0.85); $('m' + i).style.height = Math.min(100, hold[i] * 100) + '%'; });
+    show();
+  };
+  engine.onRecorded = (ev) => { for (let i = 0; i < ev.length; i += 4) state.recorded.push(Array.from(ev.subarray(i, i + 4))); };
+  for (const id of ['demo', 'file', 'play', 'rec', 'rewind', 'metro', 'click', 'armed', 'solo', 'master']) $(id).disabled = false;
+  $('start').disabled = true;
+  await loadProject(demoProject(), 'demo song');
+  try {
+    const acc = await navigator.requestMIDIAccess();
+    const hook = () => { let n = 0; acc.inputs.forEach((inp) => { n++; inp.onmidimessage = (m) => {
+      const [s, a, b] = m.data, c = s & 0xf0;
+      if (c === 0x90 || c === 0x80) engine.midi(s, a, b, m.timeStamp);
+    }; }); state.midi = 'MIDI inputs: ' + n; };
+    hook(); acc.onstatechange = hook;
+  } catch (e) { state.midi = 'MIDI unavailable: ' + e.message; }
+  show();
+};
+
+$('demo').onclick = () => loadProject(demoProject(), 'demo song');
+$('file').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await loadProject(JSON.parse(await f.text()), f.name); } catch (err) { state.error = 'cannot read ' + f.name + ': ' + err.message; show(); }
+};
+$('play').onclick = () => { playing = !playing; recording = false; playing ? engine.setPlaying(true) : engine.stop(); $('play').textContent = playing ? 'Stop' : 'Play'; };
+$('rec').onclick = () => { state.recorded = []; recording = true; playing = true; engine.startRecording(); $('play').textContent = 'Stop'; };
+$('rewind').onclick = () => engine.setPosition(0);
+$('metro').onchange = (e) => engine.setMetronome(e.target.checked);
+$('click').onchange = (e) => engine.setClickStep(+e.target.value);
+$('armed').onchange = (e) => engine.setArmed(+e.target.value);
+$('solo').onchange = (e) => engine.setSoloTrack(+e.target.value);
+$('master').oninput = (e) => engine.setMaster(+e.target.value);
+
+// --- computer keyboard
+const keys = 'awsedftgyhujk', kdiv = $('keys');
+[...keys].forEach((k) => { const d = document.createElement('span'); d.className = 'key'; d.textContent = k.toUpperCase(); d.id = 'k' + k; kdiv.appendChild(d); });
+addEventListener('keydown', (e) => { const i = keys.indexOf(e.key); if (i < 0 || e.repeat || e.ctrlKey || e.metaKey || !engine || e.target.tagName === 'SELECT') return; engine.noteOn(60 + i, 100, e.timeStamp); $('k' + e.key).classList.add('on'); });
+addEventListener('keyup', (e) => { const i = keys.indexOf(e.key); if (i < 0 || !engine) return; engine.noteOff(60 + i, e.timeStamp); $('k' + e.key).classList.remove('on'); });
+</script></body></html>

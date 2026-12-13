@@ -1,0 +1,78 @@
+// AudioWorklet host for the Loopcake engine (engine.wasm, see web/host/host.cpp). Message protocol: see engine-client.mjs.
+class LoopcakeProcessor extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const { module } = options.processorOptions;
+    this.blocks = 0;
+    this.statusEvery = Math.max(1, Math.round(sampleRate / 128 / 30));   // ~30 status messages per second
+    const self = this;
+    this.e = new WebAssembly.Instance(module, {
+      env: { emscripten_notify_memory_growth: () => {} },
+      wasi_snapshot_preview1: {
+        clock_time_get: (id, precision, outPtr) => {
+          new DataView(self.e.memory.buffer).setBigUint64(outPtr, BigInt(Math.round(currentTime * 1e9)), true);
+          return 0;
+        },
+      },
+    }).exports;
+    this.e._initialize?.();
+    this.e.host_init(sampleRate);
+    this.recPtr = this.e.malloc(8 * 4 * 256);
+    this.port.onmessage = (ev) => this.onMessage(ev.data);
+    this.port.postMessage({ type: 'ready', sampleRate });
+  }
+
+  onMessage(m) {
+    const e = this.e;
+    switch (m.type) {
+      case 'snapshot': {
+        const p = e.malloc(m.data.byteLength);
+        new Float64Array(e.memory.buffer, p, m.data.length).set(m.data);
+        const tracks = e.host_load_snapshot(p, m.data.length);
+        e.free(p);
+        this.port.postMessage({ type: 'snapshotLoaded', id: m.id, tracks });
+        break;
+      }
+      case 'set':
+        if ('playing' in m) e.host_set_playing(m.playing ? 1 : 0);
+        if ('recording' in m) e.host_set_recording(m.recording ? 1 : 0);
+        if ('metronome' in m) e.host_set_metronome(m.metronome ? 1 : 0);
+        if ('clickStep' in m) e.host_set_click_step(m.clickStep);
+        if ('countInEnd' in m) e.host_set_count_in_end(m.countInEnd);
+        if ('master' in m) e.host_set_master(m.master);
+        if ('armed' in m) e.host_set_armed(m.armed);
+        if ('soloTrack' in m) e.host_set_solo_track(m.soloTrack);
+        if ('midiLatency' in m) e.host_set_midi_latency(m.midiLatency);
+        break;
+      case 'position': e.host_set_position(m.beats); break;
+      case 'solo':
+        e.host_solo_clear();
+        for (const [t, c] of m.clips) e.host_solo_add(t, c);
+        e.host_solo_commit();
+        break;
+      case 'midi': e.host_midi(m.at, m.status, m.d1, m.d2); break;
+      case 'panic': e.host_panic(); break;
+    }
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0];
+    const n = out[0].length;
+    const e = this.e;
+    e.host_render(n, currentTime);
+    const mem = e.memory.buffer;
+    out[0].set(new Float32Array(mem, e.host_left(), n));
+    if (out.length > 1) out[1].set(new Float32Array(mem, e.host_right(), n));
+
+    if (++this.blocks % this.statusEvery === 0) {
+      const peaks = new Float32Array(9);
+      for (let t = 0; t < 8; ++t) peaks[t] = e.host_track_peak(t);
+      peaks[8] = e.host_master_peak();
+      this.port.postMessage({ type: 'status', beats: e.host_position(), peaks });
+      const count = e.host_take_recorded(this.recPtr, 256);
+      if (count > 0) this.port.postMessage({ type: 'recorded', events: new Float64Array(e.memory.buffer, this.recPtr, count * 4).slice() });
+    }
+    return true;
+  }
+}
+registerProcessor('loopcake-engine', LoopcakeProcessor);

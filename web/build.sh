@@ -1,0 +1,10 @@
+#!/bin/sh
+# Builds the web engine (engine/ + web/host/host.cpp) to web/host/engine.wasm. EMSDK = your emsdk folder.
+EMSDK=${EMSDK:-/d/Git-Projects/emsdk}
+export EM_CONFIG="$EMSDK/.emscripten"
+export EMSDK_NODE="$EMSDK/node/24.19.0_64bit/node.exe"
+"$EMSDK/python/3.13.3_64bit/python.exe" "$EMSDK/upstream/emscripten/em++.py" -O2 -std=c++20 -fno-exceptions -DNDEBUG \
+  -sSTANDALONE_WASM=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 --no-entry \
+  -sEXPORTED_FUNCTIONS=_host_init,_host_left,_host_right,_host_render,_host_load_snapshot,_host_set_playing,_host_set_recording,_host_set_metronome,_host_set_click_step,_host_set_count_in_end,_host_set_position,_host_set_master,_host_set_armed,_host_set_solo_track,_host_panic,_host_solo_clear,_host_solo_add,_host_solo_commit,_host_midi,_host_set_midi_latency,_host_position,_host_track_peak,_host_master_peak,_host_is_note_held,_host_take_recorded,_malloc,_free \
+  web/host/host.cpp engine/Core.cpp engine/SynthEngine.cpp engine/PianoEngine.cpp engine/DrumEngine.cpp engine/ToneEngine.cpp engine/Effects.cpp engine/SongSnapshot.cpp \
+  -o web/host/engine.wasm

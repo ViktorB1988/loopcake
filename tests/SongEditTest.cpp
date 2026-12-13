@@ -23,6 +23,7 @@ static Song twoTracks()
 }
 
 #include "../engine/Core.h"
+#include "../engine/LiveQueue.h"
 #include "../engine/DrumEngine.h"
 #include "../engine/Effects.h"
 #include "../engine/PianoEngine.h"
@@ -337,6 +338,22 @@ int main()
         core.render(ch, 2, 441, none, nullptr);   // stop: fades out, no crash
         CHECK(core.takeMasterPeak() > 0.0f);
     }
+    // LiveQueue: timestamps become sample offsets, spacing is kept, late events play at once.
+    {
+        engine::LiveQueue q; q.setLatency(0.010);
+        q.push(1.000, engine::MidiEvent::noteOn(1, 60, 100, 0));
+        q.push(1.0052, engine::MidiEvent::noteOn(1, 62, 100, 0));
+        q.push(1.040, engine::MidiEvent::noteOff(1, 60, 0));
+        std::vector<engine::MidiEvent> out;
+        q.take(1.0, 128, 48000.0, out);   // block covers 1.000 .. 1.00267: both note-ons are still in the future
+        CHECK(out.empty() && q.size() == 3);
+        q.take(1.010, 128, 48000.0, out);   // 1.010 .. 1.01267: note-on 60 at 1.010 (offset 0), 62 at 1.0152 is later
+        CHECK(out.size() == 1 && out[0].note() == 60 && out[0].pos == 0);
+        q.take(1.0120, 480, 48000.0, out);   // 1.012 .. 1.022: note 62 at 1.0152 -> offset 0.0032*48000 = 154
+        CHECK(out.size() == 1 && out[0].note() == 62 && out[0].pos == 154);
+        q.take(1.2, 128, 48000.0, out);   // far later: the pending note-off is late -> offset 0
+        CHECK(out.size() == 1 && out[0].isNoteOff() && out[0].pos == 0 && q.size() == 0);
+    }
     // Song snapshot: write -> read -> write is lossless, bad data is refused.
     {
         Song s; s.bpm = 133.0; s.masterVolume = 0.7f; s.tracks.resize(3);
@@ -352,6 +369,11 @@ int main()
         CHECK(engine::snapshot::read(a.data(), a.size(), back));
         engine::snapshot::write(back, b);
         CHECK(a == b && back.tracks.size() == 3 && back.tracks[0].clips[0].notes.size() == 2 && back.tracks[1].instrument == Instrument::acidBass);
+        Song emptySong, emptyBack; std::vector<double> e1, e2;   // a default song: one empty track
+        engine::snapshot::write(emptySong, e1);
+        CHECK(engine::snapshot::read(e1.data(), e1.size(), emptyBack) && emptyBack.tracks.size() == 1);
+        engine::snapshot::write(emptyBack, e2);
+        CHECK(e1 == e2);
         Song untouched; untouched.bpm = 77.0;
         CHECK(!engine::snapshot::read(a.data(), a.size() - 1, untouched) && untouched.bpm == 77.0);   // truncated
         auto bad = a; bad[0] = 2.0;

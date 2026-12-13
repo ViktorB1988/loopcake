@@ -139,7 +139,7 @@ Out of scope for v1 (controller-centric desktop app). Do not break basic scrolli
 
 1. **Spike (1-2 days):** a minimal Emscripten-built engine (one synth voice, plain C++) playing a note in an AudioWorklet on a real Pages deployment; also test Web MIDI note-in in Chrome and Firefox and measure `process()` cost. Go/no-go for the rest.
 2. **Engine extraction:** remove JUCE from `SynthEngine`, `DrumEngine`, `PianoEngine`, `ToneEngine`, `Effects`, and the Sequencer core into `engine/` (pure C++). The desktop build consumes it through the JUCE adapter. Verify with a before/after render of fixed songs: replacing JUCE's filters, ADSR and compressor changes the numbers slightly, so compare within a tolerance plus a listening check, and keep the old render as the reference.
-3. **Worklet host + message protocol**, metronome, transport, stop fade, solo/armed logic.
+3. **Worklet host + message protocol**, metronome, transport, stop fade, solo/armed logic.  **(done, see below)**
 4. **Model + undo + project load/save** in TS with fixtures from real `.dawproj` files.
 5. **Timeline view** (lanes, clips, take lanes, playhead, zoom/scroll, selection, drag/trim/split/ripple).
 6. **Piano roll** (notes edit, quantize, cross-track paste, snap, velocity, ARP button).
@@ -224,3 +224,10 @@ Rough size for full parity: 14-20 weeks for a single developer (engine extractio
 5. **Project files:** fully compatible both ways (same `.dawproj`); VST fields are preserved but ignored on the web.
 6. **v1 scope:** full parity with the desktop app (except VST3): effects, automation, arpeggiator, envelope editor, take lanes, chord mode, key lock, export. No staged release; work order in section 9 therefore ends with a combined polish pass before the first public release.
 7. **Licence:** open source, GPLv3 (public repo). JUCE may stay in the desktop build; the shared `engine/` still avoids JUCE so it stays reusable.
+
+**Worklet host (step 3, done):** `web/host/` has `host.cpp` (C API around `engine::Core`: snapshot load via `applySettings` + `setSong`, transport, metronome,
+count-in, armed/solo, live MIDI, meters, recorded events), `worklet.js` (processor `loopcake-engine`), `engine-client.mjs` (main-thread API; protocol described
+in its header) and `index.html` (demo: open a `.dawproj`, play/record, keyboard + Web MIDI, meters). Build with `sh web/build.sh` (-> `web/host/engine.wasm`, git-ignored).
+Live MIDI uses `engine::LiveQueue`: audio-clock timestamps + a fixed latency (default 8 ms) become sample offsets. `node web/test_host.mjs` runs the real
+worklet in Node and checks protocol, transport, solo, live-note onset and recording. Serve the `web` folder and open `/host/`. Open: real-browser latency
+measurement, desktop `syncEngines` still has its own copy of `applySettings`.
