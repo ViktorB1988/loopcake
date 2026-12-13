@@ -137,6 +137,15 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void lookAndFeelChanged() override { markDirty(); }
+    void visibilityChanged() override { markDirty(); }
+
+    // Everything the lanes show is drawn into a cached image; only the parts that were repainted are redrawn there.
+    // The position line and the waves repaint the overlay every frame, which then only copies the image (cheap).
+    // These shadow Component::repaint so that every repaint of the timeline itself marks its area as changed.
+    void repaint() { markDirty(); juce::Component::repaint(); }
+    void repaint(int x, int y, int w, int h) { markDirty({ x, y, w, h }); juce::Component::repaint(x, y, w, h); }
+    void repaint(juce::Rectangle<int> r) { markDirty(r); juce::Component::repaint(r); }
     // False while nothing visible in the lanes has changed since the last call (playing without a new note starting or ending),
     // so that the lanes are not redrawn thirty times a second for nothing. The position line is drawn on its own (see PlayheadOverlay).
     bool needsFullRepaint();
@@ -155,17 +164,24 @@ private:
         void paint(juce::Graphics& g) override { owner.paintPlayhead(g); }
         TimelineComponent& owner;
     };
+    void paintContent(juce::Graphics&);
+    void markDirty() { dirty.clear(); dirty.add(getLocalBounds()); }
+    void markDirty(juce::Rectangle<int> r) { dirty.add(r); }
+    juce::Image cache;
+    float cacheScale = 1.0f;
+    juce::RectangleList<int> dirty;
     void paintPlayhead(juce::Graphics&);
     void paintRulerBand(juce::Graphics&);
     void paintScrollBar(juce::Graphics&);
     void tickPlayhead();
-    double playheadBeat() const;
+    double playheadBeat();
+    double smoothBeat = 0.0, lastTickMs = 0.0;
     PlayheadOverlay overlay { *this };
     juce::VBlankAttachment vblank { &overlay, [this] { tickPlayhead(); } };
     int shownX = -1000, shownBottom = 0;
     float pulse[maxTracks] = {};     // 0 .. 1: how strongly a track's background wave shows while it is audible (smoothed; drawn in the overlay)
     bool shownRec = false;
-    juce::uint64 lastSoundSig = 0;
+    juce::uint64 trackSoundSig[maxTracks] = {};
 
     static constexpr int headerW = 190, rulerH = 28;
     static constexpr double minViewStart = 0.0, minPpb = 2.0;

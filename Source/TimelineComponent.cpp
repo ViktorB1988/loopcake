@@ -104,12 +104,34 @@ void TimelineComponent::resized()
 {
     clampScroll();
     overlay.setBounds(getLocalBounds());
+    markDirty();
     shownX = -1000;   // forces the position line to be drawn again
 }
 
-double TimelineComponent::playheadBeat() const
+double TimelineComponent::playheadBeat()
 {
-    return countdown > 0 ? liveStart : sequencer.getSmoothPositionBeats();   // the count-in does not move the position line
+    if (countdown > 0)
+        return liveStart;   // the count-in does not move the position line
+    const double raw = sequencer.getSmoothPositionBeats();
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    if (!sequencer.isPlaying())
+    {
+        smoothBeat = raw;
+        lastTickMs = nowMs;
+        return raw;
+    }
+    // The audio thread reports its position once per block, and under load the blocks arrive unevenly. So the line runs on its own
+    // steady clock and is only pulled gently towards the reported position (a jump of more than a quarter beat, e.g. a seek, snaps).
+    const double dt = juce::jlimit(0.0, 0.1, (nowMs - lastTickMs) * 0.001);
+    lastTickMs = nowMs;
+    const double beatsPerSecond = song.bpm / 60.0;
+    smoothBeat += dt * beatsPerSecond;
+    const double err = raw - smoothBeat;
+    if (std::abs(err) > 0.25)
+        smoothBeat = raw;
+    else
+        smoothBeat += err * 0.08;
+    return smoothBeat;
 }
 
 // Position line: 2 px, no shadow.
@@ -133,19 +155,17 @@ void TimelineComponent::paintPlayhead(juce::Graphics& g)
                 const float length = layer == 0 ? 190.0f : 110.0f;
                 const double speed = layer == 0 ? 0.35 : -0.55;
                 juce::Path wave;
-                for (float x = x0; x <= x1 + 6.0f; x += 6.0f)
+                for (float x = x0; x <= x1 + 14.0f; x += 14.0f)
                 {
                     const float y = mid + amp * std::sin((x / length + (float) (now * speed)) * juce::MathConstants<float>::twoPi);
                     if (x == x0) wave.startNewSubPath(x, y); else wave.lineTo(x, y);
                 }
                 juce::Path filled(wave);
-                filled.lineTo(x1 + 6.0f, top + h);
+                filled.lineTo(x1 + 14.0f, top + h);
                 filled.lineTo(x0, top + h);
                 filled.closeSubPath();
-                g.setColour(c.withAlpha(0.05f * pulse[t]));
+                g.setColour(c.withAlpha(0.075f * pulse[t]));
                 g.fillPath(filled);
-                g.setColour(c.withAlpha(0.11f * pulse[t]));
-                g.strokePath(wave, juce::PathStrokeType(1.4f));
             }
         }
     }
@@ -189,36 +209,63 @@ bool TimelineComponent::needsFullRepaint()
         if (sequencer.isNoteHeld(p))
             return true;   // a held key grows a note
 
-    // Playing: the lanes only change when a note starts or ends sounding.
+    // Playing: a lane only changes when one of its notes starts or ends sounding; then only that lane is redrawn.
     const double head = sequencer.getPositionBeats();
-    juce::uint64 sig = 1469598103934665603ull;
-    for (int t = 0; t < numTracks(); ++t)
+    for (int t = 0; t < numTracks() && t < maxTracks; ++t)
     {
-        if (song.tracks[(size_t) t].mute || isCollapsed(t))
-            continue;
-        const auto& clips = song.tracks[(size_t) t].clips;
-        for (int ci = 0; ci < (int) clips.size(); ++ci)
+        juce::uint64 sig = 1469598103934665603ull;
+        if (!song.tracks[(size_t) t].mute && !isCollapsed(t))
         {
-            const auto& clip = clips[(size_t) ci];
-            if (head < clip.start || head >= clip.start + clip.length)
-                continue;
-            if (!clipSounds(t, ci))
-                continue;
-            int idx = 0;
-            forEachClipNote(clip, [&](double ns, double nlen, const Note&)
+            const auto& clips = song.tracks[(size_t) t].clips;
+            for (int ci = 0; ci < (int) clips.size(); ++ci)
             {
-                if (head >= ns && head < ns + nlen)
-                    sig = (sig ^ (juce::uint64) (t * 1000003 + ci * 7919 + idx)) * 1099511628211ull;
-                ++idx;
-            });
+                const auto& clip = clips[(size_t) ci];
+                if (head < clip.start || head >= clip.start + clip.length)
+                    continue;
+                if (!clipSounds(t, ci))
+                    continue;
+                int idx = 0;
+                forEachClipNote(clip, [&](double ns, double nlen, const Note&)
+                {
+                    if (head >= ns && head < ns + nlen)
+                        sig = (sig ^ (juce::uint64) (ci * 7919 + idx)) * 1099511628211ull;
+                    ++idx;
+                });
+            }
+        }
+        if (sig != trackSoundSig[t])
+        {
+            trackSoundSig[t] = sig;
+            repaint(headerW, laneTop(t), getWidth() - headerW, blockH(t));
         }
     }
-    const bool changed = sig != lastSoundSig;
-    lastSoundSig = sig;
-    return changed;
+    return false;
 }
 
 void TimelineComponent::paint(juce::Graphics& g)
+{
+    const float scale = juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int pw = juce::roundToInt((float) getWidth() * scale), ph = juce::roundToInt((float) getHeight() * scale);
+    if (pw <= 0 || ph <= 0)
+        return;
+    if (!cache.isValid() || cache.getWidth() != pw || cache.getHeight() != ph || cacheScale != scale)
+    {
+        cache = juce::Image(juce::Image::ARGB, pw, ph, false);
+        cacheScale = scale;
+        markDirty();
+    }
+    if (!dirty.isEmpty())
+    {
+        juce::Graphics cg(cache);
+        cg.addTransform(juce::AffineTransform::scale(scale));
+        cg.reduceClipRegion(dirty);
+        dirty.clear();
+        paintContent(cg);
+    }
+    g.drawImage(cache, 0, 0, getWidth(), getHeight(), 0, 0, pw, ph);
+}
+
+void TimelineComponent::paintContent(juce::Graphics& g)
 {
     clampScroll();
     const int w = getWidth();

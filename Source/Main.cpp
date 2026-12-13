@@ -53,6 +53,21 @@ private:
             restoreWindowState();
             setVisible(true);
             applyDarkTitleBar();
+            useDirect2D();
+        }
+
+        // Draw on the graphics card where possible: the software renderer is too slow for a big window with many animated lanes.
+        void useDirect2D()
+        {
+           #if JUCE_WINDOWS
+            if (auto* peer = getPeer())
+            {
+                const auto engines = peer->getAvailableRenderingEngines();
+                const int idx = engines.indexOf("Direct2D");
+                if (idx >= 0)
+                    peer->setCurrentRenderingEngine(idx);
+            }
+           #endif
         }
 
         // Windows 10/11: dark caption instead of the white native one.
