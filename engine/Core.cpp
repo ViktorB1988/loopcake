@@ -42,6 +42,40 @@ void Core::setSong(std::shared_ptr<const Song> s)
     songChanged = true;
 }
 
+void Core::applySettings(const Song& song)
+{
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        auto& p = synths[t].params;
+        const Track tr = t < (int) song.tracks.size() ? song.tracks[(size_t) t] : Track();
+        p.cutoff = tr.cutoff;
+        p.resonance = tr.resonance;
+        p.volume = tr.volume;
+        p.pan = tr.pan;
+        p.mute = tr.mute;
+        p.envCustom = tr.env.custom;
+        p.envA = tr.env.attack;
+        p.envD = tr.env.decay;
+        p.envS = tr.env.sustain;
+        p.envR = tr.env.release;
+        setInstrument(t, tr.instrument);
+
+        const float none[3] = { 0.0f, 0.0f, 0.0f };
+        for (int i = 0; i < maxEffects; ++i)
+        {
+            if (i < (int) tr.effects.size())
+            {
+                const auto& slot = tr.effects[(size_t) i];
+                if (slot.type != EffectType::vst)
+                    setEffect(t, i, slot.type, slot.bypass, slot.p);
+            }
+            else if (effectTypes[t][i] != EffectType::vst)
+                setEffect(t, i, EffectType::none, false, none);
+        }
+    }
+    masterVolume = song.masterVolume;
+}
+
 void Core::setSolo(std::vector<std::pair<int, int>> clips)
 {
     auto p = std::make_shared<const std::vector<std::pair<int, int>>>(std::move(clips));

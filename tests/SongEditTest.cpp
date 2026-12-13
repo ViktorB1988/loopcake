@@ -26,6 +26,7 @@ static Song twoTracks()
 #include "../engine/DrumEngine.h"
 #include "../engine/Effects.h"
 #include "../engine/PianoEngine.h"
+#include "../engine/SongSnapshot.h"
 #include "../engine/SynthEngine.h"
 #include "../engine/ToneEngine.h"
 
@@ -335,6 +336,28 @@ int main()
         core.setPlaying(false);
         core.render(ch, 2, 441, none, nullptr);   // stop: fades out, no crash
         CHECK(core.takeMasterPeak() > 0.0f);
+    }
+    // Song snapshot: write -> read -> write is lossless, bad data is refused.
+    {
+        Song s; s.bpm = 133.0; s.masterVolume = 0.7f; s.tracks.resize(3);
+        s.tracks[1].instrument = Instrument::acidBass; s.tracks[1].arp.on = true; s.tracks[1].arp.rate = 5; s.tracks[1].pan = -0.4f;
+        s.tracks[1].volumeAuto = { { 0.0, 0.5f }, { 8.0, 1.0f } };
+        EffectSlot fx; fx.type = EffectType::chorus; fx.p[1] = 0.25f; s.tracks[2].effects.push_back(fx);
+        Clip c; c.start = 4; c.length = 8; c.patternLength = 2;
+        Note n; n.start = 0.5; n.length = 0.25; n.pitch = 61; n.velocity = 0.6f; c.notes.push_back(n); c.notes.push_back(n);
+        s.tracks[0].clips.push_back(c);
+        std::vector<double> a, b;
+        engine::snapshot::write(s, a);
+        Song back;
+        CHECK(engine::snapshot::read(a.data(), a.size(), back));
+        engine::snapshot::write(back, b);
+        CHECK(a == b && back.tracks.size() == 3 && back.tracks[0].clips[0].notes.size() == 2 && back.tracks[1].instrument == Instrument::acidBass);
+        Song untouched; untouched.bpm = 77.0;
+        CHECK(!engine::snapshot::read(a.data(), a.size() - 1, untouched) && untouched.bpm == 77.0);   // truncated
+        auto bad = a; bad[0] = 2.0;
+        CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // unknown version
+        bad = a; bad[3] = 1.0e9;
+        CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // absurd track count
     }
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;

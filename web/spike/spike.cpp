@@ -3,6 +3,7 @@
 #include <memory>
 #include <vector>
 #include "../../engine/Core.h"
+#include "../../engine/SongSnapshot.h"
 
 namespace
 {
@@ -47,6 +48,27 @@ extern "C"
     {
         live.push_back(on ? engine::MidiEvent::noteOn(1, note, velocity, 0) : engine::MidiEvent::noteOff(1, note, 0));
         core->trackKey(live.back());
+    }
+
+    // Song snapshot (engine/SongSnapshot.h): returns the number of tracks, or -1 if the data is invalid.
+    int spike_load_snapshot(const double* data, int count)
+    {
+        auto song = std::make_shared<Song>();
+        if (!engine::snapshot::read(data, (size_t) count, *song)) return -1;
+        core->applySettings(*song);
+        core->setSong(song);
+        return (int) song->tracks.size();
+    }
+
+    // Test helper: reads a snapshot and writes it out again; returns the number of doubles (or -1).
+    int spike_snapshot_roundtrip(const double* in, int count, double* out, int capacity)
+    {
+        Song song;
+        if (!engine::snapshot::read(in, (size_t) count, song)) return -1;
+        std::vector<double> v;
+        engine::snapshot::write(song, v);
+        for (size_t i = 0; i < v.size() && (int) i < capacity; ++i) out[i] = v[i];
+        return (int) v.size();
     }
 
     void spike_instrument(int track, int instrument) { core->setInstrument(track, (Instrument) instrument); }

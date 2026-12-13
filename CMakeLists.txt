@@ -135,3 +135,16 @@ target_link_libraries(GoldenRender PRIVATE
     juce::juce_audio_processors
     juce::juce_dsp
     juce::juce_recommended_config_flags)
+
+# Desktop reference for the web port: writes the test project and the engine snapshot of a project (see tests/SnapshotDump.cpp).
+juce_add_console_app(SnapshotDump PRODUCT_NAME "SnapshotDump")
+target_sources(SnapshotDump PRIVATE
+    tests/SnapshotDump.cpp
+    Source/ProjectFile.cpp
+    engine/SongSnapshot.cpp
+    engine/ToneEngine.cpp)
+target_include_directories(SnapshotDump PRIVATE Source)
+target_compile_definitions(SnapshotDump PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(SnapshotDump PRIVATE
+    juce::juce_core
+    juce::juce_recommended_config_flags)

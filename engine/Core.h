@@ -61,6 +61,9 @@ namespace engine
         float takeMasterPeak() { return masterPeak.exchange(0.0f); }
 
         void setSong(std::shared_ptr<const Song> s);
+        // Applies the song's per-track settings (levels, pan, mute, tone, envelope, instrument, master volume and the built-in
+        // insert effects) as the desktop's syncEngines does. Hosted plugins (VST) are not touched.
+        void applySettings(const Song& s);
         void setEffect(int track, int slot, EffectType type, bool bypass, const float params[3]);
         void installEffect(int track, int slot, std::unique_ptr<Effect> fresh, EffectType type);   // e.g. a hosted plugin
         Effect* effectAt(int track, int slot) const;

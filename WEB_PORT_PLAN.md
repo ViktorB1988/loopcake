@@ -186,6 +186,14 @@ shared fixtures: the same edit scenarios and real `.dawproj` files run against b
 and files written by either side must load in the other; (3) new item: a `SongSnapshot` reader in `engine/` (flat array -> `Song`) with a
 test that round-trips a `Song` through the snapshot writer.
 
+**Song snapshot (done).** `engine/SongSnapshot.{h,cpp}` defines the flat format (layout in the header) with `write`/`read`; `Core::applySettings`
+applies levels, pan, mute, tone, envelope, instrument, master volume and built-in effects like the desktop's `syncEngines`. The TypeScript
+side is `web/snapshot.mjs` (`.dawproj` -> playback model -> snapshot, a port of `ProjectFile::fromJson` for the engine's fields).
+`web/test_snapshot.mjs` checks, bit for bit, that the desktop loader (`SnapshotDump dump`, built from `tests/SnapshotDump.cpp`), the
+TypeScript loader and a wasm read/write round trip agree, and that the engine plays the result; it passes for
+`tests/fixtures/all_features.dawproj` (all 8 tracks, every setting) and for a real project. `SongEditTest` covers round trip and rejection of
+truncated / unknown-version / absurd data. Not in the snapshot: names, colours, collapsed, VST state, lanes, envelope stash (UI-only).
+
 Rough size for full parity: 14-20 weeks for a single developer (engine extraction 3-4, UI canvases 5-7, remainder 4-6, polish 2-3). The estimate is coarse; the spike and step 2 should refine it.
 
 ## 10. Testing
