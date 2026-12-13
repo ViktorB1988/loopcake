@@ -1,0 +1,153 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <vector>
+#include "Arpeggiator.h"
+#include "DrumEngine.h"
+#include "Effects.h"
+#include "Metronome.h"
+#include "Mix.h"
+#include "PianoEngine.h"
+#include "Scheduler.h"
+#include "SpinLock.h"
+#include "SynthEngine.h"
+#include "ToneEngine.h"
+#include "../Source/Song.h"
+
+// The sequencer core: transport, song playback, metronome, live notes, recording capture, arpeggiators,
+// per-track voice engines, insert effects, mixing. It has no framework dependency; a host (the JUCE
+// adapter on the desktop, an AudioWorklet in the browser) feeds it blocks and live MIDI.
+namespace engine
+{
+    // One recorded MIDI note event, stamped with its position in samples on the transport.
+    struct RecEvent
+    {
+        std::int64_t samplePos = 0;
+        std::uint8_t data[3] {};
+    };
+
+    // Lets the host render a hosted instrument (VST3 on the desktop) into a track.
+    class InstrumentHost
+    {
+    public:
+        virtual ~InstrumentHost() = default;
+        // Mix the instrument of `track` into `audio`. `events` are the track's notes for this block;
+        // `allOff`: send all-notes-off / all-sound-off first.
+        virtual void renderInstrument(int track, AudioView& audio, const std::vector<MidiEvent>& events, bool allOff) = 0;
+    };
+
+    class Core
+    {
+    public:
+        Core();
+
+        SynthEngine synths[maxTracks];
+        DrumEngine drums[maxTracks];   // each track plays through one of the engines,
+        PianoEngine pianos[maxTracks]; // chosen by setInstrument
+        ToneEngine tones[maxTracks];   // bass, organ, pluck, strings, bell, lead ...
+
+        SpinLock fxLock;   // guards swapping effect objects and hosted instruments
+
+        // --- control side (message thread)
+        float lastVelocity(int pitch) const { return heldVelocity[pitch & 127].load(); }
+        bool isNoteHeld(int pitch) const { return (held[pitch >> 6].load() >> (pitch & 63)) & 1u; }
+        void trackKey(const MidiEvent& e);   // keeps lastVelocity / isNoteHeld up to date for live notes
+
+        float takePeak(int track) { return track >= 0 && track < maxTracks ? trackPeak[track].exchange(0.0f) : 0.0f; }   // loudest sample since the last call
+        std::atomic<float> masterVolume { 1.0f };
+        float takeMasterPeak() { return masterPeak.exchange(0.0f); }
+
+        void setSong(std::shared_ptr<const Song> s);
+        void setEffect(int track, int slot, EffectType type, bool bypass, const float params[3]);
+        void installEffect(int track, int slot, std::unique_ptr<Effect> fresh, EffectType type);   // e.g. a hosted plugin
+        Effect* effectAt(int track, int slot) const;
+
+        void setInstrument(int track, Instrument i)
+        {
+            if (instrument[track].exchange((int) i) != (int) i)
+                releaseAll = true;
+        }
+        void setArmedTrack(int t)   // -1: no active track, live notes go nowhere
+        {
+            t = std::max(-1, std::min(maxTracks - 1, t));
+            if (armedTrack.exchange(t) != t)
+                releaseAll = true;   // keys still down belong to the old track; don't leave them hanging
+        }
+        void requestRelease() { releaseAll = true; }
+
+        void setSoloTrack(int t)   { soloTrackIdx = t; }   // >= 0: only this track plays (not while recording); -1: all
+        void setPlaying(bool b)    { playing = b; }
+        void setRecording(bool b)  { recording = b; }
+        void setMetronome(bool b)  { metronome = b; }
+        void setSolo(std::vector<std::pair<int, int>> clips);   // clips that play alone (track, clip); empty = everything plays
+        void setClickStep(double beats) { clickStep = beats; }   // distance between clicks: 2, 1, 0.5 or 0.25 beats
+        double getClickStep() const { return clickStep; }
+        // Count-in: three clicks at endBeat-3, -2, -1 (always audible), then recording starts at endBeat. Pass a very negative value to cancel.
+        void setCountInEnd(double endBeat) { countInEnd = endBeat; }
+        bool isPlaying() const     { return playing; }
+        bool isRecording() const   { return recording; }
+        bool isMetronomeOn() const { return metronome; }
+
+        double getPositionBeats() const;
+        double getSmoothPositionBeats() const;   // advanced by the time since the last block, for an even position line
+        void setPositionBeats(double beats);
+        double getSampleRate() const { return sampleRate; }
+        void drainRecorded(std::vector<RecEvent>& dest);
+
+        // --- audio side
+        void prepare(double sampleRate);
+        // Renders `n` samples into `out` (planar, `numChannels` channels); `live` are the live MIDI events of the block.
+        void render(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host);
+
+    private:
+        void pushRecorded(std::int64_t samplePos, const MidiEvent& e);
+        double samplesPerBeat() const { return 60.0 / bpm.load() * sampleRate.load(); }
+        void killVoices();
+        static double nowMs();
+
+        std::atomic<float> heldVelocity[128] {};
+        std::atomic<std::uint64_t> held[2] { 0, 0 };
+
+        std::atomic<bool> playing { false }, recording { false }, metronome { true };
+        std::atomic<double> countInEnd { -1.0e9 };
+        std::atomic<float> trackPeak[maxTracks] {};
+        std::atomic<float> masterPeak { 0.0f };
+        std::atomic<bool> songChanged { false };   // edits during playback: release sounding notes so none get stuck
+        std::atomic<int> armedTrack { 0 };
+        std::atomic<bool> releaseAll { false };
+        std::atomic<int> instrument[maxTracks] {};
+        std::atomic<std::int64_t> blockPos { 0 };   // position at the start of the last audio block ...
+        std::atomic<double> blockStampMs { 0.0 };   // ... and when that block was rendered
+        std::atomic<std::int64_t> position { 0 };   // transport position in samples; may be negative (count-in)
+        std::atomic<double> sampleRate { 44100.0 }, bpm { 120.0 };
+
+        SpinLock songLock;
+        std::shared_ptr<const Song> song;
+
+        std::unique_ptr<Effect> effects[maxTracks][maxEffects];
+        EffectType effectTypes[maxTracks][maxEffects] {};   // message thread only
+
+        // recorded notes: single-producer (audio) / single-consumer (message) ring buffer
+        static constexpr int fifoSize = 4096;
+        std::vector<RecEvent> fifoData = std::vector<RecEvent>(fifoSize);
+        std::atomic<int> fifoWrite { 0 }, fifoRead { 0 };
+
+        // audio-thread-only state
+        std::vector<MidiEvent> trackEvents[maxTracks];   // each track's notes for the current block
+        Arpeggiator arp[maxTracks];
+        std::vector<MidiEvent> eventsOut, songEvents, noEvents;
+        double freeClock = 0.0;   // arp clock while the song is stopped
+        std::vector<float> scratch[AudioView::maxChannels];
+        bool wasPlaying = false;
+        StopFade stopFade;
+        ClickGenerator click;
+        std::atomic<bool> jumped { false };
+        std::atomic<double> clickStep { 1.0 };
+        std::atomic<int> soloTrackIdx { -1 };
+        SpinLock soloLock;
+        std::shared_ptr<const std::vector<std::pair<int, int>>> soloSet;
+    };
+}

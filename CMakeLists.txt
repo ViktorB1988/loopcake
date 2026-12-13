@@ -60,6 +60,9 @@ target_sources(CustomDAW PRIVATE
     Source/Music.h
     Source/Effects.cpp
     Source/Effects.h
+    engine/Core.cpp
+    engine/Core.h
+    engine/SpinLock.h
     engine/Effects.cpp
     engine/Effects.h
     engine/Adsr.h
@@ -123,6 +126,7 @@ target_sources(GoldenRender PRIVATE
     engine/DrumEngine.cpp
     engine/ToneEngine.cpp
     engine/Effects.cpp
+    engine/Core.cpp
     Source/Effects.cpp)
 target_include_directories(GoldenRender PRIVATE Source)
 target_compile_definitions(GoldenRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)

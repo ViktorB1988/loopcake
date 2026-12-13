@@ -1,0 +1,397 @@
+#include "Core.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+namespace engine
+{
+Core::Core()
+{
+    song = std::make_shared<const Song>();
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        drums[t].setParams(&synths[t].params);   // volume/mute/tone/decay are shared per track
+        pianos[t].setParams(&synths[t].params);
+        tones[t].setParams(&synths[t].params);
+    }
+}
+
+double Core::nowMs()
+{
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void Core::trackKey(const MidiEvent& e)
+{
+    if (e.isNoteOn())
+    {
+        heldVelocity[e.note() & 127] = (float) e.velocity() * (1.0f / 127.0f);
+        held[(e.note() & 127) >> 6].fetch_or(1ull << (e.note() & 63));
+    }
+    else if (e.isNoteOff())
+        held[(e.note() & 127) >> 6].fetch_and(~(1ull << (e.note() & 63)));
+}
+
+void Core::setSong(std::shared_ptr<const Song> s)
+{
+    bpm = s->bpm;
+    {
+        SpinLock::Scoped sl(songLock);
+        song = std::move(s);
+    }
+    songChanged = true;
+}
+
+void Core::setSolo(std::vector<std::pair<int, int>> clips)
+{
+    auto p = std::make_shared<const std::vector<std::pair<int, int>>>(std::move(clips));
+    SpinLock::Scoped sl(soloLock);
+    soloSet = std::move(p);
+}
+
+void Core::setEffect(int t, int i, EffectType type, bool bypass, const float params[3])
+{
+    if (t < 0 || t >= maxTracks || i < 0 || i >= maxEffects)
+        return;
+
+    if (type != effectTypes[t][i])
+    {
+        auto fresh = makeEffect(type);   // allocate outside the lock
+        if (fresh != nullptr)
+            fresh->prepare(sampleRate.load());
+        {
+            SpinLock::Scoped sl(fxLock);
+            effects[t][i].swap(fresh);
+        }
+        effectTypes[t][i] = type;        // the old effect is destroyed here, outside the lock
+    }
+
+    if (auto* e = effects[t][i].get())
+    {
+        for (int k = 0; k < 3; ++k)
+            e->p[k] = params[k];
+        e->bypass = bypass;
+    }
+}
+
+void Core::installEffect(int t, int i, std::unique_ptr<Effect> fresh, EffectType type)
+{
+    if (t < 0 || t >= maxTracks || i < 0 || i >= maxEffects)
+        return;
+    if (fresh != nullptr)
+        fresh->prepare(sampleRate.load());
+    {
+        SpinLock::Scoped sl(fxLock);
+        effects[t][i].swap(fresh);
+    }
+    effectTypes[t][i] = effects[t][i] != nullptr ? type : EffectType::none;
+}
+
+Effect* Core::effectAt(int t, int i) const
+{
+    return t >= 0 && t < maxTracks && i >= 0 && i < maxEffects ? effects[t][i].get() : nullptr;
+}
+
+double Core::getPositionBeats() const
+{
+    return (double) position.load() / samplesPerBeat();
+}
+
+double Core::getSmoothPositionBeats() const
+{
+    if (!playing.load())
+        return getPositionBeats();
+    std::int64_t p;
+    double stamp;
+    do { stamp = blockStampMs.load(); p = blockPos.load(); } while (stamp != blockStampMs.load());
+    const double elapsedMs = std::clamp(nowMs() - stamp, 0.0, 60.0);
+    return ((double) p + elapsedMs * 0.001 * sampleRate.load()) / samplesPerBeat();
+}
+
+void Core::setPositionBeats(double beats)
+{
+    position = (std::int64_t) std::llround(beats * samplesPerBeat());
+    jumped = true;
+}
+
+void Core::drainRecorded(std::vector<RecEvent>& dest)
+{
+    int r = fifoRead.load(std::memory_order_acquire);
+    const int w = fifoWrite.load(std::memory_order_acquire);
+    while (r != w)
+    {
+        dest.push_back(fifoData[(size_t) r]);
+        r = (r + 1) % fifoSize;
+    }
+    fifoRead.store(r, std::memory_order_release);
+}
+
+void Core::pushRecorded(std::int64_t samplePos, const MidiEvent& e)
+{
+    const int w = fifoWrite.load(std::memory_order_relaxed);
+    const int next = (w + 1) % fifoSize;
+    if (next == fifoRead.load(std::memory_order_acquire))
+        return;   // full: drop
+    auto& r = fifoData[(size_t) w];
+    r.samplePos = samplePos;
+    r.data[0] = e.status; r.data[1] = e.data1; r.data[2] = e.data2;
+    fifoWrite.store(next, std::memory_order_release);
+}
+
+void Core::prepare(double sr)
+{
+    sampleRate = sr;
+    for (auto& s : synths) s.prepare(sr);
+    for (auto& d : drums) d.prepare(sr);
+    for (auto& p : pianos) p.prepare(sr);
+    for (auto& tn : tones) tn.prepare(sr);
+    {
+        SpinLock::Scoped sl(fxLock);
+        for (auto& chain : effects)
+            for (auto& e : chain)
+                if (e != nullptr)
+                    e->prepare(sr);
+    }
+    for (auto& s : scratch) s.assign(4096, 0.0f);
+    for (auto& v : trackEvents) v.reserve(512);
+    eventsOut.reserve(512); songEvents.reserve(4096);
+}
+
+void Core::killVoices()
+{
+    for (auto& syn : synths) syn.hardOff();
+    for (auto& d : drums) d.allNotesOff();
+    for (auto& p : pianos) p.hardOff();
+    for (auto& tn : tones) tn.hardOff();
+}
+
+namespace
+{
+    void sortByPosition(std::vector<MidiEvent>& v)   // what juce::MidiBuffer did on insertion: by position, stable
+    {
+        std::stable_sort(v.begin(), v.end(), [](const MidiEvent& a, const MidiEvent& b) { return a.pos < b.pos; });
+    }
+}
+
+void Core::render(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host)
+{
+    const int outChannels = std::min(AudioView::maxChannels, numChannels);
+    for (int c = 0; c < outChannels; ++c)
+        std::fill(out[c], out[c] + n, 0.0f);
+    const double sr = sampleRate.load();
+
+    const bool isPlaying = playing.load();
+    const bool isRecording = recording.load();
+    const bool justStarted = isPlaying && !wasPlaying;
+    const bool jumpedNow = jumped.exchange(false);   // the position was moved: notes that sound at the new position must start
+
+    const bool panic = releaseAll.exchange(false);
+    bool vstOff = false;   // hosted plugins get all-notes-off when a stop begins and again when it ends
+    if (wasPlaying && !isPlaying && !stopFade.active())
+    {
+        vstOff = true;
+        stopFade.begin((int) (0.06 * sr));   // stop: fade out over 60 ms, then cut the voices
+    }
+    if (stopFade.endsWithin(n))
+        vstOff = true;
+    const bool silence = panic || (songChanged.exchange(false) && isPlaying) || (jumpedNow && isPlaying) || (justStarted && stopFade.active());
+    if (justStarted)
+        stopFade.cancel();
+    if (silence)
+    {
+        for (auto& syn : synths) syn.allNotesOff();
+        for (auto& d : drums) d.allNotesOff();
+        for (auto& p : pianos) p.allNotesOff();
+        for (auto& tn : tones) tn.allNotesOff();
+    }
+    wasPlaying = isPlaying;
+
+    std::shared_ptr<const Song> s;
+    {
+        SpinLock::Scoped sl(songLock);
+        s = song;
+    }
+
+    // Live MIDI goes to the armed track; recorded notes go to their own tracks.
+    for (auto& b : trackEvents)
+        b.clear();
+    const int numTracks = std::min((int) s->tracks.size(), maxTracks);
+    if (armedTrack.load() >= 0)
+        for (const auto& e : live)
+            if (e.pos >= 0 && e.pos < n)
+                trackEvents[std::min(armedTrack.load(), maxTracks - 1)].push_back(e);
+
+    ClickTriggers clicks;
+
+    if (isPlaying)
+    {
+        const double spb = 60.0 / s->bpm * sr;
+        const std::int64_t pos = position.load();
+        const double b0 = (double) pos / spb;
+        const double b1 = (double) (pos + n) / spb;
+        if (isRecording)
+            for (const auto& e : live)
+                if ((e.status & 0xF0) == 0x90 || (e.status & 0xF0) == 0x80)
+                    pushRecorded(pos + e.pos, e);
+
+        std::shared_ptr<const std::vector<std::pair<int, int>>> solo;
+        {
+            SpinLock::Scoped sl(soloLock);
+            solo = soloSet;
+        }
+        const PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording };   // highlighted clips / track play alone
+
+        // Song playback: note-offs first so that back-to-back notes retrigger cleanly.
+        for (int t = 0; t < numTracks; ++t)
+        {
+            songEvents.clear();
+            scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, songEvents);
+            trackEvents[t].insert(trackEvents[t].end(), songEvents.begin(), songEvents.end());
+        }
+
+        if (computeClicks(b0, b1, spb, n, countInEnd.load(), metronome.load(), clickStep.load(), clicks))
+            countInEnd = -1.0e9;   // count-in is over
+    }
+    for (auto& v : trackEvents)
+        sortByPosition(v);
+
+    // Arpeggiators: turn the notes that arrive for a track into a stepped pattern before the instrument sees them.
+    {
+        const double spbArp = 60.0 / s->bpm * sr;
+        const double clock = isPlaying ? (double) position.load() : freeClock;
+        for (int t = 0; t < numTracks; ++t)
+        {
+            const auto& cfg = s->tracks[(size_t) t].arp;
+            if (cfg.on || arp[t].wasOn)
+            {
+                arp[t].process(trackEvents[t], eventsOut, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence);
+                trackEvents[t].swap(eventsOut);
+                sortByPosition(trackEvents[t]);
+            }
+        }
+        if (!isPlaying)
+            freeClock += n;
+    }
+
+    // Every track renders into a scratch buffer, then is mixed in with its level.
+    // All engines run (not only the used ones) so that tails of removed tracks die out.
+    for (auto& v : scratch)
+        if ((int) v.size() < n)
+            v.assign((size_t) n, 0.0f);
+
+    // Effects are skipped for this block in the rare case that the message thread is swapping one in.
+    const SpinLock::ScopedTry fxGuard(fxLock);
+
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        AudioView engView;
+        engView.numChannels = outChannels;
+        engView.numSamples = n;
+        for (int c = 0; c < outChannels; ++c)
+        {
+            engView.channel[c] = scratch[c].data();
+            std::fill(engView.channel[c], engView.channel[c] + n, 0.0f);
+        }
+
+        // All engines run so that tails of a replaced instrument die out; only the chosen one gets the notes.
+        const auto chosen = (Instrument) instrument[t].load();
+        const auto& ev = trackEvents[t];
+        synths[t].render(engView, chosen == Instrument::synth ? ev : noEvents, 0, n);
+        drums[t].render(engView, chosen == Instrument::drums ? ev : noEvents, 0, n);
+        pianos[t].render(engView, chosen == Instrument::piano ? ev : noEvents, 0, n);
+        if (isToneInstrument(chosen))
+            tones[t].setKind(chosen);
+        tones[t].render(engView, isToneInstrument(chosen) ? ev : noEvents, 0, n);
+
+        // Hosted instrument (VST3): the host mixes it into the track.
+        if (host != nullptr && fxGuard.isLocked() && chosen == Instrument::vst)
+            host->renderInstrument(t, engView, ev, silence || vstOff);
+
+        // Insert effects, in order, before the level and mute.
+        if (fxGuard.isLocked())
+            for (auto& e : effects[t])
+                if (e != nullptr && !e->bypass.load())
+                    e->process(engView, s->bpm);
+
+        const auto g = trackGain(t < numTracks ? &s->tracks[(size_t) t] : nullptr, synths[t].params.volume.load(), synths[t].params.mute.load(),
+                                 (double) position.load(), n, isPlaying, sr, s->bpm);
+        const float gain0 = g.start, gain1 = g.end;
+        {
+            float blockPeak = 0.0f;
+            for (int c = 0; c < std::min(2, outChannels); ++c)
+                for (int i = 0; i < n; ++i)
+                    blockPeak = std::max(blockPeak, std::abs(engView.channel[c][i]));
+            blockPeak *= g.loudest;
+            float cur = trackPeak[t].load();
+            while (blockPeak > cur && !trackPeak[t].compare_exchange_weak(cur, blockPeak)) {}
+        }
+        const float pan = synths[t].params.pan.load();   // balance: the centre stays at full level
+        for (int c = 0; c < outChannels; ++c)
+        {
+            const float side = panSide(c, pan);
+            float startGain = gain0 * side;
+            const float increment = (gain1 * side - startGain) / (float) n;
+            const float* src = engView.channel[c];
+            float* d = out[c];
+            for (int i = 0; i < n; ++i)
+            {
+                d[i] += startGain * src[i];
+                startGain += increment;
+            }
+        }
+    }
+
+    // Master level (the metronome stays outside it) and master meter.
+    {
+        const float mg = masterVolume.load();
+        if (stopFade.active())
+        {
+            float g0 = 1.0f, g1 = 1.0f;
+            const bool over = stopFade.step(n, g0, g1);
+            for (int c = 0; c < outChannels; ++c)
+            {
+                float g = g0;
+                const float inc = (g1 - g0) / (float) n;
+                for (int i = 0; i < n; ++i) { out[c][i] *= g; g += inc; }
+            }
+            if (over)
+                killVoices();   // silent by now: nothing is left to ring on
+        }
+        float peak = 0.0f;
+        for (int c = 0; c < outChannels; ++c)
+        {
+            for (int i = 0; i < n; ++i) out[c][i] *= mg;
+            if (c < 2)
+                for (int i = 0; i < n; ++i)
+                    peak = std::max(peak, std::abs(out[c][i]));
+        }
+        float cur = masterPeak.load();
+        while (peak > cur && !masterPeak.compare_exchange_weak(cur, peak)) {}
+    }
+
+    // Metronome click (Metronome.h): added on top of the master level.
+    if (clicks.count > 0 || click.active())
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            for (int k = 0; k < clicks.count; ++k)
+                if (clicks.pos[k] == i)
+                    click.trigger(clicks.accent[k]);
+
+            if (click.active())
+            {
+                const float v = click.tick(sr);
+                for (int c = 0; c < outChannels; ++c)
+                    out[c][i] += v;
+            }
+        }
+    }
+
+    if (isPlaying)
+    {
+        blockPos = position.load();
+        blockStampMs = nowMs();
+        position += n;
+    }
+}
+}

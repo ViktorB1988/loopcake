@@ -156,9 +156,11 @@ five built-in effects (`Effects.cpp`: delay, Freeverb reverb, chorus, distortion
 attribution). `Song.h`/`Music.h` have no JUCE either. The ports are sample-identical: `tests/GoldenRender.cpp` renders 76 scenarios
 (every instrument, voice stealing, every effect, arp, metronome, multi-track) through the real `Sequencer`, and `tests/golden_baseline.txt`
 matches bit for bit before and after. `tests/SongEditTest.cpp` compiles the whole engine with no JUCE at all (`cmake -S tests -B build_tests`).
-Left in the JUCE adapter (`Source/Sequencer.cpp`): `AudioBuffer`/`MidiBuffer` conversion (`toEvents`/`addEvents`, `AudioView` over the scratch
-buffer), `MidiMessageCollector`, `AbstractFifo` and VST hosting. Next: move the Sequencer transport core itself behind a small interface
-so the AudioWorklet can drive it, then the WASM build spike.
+The sequencer core is extracted too: `engine/Core.{h,cpp}` holds transport, playback, recording capture (own ring buffer),
+arpeggiators, engines, effects and mixing; `Sequencer` is now only the JUCE adapter (audio device block, `MidiMessageCollector` ->
+plain events, VST3 instrument/effect hosting through `engine::InstrumentHost` and `Core::installEffect`). Still 76/76 bit-identical,
+and `Core` has a JUCE-free smoke test. Next: live-MIDI timestamping for the browser (the collector's job on the desktop), then the
+WASM build spike (Emscripten + AudioWorklet calling `Core::render`).
 
 Rough size for full parity: 14-20 weeks for a single developer (engine extraction 3-4, UI canvases 5-7, remainder 4-6, polish 2-3). The estimate is coarse; the spike and step 2 should refine it.
 

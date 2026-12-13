@@ -22,6 +22,7 @@ static Song twoTracks()
     return s;
 }
 
+#include "../engine/Core.h"
 #include "../engine/DrumEngine.h"
 #include "../engine/Effects.h"
 #include "../engine/PianoEngine.h"
@@ -301,6 +302,39 @@ int main()
             CHECK(std::isfinite(l[999]) && std::isfinite(r[999]));
         }
         CHECK(engine::makeEffect(EffectType::none) == nullptr);
+    }
+    // The sequencer core plays, records and reports its position without JUCE.
+    {
+        engine::Core core;
+        core.prepare(44100.0);
+        auto song = std::make_shared<Song>();
+        song->bpm = 120.0; song->tracks.resize(1);
+        Clip c; c.start = 0; c.length = 4;
+        Note note; note.start = 0; note.length = 2; note.pitch = 60; note.velocity = 0.8f;
+        c.notes.push_back(note);
+        song->tracks[0].clips.push_back(c);
+        core.setSong(song);
+        core.setInstrument(0, Instrument::synth);
+        core.setMetronome(false);
+        core.setRecording(true);
+        core.setPlaying(true);
+        std::vector<float> l(441), r(441);
+        float* ch[2] = { l.data(), r.data() };
+        std::vector<engine::MidiEvent> none, live { engine::MidiEvent::noteOn(1, 64, 90, 10) };
+        float peak = 0.0f;
+        for (int b = 0; b < 100; ++b)
+        {
+            core.render(ch, 2, 441, b == 5 ? live : none, nullptr);
+            for (float x : l) peak = std::max(peak, std::abs(x));
+        }
+        CHECK(peak > 0.01f);
+        CHECK(std::abs(core.getPositionBeats() - 100 * 441 / (0.5 * 44100.0)) < 1e-6);
+        std::vector<engine::RecEvent> rec;
+        core.drainRecorded(rec);
+        CHECK(rec.size() == 1 && rec[0].data[1] == 64 && rec[0].samplePos == 5 * 441 + 10);
+        core.setPlaying(false);
+        core.render(ch, 2, 441, none, nullptr);   // stop: fades out, no crash
+        CHECK(core.takeMasterPeak() > 0.0f);
     }
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;
