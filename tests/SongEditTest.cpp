@@ -22,6 +22,27 @@ static Song twoTracks()
     return s;
 }
 
+#include "../engine/DrumEngine.h"
+#include "../engine/Effects.h"
+#include "../engine/PianoEngine.h"
+#include "../engine/SynthEngine.h"
+#include "../engine/ToneEngine.h"
+
+// Renders one note through an engine and returns the peak (0 = silence).
+template <typename Eng>
+static float peakOf(Eng& e, int note, bool hold)
+{
+    e.prepare(44100.0);
+    std::vector<float> l(4410, 0.0f), r(4410, 0.0f);
+    engine::AudioView v; v.numChannels = 2; v.numSamples = 4410; v.channel[0] = l.data(); v.channel[1] = r.data();
+    std::vector<engine::MidiEvent> ev { engine::MidiEvent::noteOn(1, note, 100, 0) };
+    if (!hold) ev.push_back(engine::MidiEvent::noteOff(1, note, 2000));
+    e.render(v, ev, 0, 4410);
+    float p = 0.0f;
+    for (float x : l) p = std::max(p, std::abs(x));
+    return p;
+}
+
 int main()
 {
     // --- addTrack / removeTrack
@@ -259,6 +280,27 @@ int main()
         CHECK(fade.active() && fade.endsWithin(1000) && !fade.endsWithin(999));
         CHECK(!fade.step(400, a, b) && a == 1.0f && std::abs(b - 0.6f) < 1e-6f);
         CHECK(fade.step(1000, a, b) && b == 0.0f && !fade.active());
+    }
+    // Voice engines and effects run without JUCE.
+    {
+        engine::SynthEngine synth; engine::PianoEngine piano; engine::DrumEngine drums; engine::ToneEngine tone;
+        piano.setParams(&synth.params); drums.setParams(&synth.params); tone.setParams(&synth.params);
+        CHECK(peakOf(synth, 60, true) > 0.01f);
+        CHECK(peakOf(piano, 60, true) > 0.01f);
+        CHECK(peakOf(drums, 36, true) > 0.01f);
+        CHECK(peakOf(tone, 48, true) > 0.01f);
+        engine::SynthEngine quiet;
+        CHECK(peakOf(quiet, 60, false) > 0.0f);
+        for (auto type : { EffectType::delay, EffectType::reverb, EffectType::chorus, EffectType::distortion, EffectType::compressor })
+        {
+            auto fx = engine::makeEffect(type);
+            fx->prepare(44100.0);
+            std::vector<float> l(1000, 0.5f), r(1000, 0.5f);
+            engine::AudioView v; v.numChannels = 2; v.numSamples = 1000; v.channel[0] = l.data(); v.channel[1] = r.data();
+            fx->process(v, 120.0);
+            CHECK(std::isfinite(l[999]) && std::isfinite(r[999]));
+        }
+        CHECK(engine::makeEffect(EffectType::none) == nullptr);
     }
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;

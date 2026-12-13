@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(SongEditTest CXX)
 set(CMAKE_CXX_STANDARD 17)
-add_executable(SongEditTest SongEditTest.cpp)
+# The engine must build without JUCE: if it ever includes a JUCE header again, this target stops compiling.
+add_executable(SongEditTest SongEditTest.cpp
+    ../engine/SynthEngine.cpp ../engine/PianoEngine.cpp ../engine/DrumEngine.cpp ../engine/ToneEngine.cpp ../engine/Effects.cpp)
 target_include_directories(SongEditTest PRIVATE ../Source)

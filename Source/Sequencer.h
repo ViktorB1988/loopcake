@@ -5,12 +5,12 @@
 #include <vector>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
-#include "DrumEngine.h"
 #include "Effects.h"
-#include "PianoEngine.h"
-#include "ToneEngine.h"
 #include "Song.h"
-#include "SynthEngine.h"
+#include "../engine/DrumEngine.h"
+#include "../engine/PianoEngine.h"
+#include "../engine/SynthEngine.h"
+#include "../engine/ToneEngine.h"
 #include "../engine/Arpeggiator.h"
 #include "../engine/Metronome.h"
 #include "../engine/Mix.h"
@@ -26,6 +26,12 @@ struct RecEvent
 // Audio-thread engine: transport, song playback, metronome, live MIDI and recording capture.
 // Every track has its own synth; live MIDI goes to the armed track.
 // The message thread controls it through atomics and an immutable Song snapshot.
+using engine::SynthEngine;
+using engine::DrumEngine;
+using engine::PianoEngine;
+using engine::ToneEngine;
+using engine::SynthParams;
+
 class Sequencer : public juce::AudioSource
 {
 public:
@@ -157,7 +163,7 @@ private:
     engine::Arpeggiator arp[maxTracks];
     std::vector<engine::MidiEvent> eventsIn, eventsOut, songEvents;   // scratch, reserved up front
     double freeClock = 0.0;                        // arp clock while the song is stopped
-    juce::MidiBuffer emptyMidi;
+    std::vector<engine::MidiEvent> trackEvents, emptyEvents;   // the track's events for the voice engines (scratch)
     juce::AudioBuffer<float> scratch;
     bool wasPlaying = false;
     engine::StopFade stopFade;   // stop: short fade-out before everything is cut

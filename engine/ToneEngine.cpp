@@ -1,4 +1,6 @@
 #include "ToneEngine.h"
+#include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -11,6 +13,8 @@ namespace
 
     double sawOf(double phase, double inc)  { return 2.0 * phase - 1.0 - polyBlep(phase, inc); }
     double wrap(double p)                    { return p - std::floor(p); }
+
+    template <typename T> T jlimit(T lo, T hi, T v) { return v < lo ? lo : (hi < v ? hi : v); }
 
     constexpr double twoPi = 6.283185307179586;
 }
@@ -68,19 +72,20 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
     }
 }
 
+namespace engine
+{
+
 ToneEngine::ToneEngine()
 {
-    for (int i = 0; i < 8; ++i)
-        synth.addVoice(new ToneVoice(*this));
-    synth.addSound(new SubtractiveSound());
+    pool.addVoices(8, *this);
 }
 
-void ToneVoice::setCurrentPlaybackSampleRate(double newRate)
+void ToneVoice::prepare(double newRate)
 {
-    juce::SynthesiserVoice::setCurrentPlaybackSampleRate(newRate);
+    setSampleRate(newRate);
     adsr.setSampleRate(newRate);
-    filter.prepare({ newRate, 512, 1 });
-    filter.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
+    filter.prepare(newRate);
+    filter.setType(TptFilter::Type::lowpass);
 }
 
 void ToneVoice::updateIncrement()
@@ -88,22 +93,22 @@ void ToneVoice::updateIncrement()
     inc = baseFreq * std::pow(2.0, bend / 12.0) / getSampleRate();
 }
 
-void ToneVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*, int pitchWheel)
+void ToneVoice::startNote(int midiNote, float velocity, int pitchWheel)
 {
     kind = engine.getKind();
     const auto* p = engine.getParams();
     const float tone = p != nullptr ? p->cutoff.load() : 0.5f;
     decay = p != nullptr ? p->resonance.load() : 0.5f;
 
-    baseFreq = juce::MidiMessage::getMidiNoteInHertz(midiNote);
+    baseFreq = noteHz(midiNote);
     bend = (pitchWheel - 8192) / 8192.0 * 2.0;
     level = velocity;
     age = 0.0;
     for (auto& x : ph) x = 0.0;
     filter.reset();
-    filter.setType(kind == Instrument::wind ? juce::dsp::StateVariableTPTFilterType::bandpass
-                   : kind == Instrument::steam ? juce::dsp::StateVariableTPTFilterType::highpass
-                   : juce::dsp::StateVariableTPTFilterType::lowpass);
+    filter.setType(kind == Instrument::wind ? TptFilter::Type::bandpass
+                   : kind == Instrument::steam ? TptFilter::Type::highpass
+                   : TptFilter::Type::lowpass);
     lastOut = 0.0f;
     pk[0] = pk[1] = pk[2] = 0.0;
     brown = 0.0;
@@ -120,8 +125,8 @@ void ToneVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*,
 
     if (kind == Instrument::pluck || kind == Instrument::harp)
     {
-        const double f = juce::jmax(40.0, baseFreq);
-        lineLen = juce::jlimit(2, maxDelay - 1, (int) std::round(getSampleRate() / f));
+        const double f = std::max(40.0, baseFreq);
+        lineLen = std::clamp((int) std::round(getSampleRate() / f), 2, maxDelay - 1);
         for (int i = 0; i < lineLen; ++i)
             line[(size_t) i] = rng.nextFloat() * 2.0f - 1.0f;   // the noise burst that is the "pick"
         linePos = 0;
@@ -130,7 +135,7 @@ void ToneVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*,
     adsr.noteOn();
 }
 
-void ToneVoice::stopNote(float, bool allowTailOff)
+void ToneVoice::stopNote(bool allowTailOff)
 {
     if (allowTailOff)
         adsr.noteOff();
@@ -210,7 +215,7 @@ float ToneVoice::nextSample(float tone)
         }
         case Instrument::lead:
         {
-            const double vib = 1.0 + 0.004 * std::sin(twoPi * 5.2 * age) * juce::jmin(1.0, age * 3.0);
+            const double vib = 1.0 + 0.004 * std::sin(twoPi * 5.2 * age) * std::min(1.0, age * 3.0);
             const double i = inc * vib;
             const double duty = 0.5 + 0.18 * std::sin(twoPi * 0.7 * age);
             const double pulse = sawOf(ph[0], i) - sawOf(wrap(ph[0] + duty), i);
@@ -274,7 +279,7 @@ float ToneVoice::nextSample(float tone)
         }
         case Instrument::sawLead:
         {
-            const double vib = 1.0 + 0.003 * std::sin(twoPi * 5.5 * age) * juce::jmin(1.0, age * 2.0);
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 5.5 * age) * std::min(1.0, age * 2.0);
             double s = 0.0;
             static const double detune[2] = { 0.994, 1.006 };
             for (int k = 0; k < 2; ++k)
@@ -319,7 +324,7 @@ float ToneVoice::nextSample(float tone)
         }
         case Instrument::flute:
         {
-            const double vib = 1.0 + 0.004 * std::sin(twoPi * 5.0 * age) * juce::jmin(1.0, age * 1.5);
+            const double vib = 1.0 + 0.004 * std::sin(twoPi * 5.0 * age) * std::min(1.0, age * 1.5);
             const double s = std::sin(twoPi * ph[0]) + 0.2 * std::sin(twoPi * ph[1]);
             ph[0] = wrap(ph[0] + inc * vib);
             ph[1] = wrap(ph[1] + inc * vib * 2.0);
@@ -354,7 +359,7 @@ float ToneVoice::nextSample(float tone)
         {
             double s = 0.0;
             static const double detune[4] = { 0.994, 0.998, 1.002, 1.006 };
-            const double vib = 1.0 + 0.003 * std::sin(twoPi * 4.6 * age) * juce::jmin(1.0, age * 0.8);
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 4.6 * age) * std::min(1.0, age * 0.8);
             for (int k = 0; k < 4; ++k)
             {
                 const double i = inc * detune[k] * vib;
@@ -401,7 +406,7 @@ float ToneVoice::nextSample(float tone)
         }
         case Instrument::bowed:
         {
-            const double vib = 1.0 + 0.0045 * std::sin(twoPi * 5.0 * age) * juce::jmin(1.0, age * 0.6);
+            const double vib = 1.0 + 0.0045 * std::sin(twoPi * 5.0 * age) * std::min(1.0, age * 0.6);
             double s = 0.0;
             static const double detune[2] = { 0.998, 1.002 };
             for (int k = 0; k < 2; ++k)
@@ -541,14 +546,14 @@ float ToneVoice::nextSample(float tone)
     return 0.0f;
 }
 
-void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int num)
+void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
 {
     if (!adsr.isActive())
         return;
 
     const auto* p = engine.getParams();
     const float tone = p != nullptr ? p->cutoff.load() : 0.5f;
-    const int channels = out.getNumChannels();
+    const int channels = out.numChannels;
 
     // The tone control is a low-pass cutoff (not for the pluck/organ/bell, which shape their own tone).
     const bool filtered = kind == Instrument::bass || kind == Instrument::strings || kind == Instrument::lead
@@ -605,33 +610,33 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
         else if (kind == Instrument::brass)
             cutoff *= 0.25f + 0.75f * (1.0f - (float) std::exp(-age * 9.0));               // opens up after the attack
         else if (kind == Instrument::warmPad)
-            cutoff = juce::jmin(cutoff, 3500.0f);
+            cutoff = std::min(cutoff, 3500.0f);
         else if (kind == Instrument::drone)
-            cutoff = juce::jmin(cutoff, 1400.0f) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.08 * age + 1.0));   // slow breathing
+            cutoff = std::min(cutoff, 1400.0f) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.08 * age + 1.0));   // slow breathing
         else if (kind == Instrument::darkPad)
-            cutoff = juce::jmin(cutoff, 1100.0f);
+            cutoff = std::min(cutoff, 1100.0f);
         else if (kind == Instrument::choirPad)
-            cutoff = juce::jlimit(500.0f, 2600.0f, cutoff) * (0.8f + 0.2f * (float) std::sin(twoPi * 0.2 * age));
+            cutoff = jlimit(500.0f, 2600.0f, cutoff) * (0.8f + 0.2f * (float) std::sin(twoPi * 0.2 * age));
         else if (kind == Instrument::airPad)
-            cutoff = juce::jlimit(300.0f, 6000.0f, (float) baseFreq * 3.0f * (0.7f + 0.6f * tone)) * (0.85f + 0.15f * (float) std::sin(twoPi * 0.15 * age));
+            cutoff = jlimit(300.0f, 6000.0f, (float) baseFreq * 3.0f * (0.7f + 0.6f * tone)) * (0.85f + 0.15f * (float) std::sin(twoPi * 0.15 * age));
         else if (kind == Instrument::tapePad)
-            cutoff = juce::jlimit(300.0f, 2800.0f, cutoff);
+            cutoff = jlimit(300.0f, 2800.0f, cutoff);
         else if (kind == Instrument::frozen)
-            cutoff = juce::jlimit(400.0f, 2400.0f, cutoff) * (0.55f + 0.45f * (0.5f + 0.5f * (float) std::sin(twoPi * 0.1 * age)));
+            cutoff = jlimit(400.0f, 2400.0f, cutoff) * (0.55f + 0.45f * (0.5f + 0.5f * (float) std::sin(twoPi * 0.1 * age)));
         else if (kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise || kind == Instrument::crackle)
             cutoff = 400.0f * std::pow(45.0f, tone);
         else if (kind == Instrument::waves)
-            cutoff = juce::jlimit(150.0f, 4000.0f, 300.0f * std::pow(14.0f, tone)) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.12 * age - 1.2));
+            cutoff = jlimit(150.0f, 4000.0f, 300.0f * std::pow(14.0f, tone)) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.12 * age - 1.2));
         else if (kind == Instrument::wind)
         {
-            cutoff = juce::jlimit(150.0f, 9000.0f, (float) baseFreq * 2.0f * (1.0f + 0.25f * (float) std::sin(twoPi * 0.17 * age)));
+            cutoff = jlimit(150.0f, 9000.0f, (float) baseFreq * 2.0f * (1.0f + 0.25f * (float) std::sin(twoPi * 0.17 * age)));
             q = 2.5f + 4.0f * tone;
         }
         else if (kind == Instrument::steam)
             cutoff = 2500.0f + 9000.0f * tone;
         else if (kind == Instrument::bowed)
-            cutoff = juce::jmin(cutoff, 5000.0f) * (0.4f + 0.6f * (1.0f - (float) std::exp(-age * 1.5)));
-        filter.setCutoffFrequency(juce::jlimit(40.0f, 18000.0f, cutoff));
+            cutoff = std::min(cutoff, 5000.0f) * (0.4f + 0.6f * (1.0f - (float) std::exp(-age * 1.5)));
+        filter.setCutoffFrequency(jlimit(40.0f, 18000.0f, cutoff));
         filter.setResonance(q);
     }
 
@@ -639,7 +644,7 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
     {
         float s = nextSample(tone);
         if (filtered)
-            s = filter.processSample(0, s);
+            s = filter.processSample(s);
         else if (kind == Instrument::pluck || kind == Instrument::harp)
         {
             // simple one-pole tone shaping on top of the string
@@ -658,4 +663,6 @@ void ToneVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int nu
             break;
         }
     }
+}
+
 }

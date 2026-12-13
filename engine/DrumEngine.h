@@ -1,17 +1,22 @@
 #pragma once
 
-#include <juce_audio_basics/juce_audio_basics.h>
-#include "DrumKit.h"
-#include "SynthEngine.h"
+#include <cstdint>
+#include <vector>
+#include "Audio.h"
+#include "MidiEvent.h"
+#include "SynthParams.h"
+#include "../Source/DrumKit.h"
 
 // Synthesised drum machine (no samples): 16 pads, one-shot voices, closed hat chokes open hat.
 // Uses the track's shared parameters: cutoff = tone (low-pass), resonance = decay length.
+namespace engine
+{
 class DrumEngine
 {
 public:
     void setParams(const SynthParams* p) { params = p; }
     void prepare(double sr) { sampleRate = sr; }
-    void render(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, int startSample, int numSamples);
+    void render(AudioView& buffer, const std::vector<MidiEvent>& midi, int startSample, int numSamples);
     void allNotesOff();
 
 private:
@@ -23,7 +28,7 @@ private:
         double age = 0.0;       // samples since trigger
         double phase = 0.0, phase2 = 0.0;
         float lp = 0.0f;        // filter state for noise high-pass
-        juce::uint64 order = 0;
+        std::uint64_t order = 0;
     };
 
     void trigger(int pitch, float velocity);
@@ -38,7 +43,8 @@ private:
     Voice voices[numVoices];
     const SynthParams* params = nullptr;
     double sampleRate = 44100.0;
-    juce::uint32 rng = 12345u;
-    juce::uint64 counter = 0;
+    std::uint32_t rng = 12345u;
+    std::uint64_t counter = 0;
     float toneState = 0.0f;
 };
+}

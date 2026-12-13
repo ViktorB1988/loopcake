@@ -53,10 +53,11 @@ int main()
     const double sr = 44100.0;
     const int bs = 441;   // odd-ish block size so events land mid-block
 
-    // Scenario 1: one instrument per scenario, a short melody, metronome off.
-    for (int inst : { (int) Instrument::synth, (int) Instrument::drums, (int) Instrument::piano, (int) Instrument::bass, (int) Instrument::strings, (int) Instrument::acidBass,
-                      (int) Instrument::warmPad, (int) Instrument::bell, (int) Instrument::lead, (int) Instrument::chip, (int) Instrument::brass, (int) Instrument::marimba })
+    // Scenario 1: every instrument, a short melody, metronome off.
+    const int lastInstrument = (int) Instrument::crackle;
+    for (int inst = 0; inst <= lastInstrument; ++inst)
     {
+        if (inst == (int) Instrument::vst) continue;
         Sequencer seq; seq.prepareToPlay(bs, sr);
         auto song = std::make_shared<Song>();
         song->bpm = 120.0; song->tracks.resize(1);
@@ -66,6 +67,39 @@ int main()
         char name[48]; std::snprintf(name, sizeof name, "instrument %d", inst);
         report(name, run(seq, 400, bs, [](int) {}));
     }
+
+    // Scenario 1b: more simultaneous notes than voices (voice stealing), with custom envelope and parameter changes.
+    for (int inst : { (int) Instrument::synth, (int) Instrument::piano, (int) Instrument::bass, (int) Instrument::drums })
+    {
+        Sequencer seq; seq.prepareToPlay(bs, sr);
+        auto song = std::make_shared<Song>(); song->bpm = 120.0; song->tracks.resize(1);
+        song->tracks[0].instrument = (Instrument) inst;
+        Clip c; c.start = 0; c.length = 8;
+        for (int i = 0; i < 24; ++i) { Note x; x.start = 0.25 * i; x.length = 3.0 + (i % 3); x.pitch = 36 + (i * 5) % 40; x.velocity = 0.5f + 0.02f * i; c.notes.push_back(x); }
+        song->tracks[0].clips.push_back(c);
+        seq.setSong(song); seq.setInstrument(0, (Instrument) inst); seq.setMetronome(false); seq.setPlaying(true);
+        char name[48]; std::snprintf(name, sizeof name, "overload %d", inst);
+        report(name, run(seq, 600, bs, [&](int b)
+        {
+            if (b == 100) { seq.synths[0].params.cutoff = 0.3f; seq.synths[0].params.resonance = 0.8f; }
+            if (b == 200) { seq.synths[0].params.envCustom = true; seq.synths[0].params.envA = 0.05f; seq.synths[0].params.envR = 0.6f; }
+        }));
+    }
+
+    // Scenario 1c: each effect on its own (synth chord), all three parameter positions.
+    for (int fxType : { (int) EffectType::delay, (int) EffectType::reverb, (int) EffectType::chorus, (int) EffectType::distortion, (int) EffectType::compressor })
+        for (float v : { 0.1f, 0.9f })
+        {
+            Sequencer seq; seq.prepareToPlay(bs, sr);
+            auto song = std::make_shared<Song>(); song->bpm = 100.0; song->tracks.resize(1);
+            song->tracks[0].instrument = Instrument::synth;
+            song->tracks[0].clips.push_back(clipWith(0, 8, { {0, 3, 48, 0.9}, {0, 3, 55, 0.9}, {4, 0.5, 60, 1.0}, {5, 0.5, 64, 1.0}, {6, 1, 67, 1.0} }));
+            const float fx[3] = { v, 1.0f - v, 0.7f };
+            seq.setEffect(0, 0, (EffectType) fxType, false, fx);
+            seq.setSong(song); seq.setInstrument(0, Instrument::synth); seq.setMetronome(false); seq.setPlaying(true);
+            char name[48]; std::snprintf(name, sizeof name, "effect %d v=%.1f", fxType, v);
+            report(name, run(seq, 500, bs, [](int) {}));
+        }
 
     // Scenario 2: metronome at all speeds, plus a count-in.
     for (double step : { 1.0, 2.0, 0.5, 0.25 })

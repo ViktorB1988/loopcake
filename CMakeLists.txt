@@ -48,8 +48,8 @@ target_sources(CustomDAW PRIVATE
     Source/MainRecording.cpp
     Source/MainTracks.cpp
     Source/SongEdit.h
-    Source/SynthEngine.cpp
-    Source/SynthEngine.h
+    engine/SynthEngine.cpp
+    engine/SynthEngine.h
     Source/Song.h
     engine/MidiEvent.h
     engine/Rng.h
@@ -60,8 +60,17 @@ target_sources(CustomDAW PRIVATE
     Source/Music.h
     Source/Effects.cpp
     Source/Effects.h
-    Source/ToneEngine.cpp
-    Source/ToneEngine.h
+    engine/Effects.cpp
+    engine/Effects.h
+    engine/Adsr.h
+    engine/Audio.h
+    engine/DelayTimes.h
+    engine/Smoothed.h
+    engine/SynthParams.h
+    engine/TptFilter.h
+    engine/VoicePool.h
+    engine/ToneEngine.cpp
+    engine/ToneEngine.h
     Source/MixerPanel.cpp
     Source/MixerPanel.h
     Source/MidiLearn.cpp
@@ -73,11 +82,11 @@ target_sources(CustomDAW PRIVATE
     Source/EffectsPanel.h
     Source/InstrumentPicker.cpp
     Source/InstrumentPicker.h
-    Source/PianoEngine.cpp
-    Source/PianoEngine.h
+    engine/PianoEngine.cpp
+    engine/PianoEngine.h
     Source/DrumKit.h
-    Source/DrumEngine.cpp
-    Source/DrumEngine.h
+    engine/DrumEngine.cpp
+    engine/DrumEngine.h
     Source/ProjectFile.cpp
     Source/ProjectFile.h
     Source/PianoRollComponent.cpp
@@ -109,10 +118,11 @@ juce_add_console_app(GoldenRender PRODUCT_NAME "GoldenRender")
 target_sources(GoldenRender PRIVATE
     tests/GoldenRender.cpp
     Source/Sequencer.cpp
-    Source/SynthEngine.cpp
-    Source/PianoEngine.cpp
-    Source/DrumEngine.cpp
-    Source/ToneEngine.cpp
+    engine/SynthEngine.cpp
+    engine/PianoEngine.cpp
+    engine/DrumEngine.cpp
+    engine/ToneEngine.cpp
+    engine/Effects.cpp
     Source/Effects.cpp)
 target_include_directories(GoldenRender PRIVATE Source)
 target_compile_definitions(GoldenRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)

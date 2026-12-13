@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 #include "Song.h"
+#include "../engine/DelayTimes.h"
 
 // Names, defaults and value formatting for the built-in effects (shared by the UI and the DSP).
 struct EffectInfo
@@ -27,9 +28,8 @@ inline const EffectInfo& effectInfo(EffectType t)
     return infos[(int) t];
 }
 
-// Delay time steps in beats: 1/16, 1/8, dotted 1/8, 1/4, dotted 1/4, 1/2 note.
-inline int delayIndex(float p)       { return juce::jmin(5, (int) (p * 6.0f)); }
-inline double delayBeats(int index)  { static const double beats[] = { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0 }; return beats[index]; }
+using engine::delayIndex;
+using engine::delayBeats;
 
 inline juce::String effectParamText(EffectType t, int index, float v)
 {

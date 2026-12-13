@@ -1,10 +1,13 @@
 #include "PianoEngine.h"
+#include <algorithm>
+#include <cmath>
+
+namespace engine
+{
 
 PianoEngine::PianoEngine()
 {
-    for (int i = 0; i < 16; ++i)
-        synth.addVoice(new PianoVoice(*this));
-    synth.addSound(new SubtractiveSound());
+    pool.addVoices(16, *this);
 }
 
 void PianoVoice::updateIncrement()
@@ -12,13 +15,13 @@ void PianoVoice::updateIncrement()
     increment = baseFreq * std::pow(2.0, bendSemitones / 12.0) / getSampleRate();
 }
 
-void PianoVoice::startNote(int midiNote, float vel, juce::SynthesiserSound*, int pitchWheel)
+void PianoVoice::startNote(int midiNote, float vel, int pitchWheel)
 {
     const auto* p = engine.getParams();
     const float tone = p != nullptr ? p->cutoff.load() : 0.5f;
     const float decay = p != nullptr ? p->resonance.load() : 0.5f;
 
-    baseFreq = juce::MidiMessage::getMidiNoteInHertz(midiNote);
+    baseFreq = noteHz(midiNote);
     bendSemitones = (pitchWheel - 8192) / 8192.0 * 2.0;
     velocity = vel;
     brightness = 0.3f + 1.7f * tone;                                       // tone 0..1 -> 0.3..2.0
@@ -29,7 +32,7 @@ void PianoVoice::startNote(int midiNote, float vel, juce::SynthesiserSound*, int
     updateIncrement();
 }
 
-void PianoVoice::stopNote(float, bool allowTailOff)
+void PianoVoice::stopNote(bool allowTailOff)
 {
     if (allowTailOff)
         released = true;
@@ -43,21 +46,21 @@ void PianoVoice::pitchWheelMoved(int newValue)
     updateIncrement();
 }
 
-void PianoVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int num)
+void PianoVoice::renderNextBlock(AudioView& out, int start, int num)
 {
     if (!isVoiceActive())
         return;
 
     const double sr = getSampleRate();
     const double dt = 1.0 / sr;
-    const int channels = out.getNumChannels();
+    const int channels = out.numChannels;
     const bool tineFits = baseFreq * 14.0 < 0.45 * sr;
-    const double twoPi = juce::MathConstants<double>::twoPi;
+    const double twoPi = 6.283185307179586476925286766559;
 
     for (int i = 0; i < num; ++i)
     {
         const float t = (float) age;
-        const float attack = juce::jmin(1.0f, t / 0.004f);
+        const float attack = std::min(1.0f, t / 0.004f);
         const float decayEnv = 0.7f * std::exp(-t / tau) + 0.3f * std::exp(-t / (tau * 4.0f));
         const float rel = released ? std::exp((float) -releaseAge / 0.12f) : 1.0f;
 
@@ -85,4 +88,5 @@ void PianoVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int n
             break;
         }
     }
+}
 }

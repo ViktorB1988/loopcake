@@ -1,4 +1,9 @@
 #include "DrumEngine.h"
+#include <cmath>
+
+namespace engine
+{
+namespace { constexpr float twoPiF = 6.28318530717958647692f; }
 
 void DrumEngine::allNotesOff()
 {
@@ -47,7 +52,7 @@ float DrumEngine::tick(Voice& v, float d)
     {
         ph += f / sr;
         if (ph >= 1.0) ph -= 1.0;
-        return std::sin(juce::MathConstants<float>::twoPi * (float) ph);
+        return std::sin(twoPiF * (float) ph);
     };
     auto square = [&](double& ph, float f) { return sine(ph, f) > 0.0f ? 1.0f : -1.0f; };
 
@@ -136,24 +141,24 @@ float DrumEngine::tick(Voice& v, float d)
     return s * v.vel;
 }
 
-void DrumEngine::render(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, int start, int num)
+void DrumEngine::render(AudioView& buffer, const std::vector<MidiEvent>& midi, int start, int num)
 {
     const float cutoff = params != nullptr ? params->cutoff.load() : 1.0f;
     const float res = params != nullptr ? params->resonance.load() : 0.5f;
     const float decay = 0.5f + res;                                           // 0.5x .. 1.5x
     const float freq = 500.0f * std::pow(40.0f, cutoff);                      // tone: 500 Hz .. 20 kHz
-    const float a = 1.0f - std::exp(-juce::MathConstants<float>::twoPi * freq / (float) sampleRate);
+    const float a = 1.0f - std::exp(-twoPiF * freq / (float) sampleRate);
 
-    auto it = midi.begin();
-    const int channels = buffer.getNumChannels();
+    size_t it = 0;
+    const int channels = buffer.numChannels;
 
     for (int i = 0; i < num; ++i)
     {
-        while (it != midi.end() && (*it).samplePosition <= i)
+        while (it < midi.size() && midi[it].pos <= i)
         {
-            const auto m = (*it).getMessage();
+            const auto& m = midi[it];
             if (m.isNoteOn())
-                trigger(m.getNoteNumber(), m.getFloatVelocity());
+                trigger(m.note(), (float) m.velocity() * (1.0f / 127.0f));
             ++it;
         }
 
@@ -166,4 +171,5 @@ void DrumEngine::render(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer
         for (int c = 0; c < channels; ++c)
             buffer.addSample(c, start + i, toneState);
     }
+}
 }

@@ -1,16 +1,20 @@
 #include "SynthEngine.h"
+#include <cmath>
+
+namespace engine
+{
 
 SubtractiveVoice::SubtractiveVoice(const SynthParams& p) : params(p)
 {
     adsr.setParameters({ 0.005f, 0.25f, 0.6f, 0.25f });
-    filter.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
+    filter.setType(TptFilter::Type::lowpass);
 }
 
-void SubtractiveVoice::setCurrentPlaybackSampleRate(double newRate)
+void SubtractiveVoice::prepare(double newRate)
 {
-    juce::SynthesiserVoice::setCurrentPlaybackSampleRate(newRate);
+    setSampleRate(newRate);
     adsr.setSampleRate(newRate);
-    filter.prepare({ newRate, 512, 1 });
+    filter.prepare(newRate);
 }
 
 void SubtractiveVoice::updateIncrement()
@@ -19,9 +23,9 @@ void SubtractiveVoice::updateIncrement()
     increment = freq / getSampleRate();
 }
 
-void SubtractiveVoice::startNote(int midiNote, float velocity, juce::SynthesiserSound*, int pitchWheel)
+void SubtractiveVoice::startNote(int midiNote, float velocity, int pitchWheel)
 {
-    baseFreq = juce::MidiMessage::getMidiNoteInHertz(midiNote);
+    baseFreq = noteHz(midiNote);
     bendSemitones = (pitchWheel - 8192) / 8192.0 * 2.0;
     level = velocity;
     phase = 0.0;
@@ -34,7 +38,7 @@ void SubtractiveVoice::startNote(int midiNote, float velocity, juce::Synthesiser
     adsr.noteOn();
 }
 
-void SubtractiveVoice::stopNote(float, bool allowTailOff)
+void SubtractiveVoice::stopNote(bool allowTailOff)
 {
     if (allowTailOff)
     {
@@ -60,12 +64,12 @@ static double polyBlep(double t, double dt)
     return 0.0;
 }
 
-void SubtractiveVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start, int num)
+void SubtractiveVoice::renderNextBlock(AudioView& out, int start, int num)
 {
     if (!adsr.isActive())
         return;
 
-    const int channels = out.getNumChannels();
+    const int channels = out.numChannels;
 
     // Cutoff 40 Hz..18 kHz (exponential), resonance Q 0.7..9.7; updated once per block.
     const float cut = params.cutoff.load();
@@ -77,7 +81,7 @@ void SubtractiveVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start,
     {
         const double saw = 2.0 * phase - 1.0 - polyBlep(phase, increment);
         const float env = adsr.getNextSample();
-        const float s = filter.processSample(0, (float) saw) * env * level * 0.25f;
+        const float s = filter.processSample((float) saw) * env * level * 0.25f;
 
         for (int c = 0; c < channels; ++c)
             out.addSample(c, start + i, s);
@@ -96,17 +100,16 @@ void SubtractiveVoice::renderNextBlock(juce::AudioBuffer<float>& out, int start,
 
 SynthEngine::SynthEngine()
 {
-    for (int i = 0; i < 16; ++i)
-        synth.addVoice(new SubtractiveVoice(params));
-    synth.addSound(new SubtractiveSound());
+    pool.addVoices(16, params);
 }
 
 void SynthEngine::prepare(double sampleRate)
 {
-    synth.setCurrentPlaybackSampleRate(sampleRate);
+    pool.setSampleRate(sampleRate);
 }
 
-void SynthEngine::render(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, int startSample, int numSamples)
+void SynthEngine::render(AudioView& buffer, const std::vector<MidiEvent>& midi, int startSample, int numSamples)
 {
-    synth.renderNextBlock(buffer, midi, startSample, numSamples);
+    pool.render(buffer, midi, startSample, numSamples);
+}
 }

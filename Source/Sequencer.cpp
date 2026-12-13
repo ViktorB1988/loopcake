@@ -194,7 +194,7 @@ void Sequencer::prepareToPlay(int, double sr)
     }
     pluginWork.setSize(8, PluginEffect::maxBlock);
     collector.reset(sr);
-    eventsIn.reserve(512); eventsOut.reserve(512); songEvents.reserve(4096);
+    trackEvents.reserve(512); eventsIn.reserve(512); eventsOut.reserve(512); songEvents.reserve(4096);
 }
 
 void Sequencer::killVoices()
@@ -330,12 +330,18 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         scratch.clear();
         // All engines run so that tails of a replaced instrument die out; only the chosen one gets the notes.
         const auto chosen = (Instrument) instrument[t].load();
-        synths[t].render(scratch, chosen == Instrument::synth ? trackMidi[t] : emptyMidi, 0, n);
-        drums[t].render(scratch, chosen == Instrument::drums ? trackMidi[t] : emptyMidi, 0, n);
-        pianos[t].render(scratch, chosen == Instrument::piano ? trackMidi[t] : emptyMidi, 0, n);
+        toEvents(trackMidi[t], trackEvents);
+        engine::AudioView engView;
+        engView.numChannels = juce::jmin(engine::AudioView::maxChannels, outChannels);
+        engView.numSamples = n;
+        for (int c = 0; c < engView.numChannels; ++c)
+            engView.channel[c] = scratch.getWritePointer(c);
+        synths[t].render(engView, chosen == Instrument::synth ? trackEvents : emptyEvents, 0, n);
+        drums[t].render(engView, chosen == Instrument::drums ? trackEvents : emptyEvents, 0, n);
+        pianos[t].render(engView, chosen == Instrument::piano ? trackEvents : emptyEvents, 0, n);
         if (isToneInstrument(chosen))
             tones[t].setKind(chosen);
-        tones[t].render(scratch, isToneInstrument(chosen) ? trackMidi[t] : emptyMidi, 0, n);
+        tones[t].render(engView, isToneInstrument(chosen) ? trackEvents : emptyEvents, 0, n);
 
         // Hosted VST3 instrument: renders into a work buffer and is mixed into the track.
         if (fxGuard.isLocked() && chosen == Instrument::vst && pluginInstr[t] != nullptr && n <= PluginEffect::maxBlock)
@@ -362,7 +368,7 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         if (fxGuard.isLocked())
             for (auto& e : effects[t])
                 if (e != nullptr && !e->bypass.load())
-                    e->process(scratch, s->bpm);
+                    e->process(engView, s->bpm);
 
         const auto g = engine::trackGain(t < numTracks ? &s->tracks[(size_t) t] : nullptr, synths[t].params.volume.load(), synths[t].params.mute.load(),
                                          (double) position.load(), n, isPlaying, sr, s->bpm);

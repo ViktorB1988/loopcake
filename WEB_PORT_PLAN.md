@@ -149,12 +149,16 @@ Out of scope for v1 (controller-centric desktop app). Do not break basic scrolli
 10. **Persistence/PWA/offline, settings, autosave, error banners, help/shortcut sheet.**
 11. **CI/CD to Pages, README, licence check, browser matrix (Chrome/Edge/Firefox), combined performance and polish pass before the first public release.**
 
-**Progress on step 2 (engine extraction):** the sequencing logic is already JUCE-free in `engine/` (scheduler with solo rules,
-arpeggiator, metronome/click, track gain and pan, stop fade, plain `MidiEvent`/`Rng`), and `Song.h`/`Music.h` no longer use JUCE.
-`tests/SongEditTest.cpp` compiles them with no JUCE at all. `tests/GoldenRender.cpp` (CMake target `GoldenRender`) renders 27 fixed
-scenarios through the real `Sequencer` and prints a hash per scenario; `tests/golden_baseline.txt` holds the reference. Still to do: the
-voice engines (`SynthEngine`, `PianoEngine`, `ToneEngine`, `DrumEngine`: `juce::Synthesiser`, `ADSR`, `dsp` filter), `Effects`
-(`dsp::Compressor`, `AudioBuffer`) and the buffer plumbing in `Sequencer` (`AudioBuffer`, `MidiBuffer`, VST hosting).
+**Progress on step 2 (engine extraction):** the sound engine is now JUCE-free in `engine/`: scheduler with solo rules, arpeggiator,
+metronome, track gain/pan, stop fade, plain `MidiEvent`/`Rng`, and the voice engines (`SynthEngine`, `PianoEngine`, `ToneEngine`,
+`DrumEngine`) on top of ported primitives (`Adsr`, `TptFilter`, `VoicePool` = replacement for `juce::Synthesiser`, `Smoothed`), plus all
+five built-in effects (`Effects.cpp`: delay, Freeverb reverb, chorus, distortion, compressor, ported from the JUCE 8 classes - keep the
+attribution). `Song.h`/`Music.h` have no JUCE either. The ports are sample-identical: `tests/GoldenRender.cpp` renders 76 scenarios
+(every instrument, voice stealing, every effect, arp, metronome, multi-track) through the real `Sequencer`, and `tests/golden_baseline.txt`
+matches bit for bit before and after. `tests/SongEditTest.cpp` compiles the whole engine with no JUCE at all (`cmake -S tests -B build_tests`).
+Left in the JUCE adapter (`Source/Sequencer.cpp`): `AudioBuffer`/`MidiBuffer` conversion (`toEvents`/`addEvents`, `AudioView` over the scratch
+buffer), `MidiMessageCollector`, `AbstractFifo` and VST hosting. Next: move the Sequencer transport core itself behind a small interface
+so the AudioWorklet can drive it, then the WASM build spike.
 
 Rough size for full parity: 14-20 weeks for a single developer (engine extraction 3-4, UI canvases 5-7, remainder 4-6, polish 2-3). The estimate is coarse; the spike and step 2 should refine it.
 
