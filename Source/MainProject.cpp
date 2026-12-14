@@ -310,7 +310,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0 })
         v << x << ",";
     return v;
 }
@@ -333,6 +333,13 @@ void MainComponent::loadSettings()
         if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
             setTheme(th);
         timeline.setTrackHeight(xml->getIntAttribute("trackHeight", 64));
+        timeline.setPpb(xml->getDoubleAttribute("timelineZoom", 40.0));
+        pianoRoll.setZoom(xml->getDoubleAttribute("rollZoomX", 1.0), xml->getIntAttribute("rollRowH", 0));
+        stepSeq.setZoom(xml->getIntAttribute("stepCellW", 26), xml->getIntAttribute("stepRowH", 22));
+        if (const int panel = xml->getIntAttribute("bottomPanel", 0); panel == 2 && !stepsOpen)
+            openSteps();
+        else if (panel == 1 && !pianoRollOpen)
+            openPianoRoll();
         updateQuantizeButton();
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
             toggleMixer();
@@ -366,6 +373,12 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("uiPercent", Palette::uiPercent);
     xml.setAttribute("fontPercent", Palette::fontPercent);
     xml.setAttribute("trackHeight", timeline.trackHeight);
+    xml.setAttribute("timelineZoom", timeline.getPpb());
+    xml.setAttribute("rollZoomX", pianoRoll.getZoomX());
+    xml.setAttribute("rollRowH", pianoRoll.getRowZoom());
+    xml.setAttribute("stepCellW", stepSeq.getCellW());
+    xml.setAttribute("stepRowH", stepSeq.getRowH());
+    xml.setAttribute("bottomPanel", stepsOpen ? 2 : pianoRollOpen ? 1 : 0);
     const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
     file.getParentDirectory().createDirectory();
     xml.writeTo(file);
@@ -398,25 +411,100 @@ void MainComponent::quitStep(int from)
             });
             return;
         }
-    autosaveFile().deleteFile();
+    saveSession();   // everything is saved or discarded by now: the open projects are remembered, the backups go
     juce::JUCEApplication::quit();
 }
 
-// On launch: recover the autosave backup if a previous run did not exit cleanly,
-// otherwise reopen the last project.
+// The open projects are written to session.json (with a backup of the unsaved changes of each), so after a restart - or a crash -
+// all the tabs come back, every backup belonging to its own project file.
+void MainComponent::saveSession(bool force)
+{
+    juce::Array<juce::var> list;
+    juce::String sig = juce::String(activeProject) + ";";
+    for (int i = 0; i < (int) projects.size(); ++i)
+    {
+        const bool live = i == activeProject;
+        const auto& file = live ? currentFile : projects[(size_t) i].file;
+        const bool isDirty = live ? dirty : projects[(size_t) i].dirty;
+        sig += file.getFullPathName() + (isDirty ? "*" : "") + ";";
+        auto* entry = new juce::DynamicObject();
+        entry->setProperty("file", file.getFullPathName());
+        entry->setProperty("unsaved", isDirty);
+        list.add(juce::var(entry));
+    }
+    // The list is rewritten whenever it changes (tabs, files, unsaved marks); the backups of unsaved changes also on `force` (every 30 s).
+    if (!force && sig == lastSessionSig)
+        return;
+    lastSessionSig = sig;
+    dataDir().createDirectory();
+    for (int i = 0; i < (int) projects.size(); ++i)
+    {
+        const bool live = i == activeProject;
+        const bool isDirty = live ? dirty : projects[(size_t) i].dirty;
+        if (!isDirty)
+        {
+            projectBackup(i).deleteFile();
+            continue;
+        }
+        if (live)
+            captureVstStates();
+        projectBackup(i).replaceWithText(ProjectFile::toJson(live ? song : projects[(size_t) i].song));
+    }
+    for (int i = (int) projects.size(); i < 64; ++i)
+        projectBackup(i).deleteFile();
+    auto* root = new juce::DynamicObject();
+    root->setProperty("active", activeProject);
+    root->setProperty("projects", list);
+    sessionFile().replaceWithText(juce::JSON::toString(juce::var(root)));
+}
+
+// On launch: bring back the open projects (unsaved changes from their backups). Without a session file: the last project.
 void MainComponent::restoreLastSession()
 {
-    const juce::File last(lastProjectFile().loadFileAsString().trim());
-    const bool haveLast = last.getFullPathName().isNotEmpty() && last.existsAsFile();
-
-    if (autosaveFile().existsAsFile() && readProject(autosaveFile()))
+    std::vector<OpenProject> restored;
+    int active = 0;
+    if (const auto root = juce::JSON::parse(sessionFile()); root.isObject())
     {
-        currentFile = haveLast ? last : juce::File();
-        dirty = true;
+        active = (int) root.getProperty("active", 0);
+        if (auto* list = root.getProperty("projects", {}).getArray())
+            for (int i = 0; i < list->size(); ++i)
+            {
+                const auto& entry = (*list)[i];
+                const juce::File file(entry.getProperty("file", "").toString());
+                const bool unsaved = (bool) entry.getProperty("unsaved", false);
+                OpenProject p;
+                if (unsaved && projectBackup(i).existsAsFile() && ProjectFile::fromJson(projectBackup(i).loadFileAsString(), p.song))
+                    p.dirty = true;                 // the unsaved changes come back, still marked as unsaved
+                else if (file.getFullPathName().isNotEmpty() && file.existsAsFile() && ProjectFile::fromJson(file.loadFileAsString(), p.song))
+                    p.dirty = false;
+                else
+                    continue;                       // gone and nothing to restore
+                p.file = file;
+                p.committed = p.song;
+                restored.push_back(std::move(p));
+                if (i == active)
+                    active = (int) restored.size() - 1;
+                else if (i < active)
+                    --active;
+            }
     }
-    else if (haveLast && readProject(last))
+    if (!restored.empty())
+    {
+        projects = std::move(restored);
+        loadProjectState(juce::jlimit(0, (int) projects.size() - 1, active));
+        return;
+    }
+
+    // No session (an older version ran last): the last project, or the old single backup as a project of its own.
+    const juce::File last(lastProjectFile().loadFileAsString().trim());
+    if (last.getFullPathName().isNotEmpty() && last.existsAsFile() && readProject(last))
     {
         currentFile = last;
         dirty = false;
+    }
+    if (autosaveFile().existsAsFile() && readProject(autosaveFile()))
+    {
+        currentFile = juce::File();   // never attached to the last project's file: it may be something else
+        dirty = true;
     }
 }

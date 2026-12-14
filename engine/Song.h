@@ -303,6 +303,7 @@ struct Track
     std::vector<AutoPoint> volumeAuto;   // sorted by beat
     Arp arp;
     bool collapsed = false;               // shown as a slim row in the timeline
+    int minLanes = 1;                     // lanes added by hand stay, even without clips
     int colour = -1;                      // colour swatch (see Palette); -1 = the default colour, the same for every track
     Env env;                              // envelope of the current instrument
     std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
@@ -350,8 +351,21 @@ inline void tidyTakes(Track& track)
 
 inline int laneCountOf(const Track& track)
 {
-    int n = 1;
+    int n = std::max(1, track.minLanes);
     for (const auto& c : track.clips) n = std::max(n, c.lane + 1);
+    return n;
+}
+
+// The lane a new take goes to: the first lane without clips (e.g. one added by hand), else a new one below.
+inline int newTakeLane(const Track& track)
+{
+    const int n = laneCountOf(track);
+    for (int l = 0; l < n; ++l)
+    {
+        bool used = false;
+        for (const auto& c : track.clips) used = used || c.lane == l;
+        if (!used) return l;
+    }
     return n;
 }
 

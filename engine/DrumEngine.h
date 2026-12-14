@@ -27,6 +27,8 @@ private:
         float vel = 0.0f;
         double age = 0.0;       // samples since trigger
         double phase = 0.0, phase2 = 0.0;
+        bool dying = false;     // retriggered: fades out quickly instead of being cut (a cut makes a click)
+        float fade = 1.0f;
         float lp = 0.0f;        // filter state for noise high-pass
         std::uint64_t order = 0;
     };

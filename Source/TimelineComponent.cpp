@@ -328,7 +328,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
     for (int t = 0; t < n; ++t)
     {
         const auto laneShaded = Palette::flatLanes ? laneBg : laneBg.darker(0.35f);   // (the dark theme sinks the lanes below the background)
-        g.setColour(t == armedTrack ? laneShaded.interpolatedWith(laneArm, 0.55f) : laneShaded);   // the active lane is only slightly lighter
+        g.setColour(lit(t) ? laneShaded.interpolatedWith(laneArm, 0.55f) : laneShaded);   // the active lane is only slightly lighter
         g.fillRect(headerW, laneTop(t), w - headerW, blockH(t));
     }
     if (Palette::crumb.getAlpha() > 0)   // sponge crumbs: a tiled sprinkle of tiny dots over the lanes
@@ -741,11 +741,11 @@ void TimelineComponent::paintContent(juce::Graphics& g)
     {
         const auto& tr = song.tracks[(size_t) t];
         const int top = laneTop(t);
-        if (t == armedTrack)
+        if (lit(t))
         {
             g.setColour(Palette::headerArmed);   // active header: a little lighter, still purple
             g.fillRect(0, top, headerW - 1, blockH(t));
-            g.setColour(sequencer.isRecording() ? rec : Palette::armedMark);
+            g.setColour(sequencer.isRecording() && t == armedTrack ? rec : Palette::armedMark);
             g.fillRect(0, top, 5, blockH(t));   // arm marker
         }
 
@@ -909,7 +909,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
     for (int t = 0; t < n; ++t)
     {
         const int y = laneTop(t) + blockH(t) - 3;
-        if (t != armedTrack)
+        if (!lit(t))
         {
             g.setColour(bg.darker(0.5f));
             g.fillRect(0, y, headerW, 3);   // the active track is highlighted all the way down
@@ -919,11 +919,12 @@ void TimelineComponent::paintContent(juce::Graphics& g)
 
     }
     // The active track gets an outline around its header and lane.
-    if (armedTrack >= 0 && armedTrack < n)
-    {
-        g.setColour((sequencer.isRecording() ? rec : Palette::armedMark).withAlpha(0.7f));
-        g.drawRect(0, laneTop(armedTrack), w, blockH(armedTrack), 2);
-    }
+    for (int t = 0; t < n; ++t)
+        if (lit(t))
+        {
+            g.setColour((sequencer.isRecording() && t == armedTrack ? rec : Palette::armedMark).withAlpha(0.7f));
+            g.drawRect(0, laneTop(t), w, blockH(t), 2);
+        }
     g.setColour(gridBar);
     g.drawVerticalLine(headerW - 1, 0.0f, (float) getHeight());
 
@@ -1372,6 +1373,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                                 hasNotes && lo + o * 12 >= 0 && hi + o * 12 <= 127);
             menu.addSubMenu("Transpose octave", octaves, hasNotes && tr.instrument != Instrument::drums);
             menu.addSeparator();
+            menu.addItem(4, "Add lane", !isCollapsed(t) && laneCountOf(tr) < 16);
             menu.addItem(1, "Delete track", numTracks() > 1);
             menu.showMenuAsync(juce::PopupMenu::Options(), [this, t, tonic, isMinor](int result)
             {
@@ -1402,6 +1404,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 if (result == 1 && onDeleteTrack)         onDeleteTrack(t);
                 else if (result == 2 && onPickInstrument) onPickInstrument(t);
                 else if (result == 3)                     beginRename(t);
+                else if (result == 4 && onAddLane)        onAddLane(t);
             });
             return;
         }
@@ -1783,11 +1786,13 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
     }
 
     // Clicking the highlighted clip again takes the highlight away.
-    if (toggleOnUp && !e.mouseWasDraggedSinceMouseDown() && e.getNumberOfClicks() == 1 && selectedClip >= 0)
+    if (toggleOnUp && !e.mods.isPopupMenu() && !e.mouseWasDraggedSinceMouseDown() && e.getNumberOfClicks() == 1 && selectedClip >= 0)
     {
         selectedClip = -1;
+        deselectingClip = true;   // the track is not highlighted by this
         if (onSelect)
             onSelect(selectedClipTrack, -1);
+        deselectingClip = false;
     }
     toggleOnUp = false;
 

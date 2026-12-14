@@ -35,6 +35,8 @@ namespace ProjectFile
                     c->setProperty("name", juce::String(clip.name));
                 if (clip.patternLength > 0.0)
                     c->setProperty("loop", clip.patternLength);
+                if (clip.lane > 0)
+                    c->setProperty("lane", clip.lane);   // optional: the take lane (older files and the web port work it out from the overlaps)
                 c->setProperty("notes", juce::var(notes));
                 clips.add(juce::var(c));
             }
@@ -56,6 +58,8 @@ namespace ProjectFile
             t->setProperty("mute", track.mute);
             if (track.collapsed)
                 t->setProperty("collapsed", true);
+            if (track.minLanes > 1)
+                t->setProperty("lanes", track.minLanes);
             if (track.colour >= 0)
                 t->setProperty("colour", track.colour);
             if (track.env.custom)
@@ -201,6 +205,7 @@ namespace ProjectFile
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
                 track.collapsed = (bool) tv.getProperty("collapsed", false);
+                track.minLanes = juce::jlimit(1, 16, (int) tv.getProperty("lanes", 1));
                 track.colour = juce::jlimit(-1, 7, (int) tv.getProperty("colour", -1));
                 {
                     const auto av = tv.getProperty("arp", {});
@@ -285,6 +290,7 @@ namespace ProjectFile
                         clip.name = cv.getProperty("name", "").toString().toStdString();
                         clip.length = juce::jmax(1.0, (double) cv.getProperty("length", 4.0));
                         clip.patternLength = juce::jmax(0.0, (double) cv.getProperty("loop", 0.0));
+                        clip.lane = juce::jlimit(0, 64, (int) cv.getProperty("lane", 0));
                         if (auto* notes = cv.getProperty("notes", {}).getArray())
                             for (auto& nv : *notes)
                                 if (auto* a = nv.getArray(); a != nullptr && a->size() >= 4)

@@ -66,6 +66,7 @@ void MainComponent::copySelectedClip()
     if (!SongEdit::validClip(song, t, i))
         return;
     clipboardClip = song.tracks[(size_t) t].clips[(size_t) i];
+    clipboardTrack = t;
     haveClipboardClip = true;
 }
 
@@ -80,7 +81,8 @@ void MainComponent::pasteClip()
 {
     if (tracksLocked() || !haveClipboardClip)
         return;
-    const auto r = SongEdit::pasteClip(song, clipboardClip, armedTrack, sequencer.getPositionBeats());   // at the position line, on the active track
+    const auto r = SongEdit::pasteClip(song, clipboardClip, armedTrack, sequencer.getPositionBeats(),
+                                     armedTrack == clipboardTrack ? clipboardClip.lane : 0);   // at the position line, on the active track (same lane as the copy)
     if (!r)
         return;
     timeline.selectedClipTrack = r.track;
@@ -121,10 +123,11 @@ void MainComponent::splitSelectedClip()
     const auto r = SongEdit::splitClip(song, t, i, head);
     if (!r)
         return;
-    timeline.selectedClip = r.clip;
+    timeline.extraSel.clear();
+    timeline.selectedClip = -1;   // after a split nothing is highlighted
     timeline.selectedClipTrack = r.track;
     if (pianoRollOpen)
-        pianoRoll.setClip(r.track, r.clip);
+        pianoRoll.setClip(r.track, r.clip);   // the roll keeps showing the first half (clip numbers shift)
     publishSong();
 }
 

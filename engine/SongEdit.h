@@ -98,14 +98,14 @@ namespace SongEdit
     }
 
     // Puts a copy of `clip` on a track at `beat` (rounded to a quarter), directly after an existing clip, never on top of one.
-    inline Result pasteClip(Song& s, const Clip& clip, int track, double beat)
+    inline Result pasteClip(Song& s, const Clip& clip, int track, double beat, int lane = 0)
     {
         if (!validTrack(s, track))
             return {};
         Clip copy = clip;
         copy.start = std::max(0.0, std::round(beat * 4.0) / 4.0);
         auto& clips = s.tracks[(size_t) track].clips;
-        copy.lane = 0;
+        copy.lane = std::max(0, lane);
         copy.start = freeClipStart(clips, copy.start, copy.length, -1, true, copy.lane);
         clips.push_back(std::move(copy));
         return { true, track, (int) clips.size() - 1 };

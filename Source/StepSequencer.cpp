@@ -7,8 +7,7 @@
 
 namespace
 {
-    const double stepLengths[] = { 0.25, 0.5, 1.0, 2.0 };
-    const char* stepLengthNames[] = { "1/16", "1/8", "1/4", "1/2" };
+    const char* gridNames[] = { "1/32", "1/16", "1/8", "1/4" };
     constexpr float defaultVelocity = 0.787f;
 
     juce::String pitchLabel(int pitch)
@@ -19,18 +18,54 @@ namespace
 
 StepSequencer::StepSequencer(Song& s, Sequencer& q) : song(s), sequencer(q)
 {
-    for (auto* b : { &lengthButton, &clearButton, &barsLess, &barsMore })
+    for (auto* b : { &lengthButton, &quantizeButton, &clearButton, &barsLess, &barsMore })
     {
         b->setWantsKeyboardFocus(false);
         b->setMouseClickGrabsKeyboardFocus(false);
         addAndMakeVisible(*b);
     }
-    lengthButton.setButtonText(juce::String("Step ") + stepLengthNames[lengthIndex]);
-    lengthButton.setTooltip("Length of the steps you add");
+    lengthButton.setButtonText(juce::String("Grid ") + gridNames[gridIndex]);
+    lengthButton.setTooltip("How fine the columns are: 1/32, 1/16, 1/8 or 1/4 note. A new step fills one column");
     lengthButton.onClick = [this]
     {
-        lengthIndex = (lengthIndex + 1) % 4;
-        lengthButton.setButtonText(juce::String("Step ") + stepLengthNames[lengthIndex]);
+        const double old = unit();
+        gridIndex = (gridIndex + 1) % 4;
+        scrollStep = scrollStep * old / unit();   // the same place stays at the left edge
+        shownStep = -1;
+        hasSel = false;
+        lengthButton.setButtonText(juce::String("Grid ") + gridNames[gridIndex]);
+        updateScrollBar();
+        repaint();
+    };
+    quantizeButton.setButtonText("Quantize");
+    quantizeButton.setTooltip("Move every step exactly onto a column (notes recorded or moved in between get snapped)");
+    quantizeButton.onClick = [this]
+    {
+        auto* c = clip();
+        if (c == nullptr || c->notes.empty())
+            return;
+        const double length = c->patternLength > 0.0 ? c->patternLength : c->length;
+        for (auto& n : c->notes)
+        {
+            n.start = juce::jlimit(0.0, juce::jmax(0.0, length - unit()), std::round(n.start / unit()) * unit());
+            n.length = juce::jmax(unit(), std::round(n.length / unit()) * unit());
+        }
+        // two steps of one pitch must not end up on top of each other: later ones replace the same spot, earlier ones end where the next begins
+        std::stable_sort(c->notes.begin(), c->notes.end(), [](const Note& a, const Note& b) { return a.pitch != b.pitch ? a.pitch < b.pitch : a.start < b.start; });
+        std::vector<Note> kept;
+        for (const auto& n : c->notes)
+        {
+            if (!kept.empty() && kept.back().pitch == n.pitch)
+            {
+                if (std::abs(kept.back().start - n.start) < 1.0e-6)
+                    continue;   // the same step twice
+                kept.back().length = juce::jmin(kept.back().length, n.start - kept.back().start);
+            }
+            kept.push_back(n);
+        }
+        c->notes = std::move(kept);
+        changed();
+        repaint();
     };
     clearButton.setButtonText("Clear");
     clearButton.setTooltip("Remove every step of this clip (Ctrl+Z brings them back)");
@@ -57,11 +92,11 @@ StepSequencer::StepSequencer(Song& s, Sequencer& q) : song(s), sequencer(q)
     applyColours();
 }
 
-double StepSequencer::newStepLength() const { return stepLengths[lengthIndex]; }
+double StepSequencer::newStepLength() const { return unit(); }
 
 void StepSequencer::applyColours()
 {
-    for (auto* b : { &lengthButton, &clearButton, &barsLess, &barsMore })
+    for (auto* b : { &lengthButton, &quantizeButton, &clearButton, &barsLess, &barsMore })
     {
         b->setComponentID("tool");   // the same outlined look as the piano roll's buttons
         b->setColour(juce::TextButton::textColourOffId, Palette::toolButton);
@@ -116,7 +151,7 @@ void StepSequencer::buildRows()
     rows.clear();
     if (isDrums())
     {
-        for (int i = 0; i < drumPads; ++i)
+        for (int i = drumPads - 1; i >= 0; --i)   // same order as the piano roll: the highest pad on top
             rows.push_back({ drumFirstNote + i, drumName(i), true });
         return;
     }
@@ -178,7 +213,7 @@ int StepSequencer::findNote(int row, int step) const
     if (c == nullptr || row < 0 || row >= (int) rows.size())
         return -1;
     const auto& r = rows[(size_t) row];
-    const double lo = step * 0.25 - 0.125, hi = step * 0.25 + 0.125;
+    const double lo = step * unit() - unit() / 2, hi = step * unit() + unit() / 2;
     auto samePitchAs = [&](const Note& n) { return r.drum ? drumIndex(n.pitch) == drumIndex(r.pitch) : n.pitch == r.pitch; };
     for (int i = 0; i < (int) c->notes.size(); ++i)   // a note that starts in this cell ...
     {
@@ -213,8 +248,8 @@ void StepSequencer::addNote(int row, int step)
     if (c == nullptr)
         return;
     Note n;
-    n.start = step * 0.25;
-    n.length = juce::jmin(stepLengths[lengthIndex], contentBeats() - n.start);
+    n.start = step * unit();
+    n.length = juce::jmin(unit(), contentBeats() - n.start);
     n.pitch = rows[(size_t) row].pitch;
     for (const auto& o : c->notes)   // does not run into the next note of the same pitch
         if (o.pitch == n.pitch && o.start > n.start + 1.0e-6)
@@ -251,7 +286,7 @@ double StepSequencer::currentStep()
     if (c != nullptr && c->patternLength > 0.0 && rel >= 0.0)
         rel = std::fmod(rel, c->patternLength);
     if (rel >= -1.0e-9 && rel <= contentBeats() + 1.0e-9)
-        return juce::jmax(0.0, rel * 4.0);
+        return juce::jmax(0.0, rel / unit());
     return -1.0;
 }
 
@@ -267,12 +302,29 @@ void StepSequencer::tick()
         return;
     const auto grid = gridArea();
     auto column = [&](int st) { return juce::Rectangle<int>((int) stepX(st) - 1, grid.getY(), cellW + 2, grid.getHeight()); };
+    // A note longer than one column lights up as a whole while it sounds, so it is repainted completely (not only the column).
+    auto repaintSoundingNotes = [&](int st)
+    {
+        const auto* c = clip();
+        if (c == nullptr || st < 0)
+            return;
+        const double rel = st * unit();
+        for (const auto& n : c->notes)
+            if (rel >= n.start - 1.0e-9 && rel < n.start + n.length - 1.0e-9)
+                repaint((int) stepX(n.start / unit()) - 1, grid.getY(), (int) (n.length / unit() * cellW) + 4, grid.getHeight());
+    };
     if (shownStep >= 0 && step != shownStep)
+    {
         repaint(column(shownStep));
+        repaintSoundingNotes(shownStep);
+    }
     shownStep = step;
     shownPlaying = playing;
     if (step >= 0)
+    {
         repaint(column(step));
+        repaintSoundingNotes(step);
+    }
 }
 
 void StepSequencer::seekFromX(float x)
@@ -280,7 +332,7 @@ void StepSequencer::seekFromX(float x)
     const auto* c = clip();
     const double clipStart = c != nullptr ? c->start : std::floor(sequencer.getPositionBeats() / song.barBeats()) * song.barBeats();
     const double step = juce::jlimit(0.0, (double) numSteps(), std::round(scrollStep + (x - (float) labelW) / (double) cellW));
-    const double beat = clipStart + step * 0.25;
+    const double beat = clipStart + step * unit();
     if (onSeek)
         onSeek(beat);
     else
@@ -309,9 +361,9 @@ void StepSequencer::changeBars(int delta)
 void StepSequencer::resized()
 {
     int x = getWidth() - 8;
-    for (auto* b : { &barsMore, &barsLess, &clearButton, &lengthButton })
+    for (auto* b : { &barsMore, &barsLess, &clearButton, &lengthButton, &quantizeButton })
     {
-        const int w = b == &lengthButton ? 84 : b == &clearButton ? 62 : 62;
+        const int w = b == &lengthButton ? 84 : b == &quantizeButton ? 76 : 62;
         x -= w;
         b->setBounds(x, 3, w, toolH - 6);
         x -= 6;
@@ -403,9 +455,9 @@ void StepSequencer::paint(juce::Graphics& g)
             const float x = stepX(st);
             if (x < (float) labelW - 40 || x > (float) getWidth())
                 continue;
-            const double beat = clipStart + st * 0.25;
+            const double beat = clipStart + st * unit();
             const bool bar = std::abs(std::fmod(beat, song.barBeats())) < 1.0e-6;
-            if (st % 4 != 0 && !bar)
+            if (st % perBeat() != 0 && !bar)
                 continue;
             // bar.beat numbers (1.1, 1.2, 1.3, 1.4, 2.1 ...)
             const auto barNo = (int) std::floor(beat / song.barBeats() + 1.0e-6);
@@ -436,7 +488,7 @@ void StepSequencer::paint(juce::Graphics& g)
             const float x = stepX(st);
             if (x < (float) labelW - cellW || x > (float) getWidth())
                 continue;
-            if ((st / 4) % 2 == 1 && st < steps)
+            if ((st / perBeat()) % 2 == 1 && st < steps)
             {
                 g.setColour(juce::Colours::white.withAlpha(0.06f));
                 g.fillRect(x, (float) grid.getY(), (float) cellW, (float) grid.getHeight());
@@ -447,9 +499,9 @@ void StepSequencer::paint(juce::Graphics& g)
             const float x = stepX(st);
             if (x < (float) labelW - 1 || x > (float) getWidth())
                 continue;
-            const double beat = (c != nullptr ? c->start : 0.0) + st * 0.25;
-            const bool barLine = c != nullptr ? std::abs(std::fmod(beat, song.barBeats())) < 1.0e-6 : (st % (int) std::lround(song.barBeats() * 4.0) == 0);
-            g.setColour(barLine ? Palette::rollBar : st % 4 == 0 ? Palette::gridBeat : juce::Colours::white.withAlpha(0.07f));
+            const double beat = (c != nullptr ? c->start : 0.0) + st * unit();
+            const bool barLine = c != nullptr ? std::abs(std::fmod(beat, song.barBeats())) < 1.0e-6 : (st % (int) std::lround(song.barBeats() / unit()) == 0);
+            g.setColour(barLine ? Palette::rollBar : st % perBeat() == 0 ? Palette::gridBeat : juce::Colours::white.withAlpha(0.07f));
             g.drawVerticalLine((int) x, (float) grid.getY(), (float) grid.getBottom());
         }
         // end of the pattern
@@ -468,7 +520,7 @@ void StepSequencer::paint(juce::Graphics& g)
         // steps
         if (c != nullptr)
         {
-            const double rel = headStep >= 0.0 ? headStep * 0.25 : -1.0;
+            const double rel = headStep >= 0.0 ? headStep * unit() : -1.0;
             for (const auto& n : c->notes)
             {
                 if (n.start < -1.0e-9 || n.start >= beatsShown - 1.0e-9)
@@ -484,8 +536,8 @@ void StepSequencer::paint(juce::Graphics& g)
                 const float y = (float) grid.getY() + (float) (row * rowH) - scrollY;
                 if (y + rowH < (float) grid.getY() || y > (float) grid.getBottom())
                     continue;
-                const float x0 = stepX(n.start * 4.0);
-                const float w = juce::jmax((float) cellW - 4.0f, (float) (n.length * 4.0 * cellW) - 4.0f);
+                const float x0 = stepX(n.start / unit());
+                const float w = juce::jmax((float) cellW - 4.0f, (float) (n.length / unit() * cellW) - 4.0f);
                 const bool sounding = rel >= 0.0 && rel >= n.start && rel < n.start + n.length;
                 const auto col = Palette::pitchColour(n.pitch);
                 g.setColour(sounding ? Palette::soundingNote : col.withAlpha(0.35f + 0.65f * n.velocity));
@@ -571,7 +623,7 @@ void StepSequencer::mouseDown(const juce::MouseEvent& e)
         selStart = clip()->notes[(size_t) hit].start;
         drag = Drag::move;   // a plain click never deletes a step; dragging moves it (double-click = loudness, right-click = menu)
         moveIndex = hit;
-        grabOffset = step - (int) std::lround(clip()->notes[(size_t) hit].start * 4.0);
+        grabOffset = step - (int) std::lround(clip()->notes[(size_t) hit].start / unit());
         audition(rows[(size_t) row].pitch);
     }
     else
@@ -604,7 +656,7 @@ void StepSequencer::mouseDrag(const juce::MouseEvent& e)
             return;
         auto& n = c->notes[(size_t) moveIndex];
         const int newStep = step - grabOffset;   // the note keeps the spot where it was grabbed
-        const double newStart = newStep * 0.25;
+        const double newStart = newStep * unit();
         if (newStep < 0 || newStart >= contentBeats() - 1.0e-6)
             return;
         const int newPitch = rows[(size_t) row].pitch;
@@ -715,8 +767,38 @@ void StepSequencer::mouseUp(const juce::MouseEvent&)
     repaint();
 }
 
+void StepSequencer::zoomX(double factor, float anchorX)
+{
+    if (anchorX < 0.0f)
+        anchorX = (float) (labelW + (getWidth() - labelW) / 2);
+    const double atAnchor = scrollStep + (anchorX - (float) labelW) / (double) cellW;
+    cellW = factor <= 0.0 ? 26 : juce::jlimit(8, 90, (int) std::lround(cellW * factor + (factor > 1.0 ? 0.5 : -0.5)));
+    scrollStep = atAnchor - (anchorX - (float) labelW) / (double) cellW;   // what is under the mouse stays there
+    updateScrollBar();
+    shownStep = -1;
+    repaint();
+}
+
+void StepSequencer::zoomY(double factor)
+{
+    const int old = rowH;
+    rowH = factor <= 0.0 ? 22 : juce::jlimit(12, 48, (int) std::lround(rowH * factor + (factor > 1.0 ? 0.5 : -0.5)));
+    scrollY = scrollY * (float) rowH / (float) old;
+    repaint();
+}
+
 void StepSequencer::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (e.mods.isCtrlDown() && e.mods.isShiftDown())
+    {
+        zoomY(w.deltaY > 0 ? 1.15 : 1.0 / 1.15);                  // taller / shorter rows
+        return;
+    }
+    if (e.mods.isCtrlDown())
+    {
+        zoomX(1.0 + w.deltaY * 0.8, (float) e.x);                 // time zoom around the mouse
+        return;
+    }
     if (e.mods.isShiftDown() || std::abs(w.deltaX) > std::abs(w.deltaY))
     {
         const double d = std::abs(w.deltaX) > std::abs(w.deltaY) ? w.deltaX : w.deltaY;

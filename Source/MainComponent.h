@@ -151,6 +151,7 @@ private:
     void trimClip(int t, int clip, double newStart, double newEnd);
     Clip clipboardClip;
     bool haveClipboardClip = false;
+    int clipboardTrack = -1;   // the track the clipboard clip was copied from
     void splitSelectedClip();
     double playbackEnd() const;
     // Section markers
@@ -176,6 +177,11 @@ private:
     // Projects
     static juce::File dataDir();
     static juce::File autosaveFile()    { return dataDir().getChildFile("autosave.dawproj"); }
+    static juce::File sessionFile()     { return dataDir().getChildFile("session.json"); }          // which projects are open
+    static juce::File projectBackup(int i) { return dataDir().getChildFile("backup_" + juce::String(i) + ".dawproj"); }   // unsaved changes of open project i
+    void saveSession(bool force = false);                                                                          // the open projects + backups of the unsaved ones
+    juce::String lastSessionSig;
+    unsigned editSerial = 0, backedUpSerial = 0;   // counts edits; the backup follows a second after the last one
     static juce::File lastProjectFile() { return dataDir().getChildFile("last_project.txt"); }
     juce::String projectTitle() const;
     bool writeProject(const juce::File& f);

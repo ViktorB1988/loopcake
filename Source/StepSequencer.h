@@ -26,6 +26,12 @@ public:
     int getTrack() const { return trackIndex; }
     int getClip() const { return clipIndex; }
     void applyColours();
+    void zoomX(double factor, float anchorX);         // wider / narrower columns around a point (factor 0 = reset)
+    void zoomY(double factor);
+    int getCellW() const { return cellW; }
+    int getRowH() const { return rowH; }
+    void setZoom(int cell, int row) { cellW = juce::jlimit(8, 90, cell); rowH = juce::jlimit(12, 48, row); repaint(); }                        // taller / shorter rows (factor 0 = reset)
+    double gridBeats() const { return unit(); }       // width of one column in beats (the Grid button)
     double newStepLength() const;                     // length of the steps that are added (the Step button)
     bool recording = false;                           // step recording is on: the highlighted column is red
 
@@ -40,7 +46,8 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    static constexpr int labelW = 92, toolH = 28, rulerH = 18, sbH = 12, rowH = 22, cellW = 26;
+    static constexpr int labelW = 92, toolH = 28, rulerH = 18, sbH = 12;
+    int rowH = 22, cellW = 26;   // zoom: width of a column and height of a row in pixels
 
     struct Row { int pitch; juce::String label; bool drum; };
 
@@ -48,7 +55,7 @@ private:
     const Clip* clip() const;
     bool isDrums() const;
     double contentBeats() const;                      // what the grid shows: one pattern of a looped clip, else the whole clip
-    int numSteps() const { return juce::jmax(1, (int) std::ceil(contentBeats() * 4.0 - 1.0e-9)); }
+    int numSteps() const { return juce::jmax(1, (int) std::ceil(contentBeats() / unit() - 1.0e-9)); }
     void buildRows();
     juce::Rectangle<int> gridArea() const { return { labelW, toolH + rulerH, getWidth() - labelW, getHeight() - toolH - rulerH - sbH }; }
     float stepX(double step) const { return (float) labelW + (float) ((step - scrollStep) * cellW); }
@@ -72,7 +79,10 @@ private:
     float scrollY = 0.0f;
     bool needsCentre = true;
 
-    int lengthIndex = 0;                              // length of new steps: 1/16, 1/8, 1/4, 1/2
+    int gridIndex = 1;                                // column width: 1/32, 1/16, 1/8, 1/4 note
+    static constexpr double unitBeats[4] = { 0.125, 0.25, 0.5, 1.0 };
+    double unit() const { return unitBeats[gridIndex]; }       // one column, in beats
+    int perBeat() const { return juce::jmax(1, (int) std::lround(1.0 / unit())); }   // columns per beat
     enum class Drag { none, add, erase, velocity, seek, move } drag = Drag::none;
     int lastRow = -1, lastStep = -1;
     bool dirtyDuringDrag = false;
@@ -90,6 +100,6 @@ private:
     bool shownPlaying = false;
     juce::VBlankAttachment vblank { this, [this] { tick(); } };
 
-    juce::TextButton lengthButton, clearButton, barsLess, barsMore;
+    juce::TextButton lengthButton, quantizeButton, clearButton, barsLess, barsMore;
     juce::ScrollBar hScroll { false };
 };

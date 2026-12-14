@@ -82,6 +82,30 @@ void MainComponent::toggleStepRecording()
         trackActive = true;
         syncEngines();
     }
+    // Every step recording starts a clip of its own: when the open clip already has steps, an empty copy of its size is
+    // added on a new take lane, so the earlier pattern stays untouched next to it.
+    if (SongEdit::validClip(song, stepSeq.getTrack(), stepSeq.getClip()))
+    {
+        const int t = stepSeq.getTrack();
+        const auto old = song.tracks[(size_t) t].clips[(size_t) stepSeq.getClip()];
+        if (!old.notes.empty())
+        {
+            Clip fresh;
+            fresh.start = old.start;
+            fresh.length = old.length;
+            fresh.patternLength = old.patternLength;
+            fresh.lane = newTakeLane(song.tracks[(size_t) t]);
+            song.tracks[(size_t) t].clips.push_back(fresh);
+            const int idx = (int) song.tracks[(size_t) t].clips.size() - 1;
+            publishSong();
+            timeline.selectedClipTrack = t;
+            timeline.selectedClip = idx;
+            timeline.extraSel.clear();
+            stepSeq.setClip(t, idx);
+            sequencer.setPositionBeats(fresh.start);
+            timeline.repaint();
+        }
+    }
     // Start at the highlighted column, or at the beginning of the clip when the position line is somewhere else.
     if (SongEdit::validClip(song, stepSeq.getTrack(), stepSeq.getClip()))
     {
@@ -110,18 +134,19 @@ void MainComponent::stopStepRecording()
 
 void MainComponent::stepAdvance(int steps)
 {
+    const double g = stepSeq.gridBeats();   // one column
     const int t = stepSeq.getTrack();
     if (!SongEdit::validClip(song, t, stepSeq.getClip()))
     {
         // No clip yet: a rest simply moves the highlight (the clip appears with the first note).
-        sequencer.setPositionBeats(sequencer.getPositionBeats() + 0.25 * steps);
+        sequencer.setPositionBeats(sequencer.getPositionBeats() + g * steps);
         return;
     }
     auto& clips = song.tracks[(size_t) t].clips;
     auto& c = clips[(size_t) stepSeq.getClip()];
     const double length = c.patternLength > 0.0 ? c.patternLength : c.length;
-    const double step = std::round((sequencer.getPositionBeats() - c.start) * 4.0) + steps;
-    if (step * 0.25 >= length - 1.0e-9)
+    const double step = std::round((sequencer.getPositionBeats() - c.start) / g) + steps;
+    if (step * g >= length - 1.0e-9)
     {
         if (c.patternLength > 0.0)
             return;   // a looped pattern has a fixed size
@@ -134,23 +159,24 @@ void MainComponent::stepAdvance(int steps)
         publishSong("steprec");
         timeline.repaint();
     }
-    sequencer.setPositionBeats(c.start + step * 0.25);
+    sequencer.setPositionBeats(c.start + step * g);
 }
 
 void MainComponent::stepBackspace()
 {
+    const double g = stepSeq.gridBeats();
     const int t = stepSeq.getTrack();
     if (!SongEdit::validClip(song, t, stepSeq.getClip()))
         return;
     auto& c = song.tracks[(size_t) t].clips[(size_t) stepSeq.getClip()];
-    double step = std::round((sequencer.getPositionBeats() - c.start) * 4.0);
+    double step = std::round((sequencer.getPositionBeats() - c.start) / g);
     if (!stepPending)
         step -= 1.0;   // the highlight already moved on: the previous column is the one to clear
     stepPending = false;
     stepHeld.clear();
     if (step < 0.0)
         return;
-    const double start = step * 0.25;
+    const double start = step * g;
     const auto before = c.notes.size();
     c.notes.erase(std::remove_if(c.notes.begin(), c.notes.end(), [&](const Note& n) { return std::abs(n.start - start) < 0.01; }), c.notes.end());
     if (c.notes.size() != before)
@@ -162,6 +188,7 @@ void MainComponent::stepBackspace()
 
 void MainComponent::stepRecordEvent(int pitch, float velocity, bool on)
 {
+    const double g = stepSeq.gridBeats();
     if (!stepRecording.load())
         return;
     if (!on)
@@ -187,8 +214,8 @@ void MainComponent::stepRecordEvent(int pitch, float velocity, bool on)
         sequencer.setPositionBeats(song.tracks[(size_t) t].clips[(size_t) idx].start);
     }
     auto& c = song.tracks[(size_t) t].clips[(size_t) stepSeq.getClip()];
-    const double step = juce::jmax(0.0, std::round((sequencer.getPositionBeats() - c.start) * 4.0));
-    const double start = step * 0.25;
+    const double step = juce::jmax(0.0, std::round((sequencer.getPositionBeats() - c.start) / g));
+    const double start = step * g;
     const double length = c.patternLength > 0.0 ? c.patternLength : c.length;
     if (start >= length - 1.0e-9)
         return;
@@ -375,7 +402,7 @@ void MainComponent::finalizeRecording()
             clip.length = recLength;
             for (auto n : pass) { n.start -= recLoopLo; clip.notes.push_back(n); }
             if (!recClips.empty())
-                clip.lane = laneCountOf(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);
+                clip.lane = newTakeLane(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);
             recClips.push_back(std::move(clip));
         }
         publishSong();
@@ -398,7 +425,7 @@ void MainComponent::finalizeRecording()
         clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // and ends where recording was stopped
         for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
         if (!recClips.empty())
-            clip.lane = laneCountOf(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);   // every recording gets its own lane
+            clip.lane = newTakeLane(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);   // every recording gets its own lane
         recClips.push_back(std::move(clip));
         publishSong();
     }

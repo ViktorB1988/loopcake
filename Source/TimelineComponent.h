@@ -38,6 +38,8 @@ public:
     std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
     std::function<void(std::vector<std::pair<int, int>> clips, double delta)> onMoveClips;   // several highlighted clips dragged sideways
     std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
+    bool deselectingClip = false;   // true while onSelect reports "clip un-highlighted by clicking it again"
+    std::function<void(int track)> onAddLane;
     std::function<void(int track, int colour)> onSetTrackColour;   // -1 = default colour
     std::function<void(int track, bool collapsed)> onSetCollapsed;   // fold / unfold a track
     std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
@@ -81,6 +83,8 @@ public:
     }
     void setBottomCover(int c) { c = juce::jmax(0, c); if (c != bottomCover) { bottomCover = c; clampScroll(); repaint(); } }
     int trackHeight = 64;   // height of a track lane in pixels (View > Track height)
+    double getPpb() const { return ppb; }
+    void setPpb(double p) { ppb = juce::jlimit(minPpb, 240.0, p); repaint(); }
     void setTrackHeight(int h) { trackHeight = juce::jlimit(40, 140, h); clampScroll(); repaint(); }
     void ensureTrackVisible(int t)   // scrolls just enough to bring a track fully into view
     {
@@ -96,7 +100,7 @@ public:
     void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
 
     int armedTrack = 0;         // receives live MIDI and new recordings; -1 = no track is highlighted
-    bool lit(int t) const { return t == armedTrack; }   // the highlighted track is drawn at full strength; with no highlight all tracks look like "not highlighted"
+    bool lit(int t) const { return t == armedTrack; }   // only the highlighted track is drawn at full strength (a highlighted clip does not light up its track by itself); with no highlight all tracks look like "not highlighted"
     int selectedClipTrack = 0;  // track of the selected clip
     int editTrack = -1, editClip = -1;   // clip open in the piano roll: everything else is dimmed (-1 = none)
     int selectedClip = -1;      // -1 = none
@@ -202,7 +206,7 @@ private:
     int liveLane() const
     {
         return showLive && armedTrack >= 0 && armedTrack < numTracks() && !isCollapsed(armedTrack) && !song.tracks[(size_t) armedTrack].clips.empty()
-                   ? laneCountOf(song.tracks[(size_t) armedTrack]) : 0;
+                   ? newTakeLane(song.tracks[(size_t) armedTrack]) : 0;
     }
     int laneCount(int t) const
     {

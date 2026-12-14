@@ -48,7 +48,7 @@ instrument 47                f218c332029e370b peak 0.3286
 overload 0                   3edd2e445730d7b1 peak 1.0684
 overload 2                   960635c33bdb71cb peak 1.1161
 overload 4                   f8eedd2c33dce061 peak 0.9704
-overload 1                   6977f9610585cbff peak 0.3922
+overload 1                   0fae0c7e12209457 peak 0.3900
 effect 1 v=0.1               7bf97af39a38fd6f peak 0.2569
 effect 1 v=0.9               a1c8ffd40d0c1b63 peak 0.3463
 effect 2 v=0.1               d5ee9c8354b28263 peak 0.5525

@@ -21,12 +21,13 @@ void DrumEngine::trigger(int pitch, float velocity)
                 v.active = false;
 
     // Retrigger the same pad's voice if it is still ringing, else a free voice, else the oldest.
-    Voice* chosen = nullptr;
     for (auto& v : voices)
-        if (v.active && v.type == type) { chosen = &v; break; }
-    if (chosen == nullptr)
+        if (v.active && !v.dying && v.type == type) v.dying = true;   // the old sound fades out over a few ms
+    Voice* chosen = nullptr;
+    {
         for (auto& v : voices)
             if (!v.active) { chosen = &v; break; }
+    }
     if (chosen == nullptr)
     {
         chosen = &voices[0];
@@ -138,6 +139,12 @@ float DrumEngine::tick(Voice& v, float d)
 
     if (t > len * d)
         v.active = false;
+    if (v.dying)
+    {
+        v.fade -= 1.0f / (0.004f * sr);
+        if (v.fade <= 0.0f) { v.active = false; return 0.0f; }
+        s *= v.fade;
+    }
     return s * v.vel;
 }
 

@@ -53,6 +53,10 @@ public:
         snapIndex = juce::jlimit(0, 3, i);
         snapButton.setButtonText(juce::String("Snap ") + snapNames[snapIndex]);
     }
+    // Zoom, saved with the settings: columns (1 = the whole clip fits) and row height (0 = fitted to the notes automatically).
+    double getZoomX() const { return zoomX; }
+    int getRowZoom() const { return userRowH ? rowH : 0; }
+    void setZoom(double zx, int rowZoom) { zoomX = juce::jlimit(0.3, 32.0, zx); keepZoomX = true; userRowH = rowZoom > 0; if (userRowH) rowH = juce::jlimit(8, 36, rowZoom); repaint(); }
     void evenGaps();          // asks for a template gap (click between two notes), then calls applyTemplateGap
     void applyTemplateGap(double gap);   // the same gap between all notes / chords, in time order
     void equalizeLengths();   // give the selected notes (or all) the length of the earliest one
@@ -68,15 +72,17 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class Drag { none, move, resize, rubber, key, playhead, velocity };
+    enum class Drag { none, move, resize, rubber, key, playhead, velocity, stretch };
 
-    static constexpr int keyW = 44, toolH = 22, rulerH = 44, sbH = 12, velH = 56;   // velH: velocity lane at the bottom   // keyW: slim label gutter (no keyboard drawing)
+    static constexpr int toolH = 22, rulerH = 44, sbH = 12, velH = 56;   // velH: velocity lane at the bottom   // keyW(): slim label gutter (no keyboard drawing)
 
     Clip* clip();
     const Clip* clip() const;
     double ppb() const;
-    float xOf(double beat) const { return (float) (keyW + (beat - viewStart) * ppb()); }
-    double beatAt(float x) const { return viewStart + (x - keyW) / ppb(); }
+    bool isDrumTrack() const { return trackIndex >= 0 && trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums; }
+    int keyW() const { return isDrumTrack() ? 112 : 44; }   // label gutter; drum names (with a colour swatch) need more room
+    float xOf(double beat) const { return (float) (keyW() + (beat - viewStart) * ppb()); }
+    double beatAt(float x) const { return viewStart + (x - keyW()) / ppb(); }
     int pitchAt(float y) const   { return topPitch - (int) std::floor((y - rulerH) / (float) rowH); }
     float yOf(int pitch) const   { return (float) (rulerH + (topPitch - pitch) * rowH); }
     int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH - sbH - velH) / rowH); }
@@ -105,6 +111,7 @@ private:
     void addChord(const std::vector<int>& intervals);   // stack notes above every selected note
     void suitableChord();                                // diatonic triad in the key the clip's notes suggest
     void applyTemplateLength(double len, bool ripple);
+    int gapFirst = -1;              // Even gaps: the first of the two template notes, once clicked
     bool pickingGap = false;        // Even gaps is waiting for a click on the template gap
     bool pickingTemplate = false;   // Equal length is waiting for a click on the template note
     void timerCallback() override;
@@ -128,7 +135,7 @@ private:
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
-    juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, arpMoreButton { juce::String::fromUTF8("\xE2\x96\xBE") }, othersButton { "Show other tracks" };
+    juce::TextButton snapButton, quantizeNotesButton { "Quantize" }, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, arpMoreButton { juce::String::fromUTF8("\xE2\x96\xBE") }, othersButton { "Show other tracks" };
     RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back
     void removeNotes(std::vector<int> indices);
     void closeGapsAfter(std::vector<Note> removed);
@@ -138,6 +145,7 @@ private:
     juce::ScrollBar hScroll { false };   // horizontal scroll through the clip
     double zoomX = 1.0, viewStart = 0.0;   // viewStart = first visible beat of the clip
     int rowH = 14;
+    bool userRowH = false, keepZoomX = false;   // set once the user (or the saved settings) chose a zoom: it then stays across clips
 
     int topPitch = 84;
     bool needsCentre = false;

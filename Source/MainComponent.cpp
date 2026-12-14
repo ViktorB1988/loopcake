@@ -132,12 +132,29 @@ MainComponent::MainComponent()
         lastSelectMs = now;
         tabs.notesEnabled = clip >= 0 || pianoRollOpen || defaultClipFor(t) >= 0;
         tabs.repaint();
-        if (!trackActive)
+        if (clip >= 0 || timeline.deselectingClip)
         {
-            trackActive = true;   // clicking a track highlights it again
-            syncEngines();
+            // Clicking a clip selects the clip only: its track is not highlighted (nothing is armed for recording).
+            if (!tracksLocked() && t >= 0 && t < (int) song.tracks.size() && (t != armedTrack || trackActive))
+            {
+                const bool changed = t != armedTrack;
+                armedTrack = t;
+                trackActive = false;
+                syncEngines();
+                timeline.ensureTrackVisible(t);
+                if (changed)
+                    showNotesForTrack(t);
+            }
         }
-        setArmedTrack(t);
+        else
+        {
+            if (!trackActive)
+            {
+                trackActive = true;   // clicking a track highlights it again
+                syncEngines();
+            }
+            setArmedTrack(t);
+        }
         if (clip >= 0 && SongEdit::validClip(song, t, clip))
         {
             // A highlighted clip: the position line jumps to its beginning, except while the music is playing inside that very clip
@@ -233,6 +250,16 @@ MainComponent::MainComponent()
         publishSong();   // clip numbers stay the same, so the highlight stays
         if (pianoRollOpen)
             pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());
+    };
+    timeline.onAddLane = [this](int t)
+    {
+        if (t >= 0 && t < (int) song.tracks.size())
+        {
+            auto& tr = song.tracks[(size_t) t];
+            tr.minLanes = laneCountOf(tr) + 1;
+            recordEdit();
+            timeline.repaint();
+        }
     };
     timeline.onSetTrackColour = [this](int t, int colour)
     {
@@ -616,6 +643,13 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     }
 
     const auto c = k.getTextCharacter();
+    if (stepsOpen && (c == '+' || c == '-' || c == '0'))   // with the step sequencer open these zoom it, not the timeline
+    {
+        stepSeq.zoomX(c == '+' ? 1.25 : c == '-' ? 0.8 : 0.0, -1.0f);   // (around the middle)
+        if (c == '0')
+            stepSeq.zoomY(0.0);
+        return true;
+    }
     if (k == juce::KeyPress::escapeKey && (pianoRollOpen || stepsOpen || mixerOpen || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (pianoRollOpen) closePianoRoll(); else if (stepsOpen) closeSteps(); else toggleMixer(); }
     else if (k == juce::KeyPress::returnKey)                                   openPreferredPanel();
     else if (k == juce::KeyPress::spaceKey)                                    togglePlay();
@@ -670,8 +704,13 @@ void MainComponent::timerCallback()
         rescanInputs();
         saveSettingsIfChanged();
     }
-    if (tick % 900 == 0 && dirty)   // autosave backup every 30 s while there are unsaved changes
-        writeProject(autosaveFile());
+    if (editSerial != backedUpSerial && juce::Time::getMillisecondCounter() - lastEditMs > 1000)
+    {
+        backedUpSerial = editSerial;   // an edit was made and the user paused for a second: back it up right away
+        saveSession(true);
+    }
+    else if (tick % 30 == 0)   // the list of open projects is kept up to date; the backups of unsaved ones are refreshed every 30 s
+        saveSession(tick % 900 == 0);
 
     refreshProjectTabs();
     if (auto* top = getTopLevelComponent())

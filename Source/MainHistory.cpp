@@ -19,6 +19,7 @@ void MainComponent::recordEdit(const juce::String& coalesceKey)
     lastEditMs = now;
     committed = song;
     dirty = true;
+    ++editSerial;
 }
 
 void MainComponent::publishSong(const juce::String& coalesceKey)
