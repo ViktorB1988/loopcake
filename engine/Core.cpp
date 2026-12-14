@@ -202,6 +202,7 @@ void Core::prepare(double sr)
     for (auto& s : scratch) s.assign(4096, 0.0f);
     for (auto& v : trackEvents) v.reserve(512);
     eventsOut.reserve(512); songEvents.reserve(4096);
+    liveFirst.reserve(512); liveSecond.reserve(512);
 }
 
 void Core::killVoices()
@@ -220,7 +221,67 @@ namespace
     }
 }
 
+// Loop playback wraps inside the block: the part up to the loop end is rendered, the position jumps back, the rest follows.
 void Core::render(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host)
+{
+    if (!recording.load())
+    {
+        recordOffset = 0;
+        loopPasses = 0;
+    }
+    if (loopOn.load() && playing.load())
+    {
+        const double spb = samplesPerBeat();
+        const auto loopStart = (std::int64_t) std::llround(loopStartBeat.load() * spb);
+        const auto loopEnd = (std::int64_t) std::llround(loopEndBeat.load() * spb);
+        std::int64_t pos = position.load();
+        if (loopEnd > loopStart && pos == loopEnd)   // exactly at the end (the last block ended there): wrap now
+        {
+            position = loopStart;
+            jumped = true;
+            pos = loopStart;
+            if (recording.load())
+            {
+                recordOffset += loopEnd - loopStart;
+                ++loopPasses;
+            }
+        }
+        if (loopEnd > loopStart && pos >= loopStart && pos < loopEnd && pos + n > loopEnd)
+        {
+            const int n1 = (int) (loopEnd - pos);
+            liveFirst.clear();
+            liveSecond.clear();
+            for (const auto& e : live)
+            {
+                if (e.pos < n1)
+                    liveFirst.push_back(e);
+                else
+                {
+                    auto moved = e;
+                    moved.pos -= n1;
+                    liveSecond.push_back(moved);
+                }
+            }
+            renderBlock(out, numChannels, n1, liveFirst, host);
+            position = loopStart;   // back to the start; what sounds there starts again
+            jumped = true;
+            if (recording.load())
+            {
+                recordOffset += loopEnd - loopStart;
+                ++loopPasses;
+            }
+            float* shifted[AudioView::maxChannels];
+            const int chans = std::min(AudioView::maxChannels, numChannels);
+            for (int c = 0; c < chans; ++c)
+                shifted[c] = out[c] + n1;
+            renderBlock(shifted, numChannels, n - n1, liveSecond, host);
+            return;
+        }
+    }
+    renderBlock(out, numChannels, n, live, host);
+}
+
+void Core::renderBlock(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host)
 {
     const int outChannels = std::min(AudioView::maxChannels, numChannels);
     for (int c = 0; c < outChannels; ++c)
@@ -279,7 +340,7 @@ void Core::render(float* const* out, int numChannels, int n, const std::vector<M
         if (isRecording)
             for (const auto& e : live)
                 if ((e.status & 0xF0) == 0x90 || (e.status & 0xF0) == 0x80)
-                    pushRecorded(pos + e.pos, e);
+                    pushRecorded(pos + e.pos + recordOffset, e);
 
         std::shared_ptr<const std::vector<std::pair<int, int>>> solo;
         {

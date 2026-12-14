@@ -20,6 +20,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
         case 0:
             m.addItem(1, "New project\tCtrl+N");
             m.addItem(2, "Open...\tCtrl+O");
+            m.addItem(26, "Close project\tCtrl+W");
             m.addSeparator();
             m.addItem(3, "Save\tCtrl+S");
             m.addItem(4, "Save as...\tCtrl+Shift+S");
@@ -47,8 +48,20 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(12, "Edit notes (piano roll)\tEnter", hasClip);
             m.addItem(13, "Duplicate clip\tD", hasClip);
             m.addItem(19, "Loop clip (drag its right edge to repeat)\tL", hasClip, hasClip && o.song.tracks[(size_t) o.timeline.selectedClipTrack].clips[(size_t) o.timeline.selectedClip].patternLength > 0.0);
+            if (o.projects.size() > 1)
+            {
+                juce::PopupMenu to;
+                for (int i = 0; i < (int) o.projects.size(); ++i)
+                    if (i != o.activeProject)
+                    {
+                        const auto& f = o.projects[(size_t) i].file;
+                        to.addItem(300 + i, f == juce::File() ? juce::String("Untitled") : f.getFileNameWithoutExtension(), hasClip);
+                    }
+                m.addSubMenu("Copy highlighted clip(s) to project", to, hasClip);
+            }
             m.addItem(14, "Split clip at playhead\tS", hasClip);
             m.addItem(15, "Delete clip\tDel", hasClip);
+            m.addItem(190, "Keep only this take (delete the other takes)", o.hasOtherTakes());
             m.addSeparator();
             m.addItem(150, "Add section marker at playhead\tK");
             {
@@ -99,6 +112,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                     speed.addItem(80 + k, speedNames[k], true, o.sequencer.getClickStep() == speedSteps[k]);
                 m.addSubMenu("Metronome speed", speed);
             }
+            m.addItem(38, "Loop (repeat highlighted clips or the song; recording makes one take per pass)", true, o.loopEnabled);
             m.addItem(37, "Quantize while recording", true, o.quantizeRec);
             {
                 juce::PopupMenu grid;
@@ -165,6 +179,11 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         o.saveSettingsIfChanged();
         return;
     }
+    if (id >= 300 && id < 300 + 64)
+    {
+        o.copyClipsToProject(id - 300);
+        return;
+    }
     if (id >= 160 && id < 160 + (int) std::size(Palette::uiPercents))
     {
         Palette::applyUiScale(Palette::uiPercents[id - 160]);
@@ -181,6 +200,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
     {
         case 1:  o.newProject(); break;
         case 2:  o.openProject(); break;
+        case 26: o.closeProject(o.activeProject); break;
         case 3:  o.saveProject(false); break;
         case 4:  o.saveProject(true); break;
         case 5:  o.requestQuit(); break;
@@ -201,6 +221,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 18: o.pasteClip(); break;
         case 14: o.splitSelectedClip(); break;
         case 15: o.deleteSelectedClip(); break;
+        case 190: o.keepOnlySelectedTake(); break;
         case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
         case 151: o.repeatSectionAtPlayhead(1); break;
         case 152: o.repeatSectionAtPlayhead(2); break;
@@ -226,6 +247,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 36: o.timeline.scrollToPlayhead(); break;
         case 33: o.sequencer.setMetronome(!o.sequencer.isMetronomeOn()); break;
         case 34: o.countIn = !o.countIn; break;
+        case 38: o.toggleLoop(); break;
         case 37: o.quantizeRec = !o.quantizeRec; o.updateQuantizeButton(); break;
         case 80: case 81: case 82: case 83:
         {

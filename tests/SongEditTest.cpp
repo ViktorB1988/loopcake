@@ -344,6 +344,44 @@ int main()
         core.render(ch, 2, 441, none, nullptr);   // stop: fades out, no crash
         CHECK(core.takeMasterPeak() > 0.0f);
     }
+    // Loop playback wraps sample-accurately inside a block; recorded events keep counting on over the passes.
+    {
+        engine::Core core;
+        core.prepare(48000.0);
+        auto song = std::make_shared<Song>();
+        song->bpm = 120.0; song->tracks.resize(1);
+        core.setSong(song);
+        core.setInstrument(0, Instrument::synth);
+        core.setMetronome(false);
+        core.setLoop(true, 0.0, 4.0);                       // 4 beats = 96000 samples
+        core.setRecording(true);
+        core.setPlaying(true);
+        std::vector<float> l(700), r(700);
+        float* ch[2] = { l.data(), r.data() };
+        std::vector<engine::MidiEvent> none, live { engine::MidiEvent::noteOn(1, 64, 90, 450) };
+        // 96000 / 700 is not whole: the wrap happens 100 samples into block 137. 141 blocks = 98700 samples = 2700 into pass two.
+        for (int b = 0; b < 141; ++b)
+            core.render(ch, 2, 700, b == 140 ? live : none, nullptr);
+        CHECK(core.getLoopPasses() == 1);
+        CHECK(std::abs(core.getPositionBeats() - 2700.0 / 24000.0) < 1e-9);
+        std::vector<engine::RecEvent> rec;
+        core.drainRecorded(rec);
+        CHECK(rec.size() == 1 && rec[0].samplePos == 98450);   // block 140 starts 2000 samples into the loop, +450, + one pass (96000)
+        // A block that ends exactly on the loop end wraps at the start of the next one.
+        engine::Core c2;
+        c2.prepare(48000.0);
+        auto s2 = std::make_shared<Song>();
+        s2->bpm = 120.0; s2->tracks.resize(1);
+        c2.setSong(s2);
+        c2.setMetronome(false);
+        c2.setLoop(true, 0.0, 4.0);
+        c2.setPlaying(true);
+        std::vector<float> l2(500), r2(500);
+        float* ch2[2] = { l2.data(), r2.data() };
+        for (int b = 0; b < 192; ++b) c2.render(ch2, 2, 500, none, nullptr);
+        c2.render(ch2, 2, 500, none, nullptr);
+        CHECK(std::abs(c2.getPositionBeats() - 500.0 / 24000.0) < 1e-9);
+    }
     // LiveQueue: timestamps become sample offsets, spacing is kept, late events play at once.
     {
         engine::LiveQueue q; q.setLatency(0.010);

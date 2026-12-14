@@ -1,6 +1,7 @@
 // Open / save / new project, autosave, restoring the last session, app settings
 #include "MainComponent.h"
 #include "MainCommon.h"
+#include "../engine/SongEdit.h"
 
 juce::File MainComponent::dataDir()
 {
@@ -31,24 +32,14 @@ void MainComponent::applyProject(Song s)
         id.clear();   // a new project: instantiate its plugins afresh
     song = std::move(s);
 
-    // Keep the selection and the open piano roll if their clip still exists after the undo.
-    auto clipExists = [this](int t, int i)
-    {
-        return t >= 0 && t < (int) song.tracks.size() && i >= 0 && i < (int) song.tracks[(size_t) t].clips.size();
-    };
-    if (!clipExists(timeline.selectedClipTrack, timeline.selectedClip))
-    {
-        timeline.selectedClip = -1;
-        timeline.extraSel.clear();
-        timeline.selectedClipTrack = juce::jlimit(0, (int) song.tracks.size() - 1, timeline.selectedClipTrack);
-    }
+    // A different project: nothing of the old one stays selected or open.
     if (pianoRollOpen)
-    {
-        if (clipExists(pianoRoll.getTrack(), pianoRoll.getClip()))
-            pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());
-        else
-            closePianoRoll();
-    }
+        closePianoRoll();
+    if (stepsOpen)
+        closeSteps();
+    timeline.selectedClip = -1;
+    timeline.extraSel.clear();
+    timeline.selectedClipTrack = 0;
 
     sequencer.setSong(std::make_shared<const Song>(song));
     sequencer.setPositionBeats(0.0);
@@ -142,25 +133,178 @@ void MainComponent::confirmDiscard(std::function<void()> proceed)
         }));
 }
 
+// Opens a project in a new tab (or switches to it when it is already open).
 void MainComponent::openProject()
 {
-    confirmDiscard([this]
-    {
-        chooser = std::make_unique<juce::FileChooser>("Open project", currentFile != juce::File()
-                                                          ? currentFile
-                                                          : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-                                                      "*.dawproj");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                             [this](const juce::FileChooser& fc)
-                             {
-                                 const auto f = fc.getResult();
-                                 if (f == juce::File() || !readProject(f))
+    chooser = std::make_unique<juce::FileChooser>("Open project", currentFile != juce::File()
+                                                      ? currentFile
+                                                      : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                  "*.dawproj");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [this](const juce::FileChooser& fc)
+                         {
+                             const auto f = fc.getResult();
+                             if (f == juce::File())
+                                 return;
+                             if (f == currentFile)
+                                 return;   // it is the one on screen
+                             for (int i = 0; i < (int) projects.size(); ++i)
+                                 if (i != activeProject && projects[(size_t) i].file == f)
+                                 {
+                                     switchProject(i);
                                      return;
-                                 currentFile = f;
-                                 dirty = false;
-                                 rememberProject(f);
-                             });
+                                 }
+                             Song s;
+                             if (!f.existsAsFile() || !ProjectFile::fromJson(f.loadFileAsString(), s))
+                             {
+                                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Cannot open project",
+                                                                        "\"" + f.getFileName() + "\" is not a valid project file.");
+                                 return;
+                             }
+                             addProject(std::move(s), f, false);
+                             rememberProject(f);
+                         });
+}
+
+// ---- Several open projects (tabs) -----------------------------------------------------------------------------
+
+void MainComponent::storeActiveProject()
+{
+    captureVstStates();
+    auto& p = projects[(size_t) activeProject];
+    p.song = song;
+    p.committed = committed;
+    p.undo = undoStack;
+    p.redo = redoStack;
+    p.file = currentFile;
+    p.dirty = dirty;
+    p.position = sequencer.getPositionBeats();
+}
+
+void MainComponent::loadProjectState(int index)
+{
+    const OpenProject p = projects[(size_t) index];
+    activeProject = index;
+    applyProject(p.song);
+    undoStack = p.undo;
+    redoStack = p.redo;
+    committed = p.committed;
+    currentFile = p.file;
+    dirty = p.dirty;
+    if (p.position > 0.0)
+        sequencer.setPositionBeats(p.position);
+    autosaveFile().deleteFile();   // the backup belonged to the project that was on screen before
+    refreshProjectTabs();
+}
+
+void MainComponent::switchProject(int index)
+{
+    if (index < 0 || index >= (int) projects.size() || index == activeProject)
+        return;
+    storeActiveProject();
+    loadProjectState(index);
+}
+
+bool MainComponent::replaceableTab() const
+{
+    if (currentFile != juce::File() || dirty)
+        return false;
+    for (const auto& t : song.tracks)
+        if (!t.clips.empty())
+            return false;
+    return true;
+}
+
+void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool forceNewTab)
+{
+    if (forceNewTab || !replaceableTab())
+    {
+        storeActiveProject();
+        projects.emplace_back();
+        activeProject = (int) projects.size() - 1;
+    }
+    applyProject(std::move(s));
+    currentFile = f;
+    dirty = isDirty;
+    autosaveFile().deleteFile();
+    refreshProjectTabs();
+}
+
+void MainComponent::closeProject(int index)
+{
+    if (index < 0 || index >= (int) projects.size())
+        return;
+    if (index != activeProject)
+        switchProject(index);   // what is closed is shown first (and can be saved)
+    confirmDiscard([this, index]
+    {
+        projects.erase(projects.begin() + index);
+        if (projects.empty())
+            projects.emplace_back();   // there is always one project: an empty one
+        loadProjectState(juce::jmin(index, (int) projects.size() - 1));
     });
+}
+
+void MainComponent::moveProject(int from, int to)
+{
+    const int n = (int) projects.size();
+    if (from < 0 || from >= n || to < 0 || to >= n || from == to)
+        return;
+    storeActiveProject();   // so the parked copy of the live project is current while the order changes
+    auto moved = std::move(projects[(size_t) from]);
+    projects.erase(projects.begin() + from);
+    projects.insert(projects.begin() + to, std::move(moved));
+    if (activeProject == from)                       activeProject = to;
+    else if (from < activeProject && to >= activeProject) --activeProject;
+    else if (from > activeProject && to <= activeProject) ++activeProject;
+    refreshProjectTabs();
+}
+
+// Copies the highlighted clip(s) into another open project: same track number (the last track if there are fewer) and the same position.
+void MainComponent::copyClipsToProject(int target)
+{
+    if (target < 0 || target >= (int) projects.size() || target == activeProject)
+        return;
+    const auto sel = timeline.allSelected();
+    std::vector<std::pair<int, Clip>> copies;
+    for (const auto& pr : sel)
+        if (SongEdit::validClip(song, pr.first, pr.second))
+            copies.emplace_back(pr.first, song.tracks[(size_t) pr.first].clips[(size_t) pr.second]);
+    if (copies.empty())
+        return;
+    auto& p = projects[(size_t) target];
+    p.undo.push_back(p.committed);   // undo in that project takes them out again
+    for (const auto& [track, clip] : copies)
+    {
+        const int t = juce::jmin(track, (int) p.song.tracks.size() - 1);
+        SongEdit::pasteClip(p.song, clip, t, clip.start);
+    }
+    p.committed = p.song;
+    p.redo.clear();
+    p.dirty = true;
+    refreshProjectTabs();
+}
+
+void MainComponent::refreshProjectTabs()
+{
+    std::vector<ProjectTabs::Tab> tabs;
+    int untitled = 0;
+    for (int i = 0; i < (int) projects.size(); ++i)
+    {
+        const bool live = i == activeProject;
+        const auto& file = live ? currentFile : projects[(size_t) i].file;
+        ProjectTabs::Tab t;
+        if (file == juce::File())
+        {
+            ++untitled;
+            t.name = untitled > 1 ? "Untitled " + juce::String(untitled) : juce::String("Untitled");
+        }
+        else
+            t.name = file.getFileNameWithoutExtension();
+        t.dirty = live ? dirty : projects[(size_t) i].dirty;
+        tabs.push_back(std::move(t));
+    }
+    projectTabs.setTabs(std::move(tabs), activeProject);
 }
 
 juce::String MainComponent::settingsSnapshot() const
@@ -229,23 +373,33 @@ void MainComponent::saveSettingsIfChanged()
 
 void MainComponent::newProject()
 {
-    confirmDiscard([this]
-    {
-        applyProject(Song());
-        currentFile = juce::File();
-        dirty = false;
-        lastProjectFile().deleteFile();
-        autosaveFile().deleteFile();
-    });
+    addProject(Song(), juce::File(), false, true);   // always a new tab
 }
 
+// Closing the app asks about every project with unsaved changes, one after the other.
 void MainComponent::requestQuit()
 {
-    confirmDiscard([]
-    {
-        autosaveFile().deleteFile();
-        juce::JUCEApplication::quit();
-    });
+    quitStep(0);
+}
+
+void MainComponent::quitStep(int from)
+{
+    storeActiveProject();
+    for (int k = from; k < (int) projects.size(); ++k)
+        if (projects[(size_t) k].dirty)
+        {
+            if (k != activeProject)
+                switchProject(k);
+            confirmDiscard([this, k]
+            {
+                dirty = false;
+                projects[(size_t) k].dirty = false;
+                quitStep(k + 1);
+            });
+            return;
+        }
+    autosaveFile().deleteFile();
+    juce::JUCEApplication::quit();
 }
 
 // On launch: recover the autosave backup if a previous run did not exit cleanly,

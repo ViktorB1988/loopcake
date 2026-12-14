@@ -10,6 +10,7 @@
 #include "EffectInfo.h"
 #include "FlatLook.h"
 #include "BottomTabs.h"
+#include "ProjectTabs.h"
 #include "EffectsPanel.h"
 #include "InstrumentPicker.h"
 #include "MidiLearn.h"
@@ -37,7 +38,26 @@ public:
 
     std::function<void()> onThemeChanged;   // the window recolours its frame
     void setTheme(int index);               // Palette::Theme
-    void requestQuit();   // asks about unsaved changes, then quits the app
+    void requestQuit();
+    // Several projects can be open at once (tabs above the transport bar). The live one is in the members below; the others are parked here.
+    struct OpenProject
+    {
+        Song song, committed;
+        std::vector<Song> undo, redo;
+        juce::File file;
+        bool dirty = false;
+        double position = 0.0;
+    };
+    void storeActiveProject();                    // live project -> its tab
+    void loadProjectState(int index);             // a tab -> live project
+    void switchProject(int index);
+    void addProject(Song s, const juce::File& f, bool isDirty, bool forceNewTab = false);   // opens a new tab (or reuses an empty untitled one)
+    void closeProject(int index);
+    void moveProject(int from, int to);           // rearranges the tabs
+    void copyClipsToProject(int target);          // the highlighted clip(s) are copied into another open project (same track number and position)
+    void refreshProjectTabs();
+    bool replaceableTab() const;                  // the live project is an untouched, empty, unnamed one
+    void quitStep(int from);   // asks about unsaved changes, then quits the app
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -119,6 +139,12 @@ private:
     void moveClip(int fromTrack, int clip, int toTrack, double newStart, int lane);
     void duplicateSelectedClip();
     void toggleLoopSelectedClip();
+    void keepOnlySelectedTake();                                  // deletes the other clips that overlap the highlighted one (the other takes)
+    bool hasOtherTakes() const;
+    bool loopRange(double& lo, double& hi) const;                 // what the Loop button would repeat
+    void updateLoop();
+    void toggleLoop();
+    std::vector<std::vector<Note>> splitIntoPasses(const std::vector<Note>& virtualNotes, double lo, double length, int passes) const;
     void copySelectedClip();
     void cutSelectedClip();
     void pasteClip();
@@ -275,7 +301,7 @@ private:
     double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
     bool wasPlayingForStop = false;
     FlatLook flatLook;   // must outlive the controls that use it
-    juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, quantizeButton { "Quantize" };
+    juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, loopButton { "Loop" }, quantizeButton { "Quantize" };
     // Menu bar at the top of the window (File / Edit / Track / Transport / View).
     struct AppMenu : public juce::MenuBarModel
     {
@@ -299,6 +325,9 @@ private:
     int tick = 0;
 
     juce::File currentFile;   // empty = untitled
+    std::vector<OpenProject> projects = std::vector<OpenProject>(1);
+    int activeProject = 0;
+    ProjectTabs projectTabs;
     bool dirty = false;
     juce::String shownTitle;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -306,6 +335,11 @@ private:
     // Recording state (message thread)
     std::vector<RecEvent> recBuffer;
     double recStartBeat = 0.0, recEndBeat = 0.0;
+    bool loopActive = false;                           // the loop is switched on and has something to repeat
+    bool loopEnabled = false;                          // loop playback (and loop recording: every pass becomes a take)
+    bool recLooping = false;                           // the running / last recording was a loop recording ...
+    double recLoopLo = 0.0, recLoopHi = 0.0;           // ... over this range
+    int recPasses = 0;                                 // loop wraps during that recording
     bool finalizePending = false;
     double finalizeAtMs = 0.0;
 

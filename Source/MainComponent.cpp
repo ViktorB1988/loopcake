@@ -42,7 +42,7 @@ MainComponent::MainComponent()
 
     playButton.setComponentID("play");
     recButton.setComponentID("rec");
-    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton })
     {
         b->setLookAndFeel(&flatLook);
         b->setWantsKeyboardFocus(false);
@@ -53,6 +53,7 @@ MainComponent::MainComponent()
     recButton.onClick   = [this] { toggleRecord(); };
     clickButton.onClick = [this] { sequencer.setMetronome(!sequencer.isMetronomeOn()); };
     quantizeButton.onClick = [this] { quantizeRec = !quantizeRec; updateQuantizeButton(); };
+    loopButton.onClick = [this] { toggleLoop(); };
     keyButton.setLookAndFeel(&flatLook);
     keyButton.setWantsKeyboardFocus(false);
     keyButton.setMouseClickGrabsKeyboardFocus(false);
@@ -82,6 +83,7 @@ MainComponent::MainComponent()
     quantizeButton.setTooltip("Snap recorded notes to the grid (grid: Transport menu)");
     updateQuantizeButton();
     clickButton.setTooltip("Metronome  [M]  (speed: Transport menu)");
+    loopButton.setTooltip("Loop: repeat the highlighted clip(s), or the whole song. While recording, every pass becomes its own take");
     playButton.setTooltip("Play / stop  [Space]");
     recButton.setTooltip("Record  [R]");
 
@@ -441,6 +443,12 @@ MainComponent::MainComponent()
     menuBar.setWantsKeyboardFocus(false);
     addAndMakeVisible(menuBar);
 
+    projectTabs.onSelect = [this](int i) { switchProject(i); grabKeyboardFocus(); };
+    projectTabs.onClose = [this](int i) { closeProject(i); };
+    projectTabs.onNew = [this] { newProject(); };
+    projectTabs.onMove = [this](int from, int to) { moveProject(from, to); };
+    addAndMakeVisible(projectTabs);
+
     fxPanel.onOpenPlugin = [this](int t, int slot)
     {
         if (t >= 0 && t < (int) song.tracks.size() && slot >= 0 && slot < (int) song.tracks[(size_t) t].effects.size())
@@ -483,7 +491,7 @@ MainComponent::MainComponent()
 
 void MainComponent::applyColours()
 {
-    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton })
     {
         b->setColour(juce::TextButton::buttonColourId, Palette::control);
         b->setColour(juce::TextButton::textColourOffId, Palette::text);
@@ -496,7 +504,7 @@ void MainComponent::applyColours()
         b->setColour(juce::TextButton::textColourOffId, Palette::text);
         b->setColour(juce::TextButton::textColourOnId, Palette::text);
     }
-    for (auto* b : { &quantizeButton, &clickButton, &playButton })
+    for (auto* b : { &quantizeButton, &clickButton, &loopButton, &playButton })
         b->setColour(juce::TextButton::buttonOnColourId, Palette::accentOn);
     recButton.setColour(juce::TextButton::buttonOnColourId, Palette::recording);
     bpmSlider.setColour(juce::Slider::trackColourId, Palette::accent);
@@ -546,7 +554,7 @@ MainComponent::~MainComponent()
     deviceManager.removeChangeListener(&audioSaver);
     stopTimer();
     closePluginWindows();
-    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton, &chordButton, &keyButton, &timeSigButton, &mixerButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton, &chordButton, &keyButton, &timeSigButton, &mixerButton })
         b->setLookAndFeel(nullptr);
     bpmSlider.setLookAndFeel(nullptr);
     menuBar.setLookAndFeel(nullptr);
@@ -599,6 +607,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
         else if (code == 'X')                    cutSelectedClip();
         else if (code == 'V')                    pasteClip();
         else if (code == 'N')                    newProject();
+        else if (code == 'W')                    closeProject(activeProject);
         else if (code == 'Z' && !shift)          undo();
         else if (k.getKeyCode() == juce::KeyPress::homeKey) { seek(0.0); timeline.scrollToPlayhead(); }   // Ctrl+Home: very start of the song
         else if (code == 'Y' || (code == 'Z' && shift)) redo();
@@ -664,6 +673,7 @@ void MainComponent::timerCallback()
     if (tick % 900 == 0 && dirty)   // autosave backup every 30 s while there are unsaved changes
         writeProject(autosaveFile());
 
+    refreshProjectTabs();
     if (auto* top = getTopLevelComponent())
         if (const auto t = projectTitle(); t != shownTitle)
         {
@@ -705,7 +715,7 @@ void MainComponent::timerCallback()
     // Playback stops by itself: at the end of the selected clip, else at the end of the last clip of an unmuted track.
     // Only if it started before that point, and never while recording.
     {
-        const bool playing = sequencer.isPlaying() && !sequencer.isRecording();
+        const bool playing = sequencer.isPlaying() && !sequencer.isRecording() && !loopActive;   // (a loop never ends by itself)
         if (!playing)
             stopAtBeat = -1.0;
         else
@@ -776,6 +786,8 @@ void MainComponent::timerCallback()
         recButton.repaint();   // the dot pulses while recording
     clickButton.setToggleState(sequencer.isMetronomeOn(), juce::dontSendNotification);
     quantizeButton.setToggleState(quantizeRec, juce::dontSendNotification);
+    loopButton.setToggleState(loopEnabled, juce::dontSendNotification);
+    updateLoop();
     bpmSlider.setEnabled(!playing && !finalizePending);
     timeSigButton.setEnabled(!playing && !finalizePending);
     mixerButton.setToggleState(mixerOpen, juce::dontSendNotification);
@@ -794,8 +806,21 @@ void MainComponent::timerCallback()
     timeline.showLive = recording || finalizePending;
     if (recording || finalizePending)
     {
-        timeline.liveStart = recStartBeat;
-        timeline.liveNotes = collectRecordedNotes(recording ? beat : recEndBeat);
+        if (recLooping)
+        {
+            // Loop recording: show only the current pass, folded back into the loop.
+            const double length = recLoopHi - recLoopLo;
+            const int pass = recording ? sequencer.getLoopPasses() : recPasses;
+            const auto notes = collectRecordedNotes((recording ? beat : recEndBeat) + pass * length);
+            const auto passes = splitIntoPasses(notes, recLoopLo, length, pass);
+            timeline.liveStart = pass > 0 ? recLoopLo : recStartBeat;
+            timeline.liveNotes = passes[(size_t) pass];
+        }
+        else
+        {
+            timeline.liveStart = recStartBeat;
+            timeline.liveNotes = collectRecordedNotes(recording ? beat : recEndBeat);
+        }
     }
     else
     {
@@ -819,17 +844,19 @@ void MainComponent::resized()
 {
     auto r = getLocalBounds();
     menuBar.setBounds(r.removeFromTop(menuH));
+    projectTabs.setBounds(r.removeFromTop(tabsH));
     r.removeFromBottom(statusH);
     auto bar = r.removeFromTop(topBarH).reduced(10, 10);
 
     dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
 
     // Transport in the middle, tempo and position on the right.
-    const int transportW = 44 + 8 + 44 + 16 + 92;
+    const int transportW = 44 + 8 + 44 + 16 + 92 + 8 + 62;
     auto transport = bar.withSizeKeepingCentre(transportW, bar.getHeight());
     playButton.setBounds(transport.removeFromLeft(44));  transport.removeFromLeft(8);
     recButton.setBounds(transport.removeFromLeft(44));   transport.removeFromLeft(16);
-    clickButton.setBounds(transport.removeFromLeft(92));
+    clickButton.setBounds(transport.removeFromLeft(92));  transport.removeFromLeft(8);
+    loopButton.setBounds(transport.removeFromLeft(62));
     quantizeButton.setBounds(bar.removeFromRight(96));   // far right
     bar.removeFromRight(8);
     keyButton.setBounds(bar.removeFromRight(112));
@@ -874,7 +901,7 @@ void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(bg);
     g.setColour(Palette::topBar);
-    g.fillRect(0, 0, getWidth(), menuH + topBarH);
+    g.fillRect(0, menuH + tabsH, getWidth(), topBarH);
     g.setColour(dim);
     g.setFont(Palette::fs(12.0f));
     auto area = juce::Rectangle<int>(12, getHeight() - statusH, getWidth() - 24, statusH);

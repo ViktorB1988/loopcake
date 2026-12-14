@@ -127,3 +127,100 @@ void MainComponent::splitSelectedClip()
         pianoRoll.setClip(r.track, r.clip);
     publishSong();
 }
+
+// ---- Loop and takes -------------------------------------------------------------------------------------------
+
+// What the Loop button repeats: the highlighted clips, else the whole song (rounded up to whole bars; an empty song: 4 bars).
+bool MainComponent::loopRange(double& lo, double& hi) const
+{
+    const double bar = song.barBeats();
+    if (!lastSolo.empty())
+    {
+        lo = 1.0e18;
+        hi = -1.0;
+        for (const auto& p : lastSolo)
+        {
+            if (!SongEdit::validClip(song, p.first, p.second))
+                continue;
+            const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
+            lo = juce::jmin(lo, c.start);
+            hi = juce::jmax(hi, c.start + c.length);
+        }
+        return hi > lo + 0.25;
+    }
+    double end = playbackEnd();
+    if (end <= 0.0)
+        end = 4.0 * bar;
+    lo = 0.0;
+    hi = std::ceil(end / bar - 1.0e-9) * bar;
+    return hi > lo + 0.25;
+}
+
+void MainComponent::updateLoop()
+{
+    if (sequencer.isRecording() && recLooping)
+    {
+        loopActive = true;
+        sequencer.setLoop(true, recLoopLo, recLoopHi);   // fixed while recording
+        return;
+    }
+    double lo = 0.0, hi = 0.0;
+    loopActive = loopEnabled && loopRange(lo, hi);
+    sequencer.setLoop(loopActive, lo, hi);
+    if (loopActive && sequencer.isPlaying() && !sequencer.isRecording())
+    {
+        const double pos = sequencer.getPositionBeats();
+        if (pos >= hi + 1.0e-6)
+            sequencer.setPositionBeats(lo);   // the loop changed under the play bar: back into it
+    }
+}
+
+void MainComponent::toggleLoop()
+{
+    loopEnabled = !loopEnabled;
+    loopButton.setToggleState(loopEnabled, juce::dontSendNotification);
+    updateLoop();
+}
+
+// Takes are clips of one track that lie on top of each other (every recording or loop pass gets its own lane).
+static bool overlapsClip(const Clip& a, const Clip& b)
+{
+    return a.start < b.start + b.length - 1.0e-6 && b.start < a.start + a.length - 1.0e-6;
+}
+
+bool MainComponent::hasOtherTakes() const
+{
+    const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
+    if (!SongEdit::validClip(song, t, i))
+        return false;
+    const auto& clips = song.tracks[(size_t) t].clips;
+    for (int j = 0; j < (int) clips.size(); ++j)
+        if (j != i && overlapsClip(clips[(size_t) i], clips[(size_t) j]))
+            return true;
+    return false;
+}
+
+// "This is the take I want": deletes the other clips of the track that overlap the highlighted one (undo brings them back).
+void MainComponent::keepOnlySelectedTake()
+{
+    const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
+    if (tracksLocked() || !hasOtherTakes())
+        return;
+    const auto& clips = song.tracks[(size_t) t].clips;
+    std::vector<std::pair<int, int>> others;
+    int below = 0;
+    for (int j = 0; j < (int) clips.size(); ++j)
+        if (j != i && overlapsClip(clips[(size_t) i], clips[(size_t) j]))
+        {
+            others.emplace_back(t, j);
+            if (j < i) ++below;
+        }
+    if (pianoRollOpen)
+        closePianoRoll();
+    if (SongEdit::deleteClips(song, others))
+    {
+        timeline.selectedClip = i - below;   // the kept take keeps its highlight
+        timeline.extraSel.clear();
+        publishSong();
+    }
+}

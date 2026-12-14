@@ -126,7 +126,7 @@ public:
     juce::Point<int> instrumentAnchor(int t) const { return { 8, laneTop(t) + (laneHeight(t) >= 56 ? 36 : 24) }; }   // just under the instrument name
     void startRename(int t) { beginRename(t); }   // F2 / menu
     void scrollToPlayhead();   // bring the position line into view (J key)
-    void resetView() { viewStart = 0.0; }
+    void resetView() { viewStart = 0.0; shownInit = false; }   // (a different project: the note range jumps to its new place instead of gliding)
 
     // Zoom keeps the playhead (if visible) or the middle of the view in place. factor 0 = back to the default.
     void zoomBy(double factor)

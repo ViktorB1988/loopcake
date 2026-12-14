@@ -13,6 +13,6 @@ namespace
     const juce::Colour& accent  = Palette::accent;
     const juce::Colour& recRed  = Palette::recording;
 
-    constexpr int topBarH = 52, statusH = 22, menuH = 26;
+    constexpr int topBarH = 52, statusH = 22, menuH = 26, tabsH = 30;
     constexpr double countInBeats = 3.0;
 }

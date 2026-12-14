@@ -93,6 +93,10 @@ namespace engine
         double getClickStep() const { return clickStep; }
         // Count-in: three clicks at endBeat-3, -2, -1 (always audible), then recording starts at endBeat. Pass a very negative value to cancel.
         void setCountInEnd(double endBeat) { countInEnd = endBeat; }
+        // Loop playback: when the position reaches endBeat it jumps back to startBeat, sample-accurately (also while recording).
+        // While recording, recorded events carry a "virtual" position that keeps counting up over the passes (see getLoopPasses).
+        void setLoop(bool on, double startBeat, double endBeat) { loopStartBeat = startBeat; loopEndBeat = endBeat; loopOn = on; }
+        int getLoopPasses() const { return loopPasses; }   // how many times the loop has wrapped since recording began
         bool isPlaying() const     { return playing; }
         bool isRecording() const   { return recording; }
         bool isMetronomeOn() const { return metronome; }
@@ -109,6 +113,12 @@ namespace engine
         void render(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host);
 
     private:
+        void renderBlock(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host);
+        std::atomic<bool> loopOn { false };
+        std::atomic<double> loopStartBeat { 0.0 }, loopEndBeat { 0.0 };
+        std::atomic<int> loopPasses { 0 };
+        std::int64_t recordOffset = 0;   // audio thread: samples added to recorded positions after each loop wrap
+        std::vector<MidiEvent> liveFirst, liveSecond;
         void pushRecorded(std::int64_t samplePos, const MidiEvent& e);
         double samplesPerBeat() const { return 60.0 / bpm.load() * sampleRate.load(); }
         void killVoices();

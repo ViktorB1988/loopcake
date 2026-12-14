@@ -717,6 +717,9 @@
   /* E: icing line on top */
   .pa-e .pb{border-top:3px solid #f2a6c6;border-radius:9px 9px 8px 8px;color:#f2a6c6;height:41px}
   .pa-e .pb.on{background:#c0618f;border-top-color:#ffd0e2;color:#fff}
+  /* G: apricot primary (the highlighted-track colour) */
+  .pa-g .pb{background:linear-gradient(#ffad8e,#ec8561);color:#fff;border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 5px rgba(0,0,0,.35)}
+  .pa-g .pb.on{background:linear-gradient(#ffe3d6,#ffc3a8);color:#a24a2a}
   /* F: glow when playing */
   .pa-f .pb{color:#f2a6c6;background:#3b2b50;border-radius:10px}
   .pa-f .pb.on{background:#4a3a5e;color:#ffd0e2;box-shadow:0 0 0 1.5px #f2a6c6,0 0 16px rgba(242,166,198,.45)}
@@ -738,7 +741,8 @@
       ['pa-c','C · Round with pink ring','A circular play button with a thin icing-pink ring, the way many pro transports do it. Sets play apart from the other rectangular buttons.',tri],
       ['pa-d','D · Berry primary','The one filled berry button in the bar, white arrow: play is clearly the main action. Playing flips it to light icing pink.',tri],
       ['pa-e','E · Icing line','A thin icing-pink line along the top edge is the only cake hint; pink arrow on plum. Subtle and still on theme.',tri],
-      ['pa-f','F · Glow when playing','Dark plum idle, and while playing a pink outline with a soft glow around the stop square. Calm until it matters.',tri]
+      ['pa-f','F · Glow when playing','Dark plum idle, and while playing a pink outline with a soft glow around the stop square. Calm until it matters.',tri],
+      ['pa-g','G · Apricot primary','The same filled button as D, in apricot (#FF9B76), the colour that now marks the highlighted track. White arrow; playing flips to a light apricot with a dark apricot stop square.',tri]
     ];
     var host=document.getElementById('pbs');
     cards.forEach(function(c){
@@ -856,6 +860,15 @@
   .bc .sm{padding:4px 12px;border-radius:5px;font:12px sans-serif;background:#45365a;color:#f3ecff;border:1px solid #6b5a85}
   .bc .sm.on{background:var(--c);color:#241a30;border-color:var(--c);font-weight:bold}
   .bc .why{margin-top:12px;font-size:13px;line-height:1.45;color:#d9cdea}
+  .bc.custom{border-style:dashed;border-color:var(--c)}
+  .bc.custom .b.on,.bc.custom .sm.on{color:var(--t,#241a30)}
+  .bc .sl{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .bc .sl label{width:70px;font:12px sans-serif;color:#bda9d6}
+  .bc .sl input[type=range]{flex:1;accent-color:var(--c)}
+  .bc .sl input.hue{-webkit-appearance:none;appearance:none;height:10px;border-radius:5px;outline:none;
+    background:linear-gradient(90deg,hsl(250,90%,72%),hsl(300,90%,72%),hsl(340,90%,72%),hsl(0,90%,72%),hsl(20,95%,72%),hsl(50,95%,72%))}
+  .bc .sl input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #241a30}
+  .bc .sl input.hue::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #241a30}
 </style>
 <section id="btncolours">
   <h2>Button colours: fourteen cake flavours</h2>
@@ -886,7 +899,31 @@
        +'<div class="row"><span class="sm on">FX 2x</span><span class="sm">ARP</span><span class="sm on">ENV</span><span class="sm">Key: B minor</span></div>'
        +'<div class="why">'+x[2]+'</div></div>';
     });
-    document.getElementById('bcs').innerHTML=h;
+    var custom='<div class="bc custom" id="bcCustom" style="--c:#ff9b76"><h3>Custom colour</h3><div class="hex" id="bcHex">#FF9B76</div>'
+       +'<div class="sl"><label>Colour</label><input type="range" id="bcH" min="0" max="160" value="125" class="hue"></div>'
+       +'<div class="sl"><label>Richness</label><input type="range" id="bcS" min="55" max="100" value="100"></div>'
+       +'<div class="sl"><label>Lightness</label><input type="range" id="bcL" min="62" max="80" value="73"></div>'
+       +'<div class="strip"><span class="b on">Notes</span><span class="b">Steps</span><span class="sp"></span><span class="b on">Mixer</span></div>'
+       +'<div class="row"><span class="sm on">FX 2x</span><span class="sm">ARP</span><span class="sm on">ENV</span><span class="sm">Key: B minor</span></div>'
+       +'<div class="why">Only colours that suit the midnight berry look can be chosen: the colour slider runs from violet through pink and red to orange and golden yellow (no greens or blues), and richness and lightness stay in the soft, icing-like range of the other flavours.</div></div>';
+    document.getElementById('bcs').innerHTML=custom+h;
+    var card=document.getElementById('bcCustom'), hexOut=document.getElementById('bcHex');
+    var sh=document.getElementById('bcH'), ss=document.getElementById('bcS'), sl=document.getElementById('bcL');
+    function hsl(hh,sat,lig){
+      sat/=100; lig/=100;
+      var k=function(n){return (n+hh/30)%12}, a=sat*Math.min(lig,1-lig);
+      var f=function(n){var v=lig-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));return Math.round(255*v)};
+      return '#'+[f(0),f(8),f(4)].map(function(v){return ('0'+v.toString(16)).slice(-2)}).join('').toUpperCase();
+    }
+    function apply(){
+      var c=hsl((250+parseInt(sh.value,10))%360,parseInt(ss.value,10),parseInt(sl.value,10));
+      var n=parseInt(c.slice(1),16), lum=(0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255))/255;
+      card.style.setProperty('--c',c);
+      card.style.setProperty('--t',lum>0.6?'#241a30':'#ffffff');
+      hexOut.textContent=c;
+    }
+    [sh,ss,sl].forEach(function(el){el.addEventListener('input',apply);});
+    apply();
   })();
   </script>
 </section>

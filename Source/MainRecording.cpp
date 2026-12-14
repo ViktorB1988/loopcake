@@ -245,6 +245,21 @@ void MainComponent::startRecording()
     recBuffer.clear();
 
     recTrack = armedTrack;
+    recLooping = false;
+    recPasses = 0;
+    {
+        double lo = 0.0, hi = 0.0;
+        if (loopEnabled && loopRange(lo, hi))
+        {
+            recLooping = true;
+            recLoopLo = lo;
+            recLoopHi = hi;
+            const double at = sequencer.getPositionBeats();
+            if (at < lo - 1.0e-9 || at >= hi - 1.0e-9)
+                sequencer.setPositionBeats(lo);   // recording starts inside the loop
+            sequencer.setLoop(true, lo, hi);
+        }
+    }
     recStartBeat = sequencer.getPositionBeats();
     heldAtRecStart.clear();   // a key that is already down when recording starts is recorded from the start
     for (int p = 0; p < 128; ++p)
@@ -264,6 +279,8 @@ void MainComponent::stopAll()
 {
     const bool wasRecording = sequencer.isRecording();
     recEndBeat = sequencer.getPositionBeats();
+    if (wasRecording)
+        recPasses = recLooping ? sequencer.getLoopPasses() : 0;
     sequencer.setPlaying(false);
     sequencer.setRecording(false);
     sequencer.setCountInEnd(-1.0e9);
@@ -329,7 +346,8 @@ void MainComponent::finalizeRecording()
     finalizePending = false;
     sequencer.drainRecorded(recBuffer);
 
-    auto notes = collectRecordedNotes(recEndBeat);   // absolute beats
+    const double recLength = recLoopHi - recLoopLo;
+    auto notes = collectRecordedNotes(recLooping ? recEndBeat + recPasses * recLength : recEndBeat);   // absolute beats (with a loop: counted on over all passes)
     recBuffer.clear();
 
     if (quantizeRec)
@@ -343,7 +361,26 @@ void MainComponent::finalizeRecording()
         }
     }
 
-    if (!notes.empty())
+    if (!notes.empty() && recLooping)
+    {
+        // Loop recording: every pass over the loop becomes its own take (a clip on its own lane).
+        auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
+        const auto passes = splitIntoPasses(notes, recLoopLo, recLength, recPasses);
+        for (const auto& pass : passes)
+        {
+            if (pass.empty())
+                continue;
+            Clip clip;
+            clip.start = recLoopLo;
+            clip.length = recLength;
+            for (auto n : pass) { n.start -= recLoopLo; clip.notes.push_back(n); }
+            if (!recClips.empty())
+                clip.lane = laneCountOf(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);
+            recClips.push_back(std::move(clip));
+        }
+        publishSong();
+    }
+    else if (!notes.empty())
     {
         auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
 
@@ -367,6 +404,31 @@ void MainComponent::finalizeRecording()
     }
 
     // The position line stays where recording ended.
+}
+
+// Loop recording: the recorded notes count on over all passes ("virtual" beats). Cuts them into one list per pass,
+// with the positions folded back into the loop (a note held across the loop end continues at the start of the next pass).
+std::vector<std::vector<Note>> MainComponent::splitIntoPasses(const std::vector<Note>& virtualNotes, double lo, double length, int passes) const
+{
+    std::vector<std::vector<Note>> result((size_t) passes + 1);
+    for (const auto& n : virtualNotes)
+    {
+        const double s = n.start, e = n.start + n.length;
+        for (int k = 0; k <= passes; ++k)
+        {
+            const double ws = lo + k * length, we = ws + length;
+            const double is = juce::jmax(s, ws), ie = juce::jmin(e, we);
+            if (ie - is < 1.0e-6 && !(s >= ws && s < we))
+                continue;
+            Note piece = n;
+            piece.start = is - k * length;
+            piece.length = juce::jmax(0.0625, ie - is);
+            if (is >= we - 1.0e-9)
+                continue;
+            result[(size_t) k].push_back(piece);
+        }
+    }
+    return result;
 }
 
 // Highlighted clips play alone, so the play bar is kept between the start of the first and the end of the last of them.

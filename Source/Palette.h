@@ -13,6 +13,7 @@ namespace Palette
     inline juce::Colour gridBeat, gridSub, gridBar, playhead, panel, panelEdge, highlight, faint, recording, headerArmed;
     inline juce::Colour buttonOn;                 // lit state of the play button and the piano roll buttons ("strawberry cream" in the default theme)
     inline juce::Colour playButton;               // the play button ("strawberry cream" in the default theme)
+    inline juce::Colour armedMark;                // marks the highlighted track (marker bar and outline); orange in the default theme
     inline juce::Colour toolButton;               // the piano roll's tool buttons ("strawberry cream" in the default theme)
     inline juce::Colour accentOn;                 // fill of a switched-on button (text on it is Palette::text)
     inline juce::Colour rollBg, rowWhite, rowBlack, rollSub, rollBar;   // piano roll
@@ -74,16 +75,17 @@ namespace Palette
                 break;
             default:             // Midnight berry: the original look
                 bg = c(0xff2b1f38); text = c(0xfffbeef8); dim = c(0xffb9a3c4); control = c(0xff473659); accent = c(0xffff85bd);
-                alert = c(0xffff6b6b); amber = c(0xffd9a43f); card = c(0xff30243f); edge = c(0xff5a4670); laneArmed = c(0xff40305a);
+                alert = c(0xffff6b6b); amber = c(0xffd9a43f); card = c(0xff30243f); edge = c(0xff5a4670); laneArmed = c(0xff4a3052);
                 lane = c(0xff36294a); deep = c(0xff1f1629); gridBeat = c(0xff7a62a0); gridSub = c(0xff5f4a82); gridBar = c(0xffb89ad8);
                 playhead = c(0xfffff0b8); panel = c(0xff3a2c4a); panelEdge = c(0xff6d5688); highlight = c(0xff7a2f55); faint = c(0xff8f7a9e);
-                recording = c(0xffd9453f); headerArmed = c(0xff3b2c52); accentOn = c(0xffff85bd).darker(0.4f);
+                recording = c(0xffd9453f); headerArmed = c(0xff45304f); accentOn = c(0xffff85bd).darker(0.4f);
                 rollBg = c(0xff1d1428); rowWhite = c(0xff271b34); rowBlack = c(0xff1d1428); rollSub = c(0xff2f2340); rollBar = c(0xff6e5a82);
                 muteWash = c(0xff1c1c20); soundingNote = c(0xffffffff); topBar = bg; crumb = c(0x00000000);
                 break;
         }
         buttonOn = (t == midnight) ? c(0xfff2799f) : accent;
         playButton = (t == midnight) ? c(0xfff2799f) : accent;
+        armedMark = (t == midnight) ? c(0xfff0b46a) : accent;
         toolButton = (t == midnight) ? c(0xfff2799f) : accent;
     }
     // The default theme is set before main() runs, so anything created at start-up already has colours.

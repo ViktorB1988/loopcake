@@ -745,8 +745,8 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         {
             g.setColour(Palette::headerArmed);   // active header: a little lighter, still purple
             g.fillRect(0, top, headerW - 1, blockH(t));
-            g.setColour(sequencer.isRecording() ? rec : Palette::trackColour(song.tracks[(size_t) t].colour));
-            g.fillRect(0, top, 4, blockH(t));   // arm marker
+            g.setColour(sequencer.isRecording() ? rec : Palette::armedMark);
+            g.fillRect(0, top, 5, blockH(t));   // arm marker
         }
 
         // Take lanes under the track: a thin line above each.
@@ -921,8 +921,8 @@ void TimelineComponent::paintContent(juce::Graphics& g)
     // The active track gets an outline around its header and lane.
     if (armedTrack >= 0 && armedTrack < n)
     {
-        g.setColour((sequencer.isRecording() ? rec : accent).withAlpha(0.28f));
-        g.drawRect(0, laneTop(armedTrack), w, blockH(armedTrack), 1);
+        g.setColour((sequencer.isRecording() ? rec : Palette::armedMark).withAlpha(0.7f));
+        g.drawRect(0, laneTop(armedTrack), w, blockH(armedTrack), 2);
     }
     g.setColour(gridBar);
     g.drawVerticalLine(headerW - 1, 0.0f, (float) getHeight());
