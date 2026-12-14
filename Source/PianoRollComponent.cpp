@@ -104,6 +104,8 @@ void PianoRollComponent::applyColours()
 
 Clip* PianoRollComponent::clip()
 {
+    if (group.active)
+        return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
         return nullptr;
     auto& clips = song.tracks[(size_t) trackIndex].clips;
@@ -112,6 +114,8 @@ Clip* PianoRollComponent::clip()
 
 const Clip* PianoRollComponent::clip() const
 {
+    if (group.active)
+        return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
         return nullptr;
     const auto& clips = song.tracks[(size_t) trackIndex].clips;
@@ -121,11 +125,12 @@ const Clip* PianoRollComponent::clip() const
 double PianoRollComponent::ppb() const
 {
     const auto* c = clip();
-    return c ? juce::jmax(10.0, (getWidth() - keyW() - 12) / c->length) * zoomX : 40.0;
+    return c ? juce::jmax(10.0, (getWidth() - keyW() - 12) / (group.active ? group.fitLength : c->length)) * zoomX : 40.0;
 }
 
 void PianoRollComponent::setClip(int track, int index)
 {
+    group.active = false;
     const int oldKeyW = keyW();
     trackIndex = track;
     clipIndex = index;
@@ -138,6 +143,30 @@ void PianoRollComponent::setClip(int track, int index)
     if (keyW() != oldKeyW)
         resized();
     repaint();
+}
+
+void PianoRollComponent::setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip)
+{
+    setClip(mainTrack, mainClip);
+    if (group.build(song, members, mainTrack, mainClip))
+    {
+        viewStart = 0.0;   // the view starts at the first clip, at the same zoom as for a single clip
+        selection.clear();
+        needsCentre = true;
+        repaint();
+    }
+}
+
+void PianoRollComponent::reload()
+{
+    if (group.active)
+    {
+        const auto members = group.refs;
+        const int t = trackIndex, i = clipIndex;
+        setGroup(members, t, i);
+    }
+    else
+        setClip(trackIndex, clipIndex);
 }
 
 void PianoRollComponent::resized()
@@ -720,6 +749,21 @@ void PianoRollComponent::paint(juce::Graphics& g)
             g.fillRect((float) keyW(), (float) rulerH, xOf(0.0) - (float) keyW(), (float) h);
         }
 
+        // Gaps between the highlighted clips (group editing): shaded, nothing can be added there
+        if (group.active)
+            for (const auto& gp : group.gaps())
+            {
+                const float x0 = juce::jmax((float) keyW(), xOf(gp.first)), x1 = xOf(gp.second);
+                if (x1 > x0)
+                {
+                    g.setColour(rollBg.withAlpha(0.7f));
+                    g.fillRect(x0, (float) rulerH, x1 - x0, (float) h);
+                    g.setColour(gridBar.withAlpha(0.5f));
+                    g.drawVerticalLine((int) xOf(gp.first), (float) rulerH, (float) h);
+                    g.drawVerticalLine((int) xOf(gp.second), (float) rulerH, (float) h);
+                }
+            }
+
         // Area after the end of the clip
         g.setColour(rollBg.withAlpha(0.6f));
         g.fillRect(xOf(c->length), (float) rulerH, (float) w, (float) h);
@@ -750,6 +794,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
             {
                 if (&others[(size_t) oi] == c)
                     continue;
+                if (group.active && std::find(group.refs.begin(), group.refs.end(), std::make_pair(trackIndex, oi)) != group.refs.end())
+                    continue;   // a member of the edited group: its notes are shown in full
                 forEachClipNote(others[(size_t) oi], [&](double ns, double nlen, const Note& note)
                 {
                     const double rel = ns - c->start;
@@ -1251,6 +1297,8 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
             }
             dBeat = snapAbs(anchorStart + (beatAt((float) e.x) - downBeat)) - anchorStart;   // the grabbed note lands on a grid line
             dBeat = juce::jmax(dBeat, -minStart);
+            if (group.inGap(anchorStart + dBeat))
+                return;   // not into the gap between the highlighted clips
             dPitch = juce::jlimit(-minPitch, 127 - maxPitch, dPitch);
 
             // Ripple: notes after the last selected one follow along (Alt inverts the setting).
@@ -1336,6 +1384,8 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& e)
     const int hit = hitNote((float) e.x, (float) e.y);
     if (hit < 0 && (beatAt((float) e.x) < 0.0 || beatAt((float) e.x) >= c->length))
         return;   // outside the clip (the dimmed neighbours)
+    if (hit < 0 && group.inGap(beatAt((float) e.x)))
+        return;   // between the highlighted clips: nothing can be added
     if (hit >= 0)
     {
         removeNotes({ hit });
@@ -1392,6 +1442,22 @@ void PianoRollComponent::finishEdit()
             if (n.start >= -1.0e-9 && n.start < c->length - 1.0e-9)   // notes hidden outside the clip do not grow it
                 end = juce::jmax(end, n.start + n.length);
         c->length = juce::jmax(c->length, std::ceil(end / song.barBeats()) * song.barBeats());   // clips grow in whole bars
+    }
+    if (group.active)
+    {
+        // The merged notes go back to their clips; each clip grows to hold its notes (whole bars).
+        group.commit(song);
+        for (const auto& r : group.refs)
+            if (r.first >= 0 && r.first < (int) song.tracks.size() && r.second < (int) song.tracks[(size_t) r.first].clips.size())
+            {
+                auto& rc = song.tracks[(size_t) r.first].clips[(size_t) r.second];
+                double end = 0.0;
+                for (auto& n : rc.notes)
+                    if (n.start >= -1.0e-9 && n.start < rc.length - 1.0e-9)
+                        end = juce::jmax(end, n.start + n.length);
+                rc.length = juce::jmax(rc.length, std::ceil(end / song.barBeats()) * song.barBeats());
+            }
+        ownEdit = true;
     }
     if (onChanged)
         onChanged();

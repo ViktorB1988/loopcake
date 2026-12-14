@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipGroup.h"
 #include <functional>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -23,11 +24,18 @@ public:
     std::function<int(int track)> onCreateClip;       // makes an empty one-bar clip on the track; returns its index (or -1)
 
     void setClip(int track, int index);
+    void setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip);   // several highlighted clips edited together
+    void reload();
+    bool inGroup() const { return group.active; }
+    bool takeOwnEdit() { const bool b = ownEdit; ownEdit = false; return b; }
     int getTrack() const { return trackIndex; }
     int getClip() const { return clipIndex; }
     void applyColours();
     void zoomX(double factor, float anchorX);         // wider / narrower columns around a point (factor 0 = reset)
     void zoomY(double factor);
+    double getScrollStep() const { return scrollStep; }
+    int getScrollRow() const { return (int) scrollY; }
+    void setScroll(double step, int y) { scrollStep = juce::jmax(0.0, step); scrollY = (float) juce::jmax(0, y); needsCentre = false; updateScrollBar(); repaint(); }
     int getCellW() const { return cellW; }
     int getRowH() const { return rowH; }
     void setZoom(int cell, int row) { cellW = juce::jlimit(8, 90, cell); rowH = juce::jlimit(12, 48, row); repaint(); }                        // taller / shorter rows (factor 0 = reset)
@@ -64,7 +72,18 @@ private:
     int findNote(int row, int step) const;            // note that starts in this cell, or -1
     void addNote(int row, int step);
     void removeNote(int index);
-    void changed() { if (onChanged) onChanged(); }
+    ClipGroup group;
+    bool ownEdit = false;
+    void changed()
+    {
+        if (group.active)
+        {
+            group.commit(song);
+            ownEdit = true;
+        }
+        if (onChanged)
+            onChanged();
+    }
     void audition(int pitch);
     void seekFromX(float x);
     void updateScrollBar();

@@ -148,6 +148,8 @@ private:
     void copySelectedClip();
     void cutSelectedClip();
     void pasteClip();
+    void combineSelectedClips();
+    void showClipMenu();   // right-click on a clip
     void trimClip(int t, int clip, double newStart, double newEnd);
     Clip clipboardClip;
     bool haveClipboardClip = false;
@@ -181,7 +183,7 @@ private:
     static juce::File projectBackup(int i) { return dataDir().getChildFile("backup_" + juce::String(i) + ".dawproj"); }   // unsaved changes of open project i
     void saveSession(bool force = false);                                                                          // the open projects + backups of the unsaved ones
     juce::String lastSessionSig;
-    unsigned editSerial = 0, backedUpSerial = 0;   // counts edits; the backup follows a second after the last one
+    unsigned editSerial = 0, backedUpSerial = 0, rollSerialSeen = 0, stepSerialSeen = 0;   // counts edits; the backup follows a second after the last one
     static juce::File lastProjectFile() { return dataDir().getChildFile("last_project.txt"); }
     juce::String projectTitle() const;
     bool writeProject(const juce::File& f);

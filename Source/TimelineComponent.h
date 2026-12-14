@@ -38,6 +38,7 @@ public:
     std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
     std::function<void(std::vector<std::pair<int, int>> clips, double delta)> onMoveClips;   // several highlighted clips dragged sideways
     std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
+    std::function<void()> onClipMenu;   // right-click on a clip (the clip, or the group it belongs to, is highlighted)
     bool deselectingClip = false;   // true while onSelect reports "clip un-highlighted by clicking it again"
     std::function<void(int track)> onAddLane;
     std::function<void(int track, int colour)> onSetTrackColour;   // -1 = default colour
@@ -83,6 +84,9 @@ public:
     }
     void setBottomCover(int c) { c = juce::jmax(0, c); if (c != bottomCover) { bottomCover = c; clampScroll(); repaint(); } }
     int trackHeight = 64;   // height of a track lane in pixels (View > Track height)
+    double getViewStart() const { return viewStart; }
+    int getScrollY() const { return scrollY; }
+    void setScroll(double start, int y) { viewStart = juce::jmax(minViewStart, start); scrollY = juce::jmax(0, y); clampScroll(); repaint(); }
     double getPpb() const { return ppb; }
     void setPpb(double p) { ppb = juce::jlimit(minPpb, 240.0, p); repaint(); }
     void setTrackHeight(int h) { trackHeight = juce::jlimit(40, 140, h); clampScroll(); repaint(); }

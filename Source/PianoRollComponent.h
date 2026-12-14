@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipGroup.h"
 #include <functional>
 #include <set>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -41,6 +42,11 @@ public:
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // opens the track's arpeggiator popup
 
     void setClip(int track, int index);
+    // Several highlighted clips at once: their notes are shown and edited together (the first one is the "main" clip).
+    void setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip);
+    void reload();                         // after the song changed from outside: shows the same clip(s) again
+    bool inGroup() const { return group.active; }
+    bool takeOwnEdit() { const bool b = ownEdit; ownEdit = false; return b; }
     int getClip() const { return clipIndex; }
     int getTrack() const { return trackIndex; }
     int getSnapIndex() const { return snapIndex; }
@@ -57,6 +63,9 @@ public:
     double getZoomX() const { return zoomX; }
     int getRowZoom() const { return userRowH ? rowH : 0; }
     void setZoom(double zx, int rowZoom) { zoomX = juce::jlimit(0.3, 32.0, zx); keepZoomX = true; userRowH = rowZoom > 0; if (userRowH) rowH = juce::jlimit(8, 36, rowZoom); repaint(); }
+    double getViewStart() const { return viewStart; }
+    int getTopPitch() const { return topPitch; }
+    void setScroll(double start, int top) { viewStart = start; topPitch = top; needsCentre = false; clampView(); repaint(); }   // restores the saved view
     void evenGaps();          // asks for a template gap (click between two notes), then calls applyTemplateGap
     void applyTemplateGap(double gap);   // the same gap between all notes / chords, in time order
     void equalizeLengths();   // give the selected notes (or all) the length of the earliest one
@@ -130,6 +139,8 @@ private:
     Song& song;
     Sequencer& sequencer;
     int trackIndex = 0, clipIndex = -1;
+    ClipGroup group;
+    bool ownEdit = false;
     std::set<int> selection;
 
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };

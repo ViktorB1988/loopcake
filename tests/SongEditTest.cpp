@@ -30,6 +30,7 @@ static Song twoTracks()
 #include "../engine/SongSnapshot.h"
 #include "../engine/SynthEngine.h"
 #include "../engine/ToneEngine.h"
+#include "../Source/ClipGroup.h"
 
 // Renders one note through an engine and returns the peak (0 = silence).
 template <typename Eng>
@@ -449,6 +450,41 @@ int main()
         CHECK(SongEdit::moveMarker(s, 0, 8.0) == -1);   // taken
         CHECK(SongEdit::deleteMarker(s, 0) && s.markers.size() == 3);
     }
+    {
+        // Clips edited together: notes are shown at song positions, move between the clips and go back on commit.
+        Song s;
+        s.tracks.resize(1);
+        Clip a, b;
+        a.start = 0.0; a.length = 4.0; b.start = 4.0; b.length = 4.0;
+        Note n; n.start = 1.0; a.notes.push_back(n);
+        n.start = 0.5; b.notes.push_back(n);
+        s.tracks[0].clips = { a, b };
+        ClipGroup g;
+        CHECK(!g.build(s, { { 0, 0 } }));
+        CHECK(g.build(s, { { 0, 0 }, { 0, 1 } }));
+        CHECK(g.merged.start == 0.0 && g.merged.length == 8.0 && g.merged.notes.size() == 2);
+        CHECK(g.merged.notes[1].start == 4.5);
+        g.merged.notes[0].start = 5.0;     // dragged from clip 1 into clip 2
+        Note extra; extra.start = 2.0; g.merged.notes.push_back(extra);   // new note (no source)
+        g.commit(s);
+        CHECK(s.tracks[0].clips[0].notes.size() == 1 && s.tracks[0].clips[0].notes[0].start == 2.0);
+        CHECK(s.tracks[0].clips[1].notes.size() == 2 && s.tracks[0].clips[1].notes[0].start == 1.0);
+    }
+
+    {
+        Song s;
+        s.tracks.resize(1);
+        Clip a, b, c;
+        a.start = 0.0; a.length = 4.0; b.start = 8.0; b.length = 4.0; c.start = 4.0; c.length = 4.0;
+        Note n; n.start = 1.0; a.notes.push_back(n); n.start = 2.0; b.notes.push_back(n);
+        s.tracks[0].clips = { b, a, c };
+        CHECK(!SongEdit::canCombine(s, { { 0, 0 } }));
+        const auto r = SongEdit::combineClips(s, { { 0, 0 }, { 0, 1 } });
+        CHECK(r.ok && s.tracks[0].clips.size() == 2);
+        const auto& j = s.tracks[0].clips[(size_t) r.clip];
+        CHECK(j.start == 0.0 && j.length == 12.0 && j.notes.size() == 2 && j.notes[0].start == 1.0 && j.notes[1].start == 10.0);
+    }
+
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;
 }

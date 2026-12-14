@@ -17,6 +17,7 @@ struct Note
     double length = 1.0;
     int pitch = 60;
     float velocity = 0.8f; // 0..1
+    int src = -1;          // only while several clips are edited together (ClipGroup): which clip of the group the note belongs to; never saved
 };
 
 struct Clip

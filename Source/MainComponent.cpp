@@ -165,7 +165,13 @@ MainComponent::MainComponent()
                 seek(c.start);
         }
         if (pianoRollOpen && clip >= 0)
-            pianoRoll.setClip(t, clip);
+        {
+            const auto sel = timeline.allSelected();
+            if (sel.size() > 1)
+                pianoRoll.setGroup(sel, t, clip);   // several highlighted clips: all their notes are shown and edited together
+            else
+                pianoRoll.setClip(t, clip);
+        }
         else if (pianoRollOpen)
             showNotesForTrack(t);   // a track was selected: its notes fill the Notes area right away
     };
@@ -249,8 +255,9 @@ MainComponent::MainComponent()
             return;
         publishSong();   // clip numbers stay the same, so the highlight stays
         if (pianoRollOpen)
-            pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());
+            pianoRoll.reload();
     };
+    timeline.onClipMenu = [this] { showClipMenu(); };
     timeline.onAddLane = [this](int t)
     {
         if (t >= 0 && t < (int) song.tracks.size())
@@ -308,7 +315,7 @@ MainComponent::MainComponent()
             return;
         publishSong();
         if (pianoRollOpen && pianoRoll.getTrack() == t)
-            pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());   // reload the notes
+            pianoRoll.reload();   // reload the notes
         timeline.repaint();
     };
     timeline.onPickInstrument = [this](int t) { openInstrumentPicker(t); };
@@ -703,6 +710,18 @@ void MainComponent::timerCallback()
     {
         rescanInputs();
         saveSettingsIfChanged();
+    }
+    if (pianoRollOpen && pianoRoll.inGroup() && editSerial != rollSerialSeen)
+    {
+        rollSerialSeen = editSerial;
+        if (!pianoRoll.takeOwnEdit())
+            pianoRoll.reload();   // the song changed from outside (undo, moving a clip ...): show the clips again
+    }
+    if (stepsOpen && stepSeq.inGroup() && editSerial != stepSerialSeen)
+    {
+        stepSerialSeen = editSerial;
+        if (!stepSeq.takeOwnEdit())
+            stepSeq.reload();
     }
     if (editSerial != backedUpSerial && juce::Time::getMillisecondCounter() - lastEditMs > 1000)
     {

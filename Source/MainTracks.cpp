@@ -30,7 +30,10 @@ void MainComponent::openPianoRoll()
     }
     if (!autoSwitch && t < maxTracks)
         panelPref[t] = 1;
-    pianoRoll.setClip(t, i);
+    if (const auto sel = timeline.allSelected(); sel.size() > 1 && t == timeline.selectedClipTrack && i == timeline.selectedClip)
+        pianoRoll.setGroup(sel, t, i);   // several highlighted clips are edited together
+    else
+        pianoRoll.setClip(t, i);
     fxOpen = false;                 // one panel at a time: the tabs switch between them
     fxPanel.setVisible(false);
     mixerOpen = false;              // the mixer and the notes / steps panel are never open together
@@ -87,12 +90,20 @@ void MainComponent::syncStepSequencer()
 {
     const int t = armedTrack;
     const bool sel = timeline.selectedClipTrack == t && SongEdit::validClip(song, t, timeline.selectedClip);
-    const int sig = t * 1000 + (sel ? timeline.selectedClip + 1 : 0);
+    const auto all = timeline.allSelected();
+    const bool multi = sel && all.size() > 1;
+    int sig = t * 1000 + (sel ? timeline.selectedClip + 1 : 0);
+    if (multi)
+        for (const auto& r : all)
+            sig += 1000003 * (r.first * 97 + r.second + 1);   // the group changes with its members
     const bool valid = SongEdit::validClip(song, stepSeq.getTrack(), stepSeq.getClip());
     if (sig != lastStepSig || (!valid && stepSeq.getClip() >= 0))
     {
         lastStepSig = sig;
-        stepSeq.setClip(t, sel ? timeline.selectedClip : defaultClipFor(t));
+        if (multi)
+            stepSeq.setGroup(all, t, timeline.selectedClip);
+        else
+            stepSeq.setClip(t, sel ? timeline.selectedClip : defaultClipFor(t));
     }
 }
 

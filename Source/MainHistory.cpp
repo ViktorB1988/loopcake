@@ -56,7 +56,7 @@ void MainComponent::restoreSnapshot(Song s)
     if (pianoRollOpen)
     {
         if (clipExists(pianoRoll.getTrack(), pianoRoll.getClip()))
-            pianoRoll.setClip(pianoRoll.getTrack(), pianoRoll.getClip());
+            pianoRoll.reload();
         else
             closePianoRoll();
     }

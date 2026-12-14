@@ -21,10 +21,52 @@ void MainComponent::deleteSelectedClip()
         publishSong();
 }
 
+void MainComponent::combineSelectedClips()
+{
+    const auto sel = timeline.allSelected();
+    if (tracksLocked() || !SongEdit::canCombine(song, sel))
+        return;
+    const auto r = SongEdit::combineClips(song, sel);
+    if (!r)
+        return;
+    timeline.extraSel.clear();
+    timeline.selectedClipTrack = r.track;
+    timeline.selectedClip = r.clip;
+    publishSong();
+    if (pianoRollOpen)
+        pianoRoll.setClip(r.track, r.clip);
+}
+
+void MainComponent::showClipMenu()
+{
+    const auto sel = timeline.allSelected();
+    if (sel.empty())
+        return;
+    juce::PopupMenu m;
+    m.addItem(191, "Combine into one clip", SongEdit::canCombine(song, sel));
+    m.addSeparator();
+    m.addItem(12, "Edit notes");
+    m.addItem(13, "Duplicate");
+    m.addItem(14, "Split at playhead");
+    m.addItem(19, "Loop clip", true, sel.size() == 1 && SongEdit::validClip(song, sel[0].first, sel[0].second) && song.tracks[(size_t) sel[0].first].clips[(size_t) sel[0].second].patternLength > 0.0);
+    m.addSeparator();
+    m.addItem(17, "Copy");
+    m.addItem(16, "Cut");
+    m.addItem(18, "Paste at position line", haveClipboardClip);
+    m.addSeparator();
+    m.addItem(190, "Keep only this take (delete the other takes)", hasOtherTakes());
+    m.addItem(15, "Delete");
+    m.showMenuAsync(juce::PopupMenu::Options(), [this](int id)
+    {
+        if (id != 0)
+            appMenu.menuItemSelected(id, 0);
+    });
+}
+
 void MainComponent::refreshRollIfShowing(int t, int clip)
 {
     if (pianoRollOpen && pianoRoll.getTrack() == t && pianoRoll.getClip() == clip)
-        pianoRoll.setClip(t, clip);
+        pianoRoll.reload();
 }
 
 void MainComponent::moveClip(int from, int clip, int to, double newStart, int lane)

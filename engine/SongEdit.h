@@ -171,6 +171,59 @@ namespace SongEdit
         return { true, t, i };
     }
 
+    // True when the clips can be combined: at least two, all on the same track.
+    inline bool canCombine(const Song& s, const std::vector<std::pair<int, int>>& sel)
+    {
+        if (sel.size() < 2)
+            return false;
+        for (const auto& p : sel)
+            if (!validClip(s, p.first, p.second) || p.first != sel.front().first)
+                return false;
+        return true;
+    }
+
+    // Joins several clips of one track into one clip that spans them all; notes keep their place on the timeline.
+    // The earliest clip stays (name, lane); looped clips are baked first. Returns the combined clip.
+    inline Result combineClips(Song& s, std::vector<std::pair<int, int>> sel)
+    {
+        if (!canCombine(s, sel))
+            return {};
+        const int t = sel.front().first;
+        auto& clips = s.tracks[(size_t) t].clips;
+        std::sort(sel.begin(), sel.end(), [&](const auto& a, const auto& b) { return clips[(size_t) a.second].start < clips[(size_t) b.second].start; });
+        const int keep = sel.front().second;
+        double lo = 1.0e18, hi = 0.0;
+        for (const auto& p : sel)
+        {
+            bakeLoop(clips[(size_t) p.second]);
+            lo = std::min(lo, clips[(size_t) p.second].start);
+            hi = std::max(hi, clips[(size_t) p.second].start + clips[(size_t) p.second].length);
+        }
+        Clip joined = clips[(size_t) keep];
+        joined.notes.clear();
+        joined.start = lo;
+        joined.length = hi - lo;
+        for (const auto& p : sel)
+            for (auto n : clips[(size_t) p.second].notes)
+            {
+                n.start += clips[(size_t) p.second].start - lo;
+                joined.notes.push_back(n);
+            }
+        std::stable_sort(joined.notes.begin(), joined.notes.end(), [](const Note& a, const Note& b) { return a.start < b.start; });
+        clips[(size_t) keep] = std::move(joined);
+        std::vector<int> gone;
+        for (size_t k = 1; k < sel.size(); ++k)
+            gone.push_back(sel[k].second);
+        std::sort(gone.begin(), gone.end(), std::greater<int>());
+        int newIndex = keep;
+        for (int g : gone)
+        {
+            clips.erase(clips.begin() + g);
+            if (g < keep) --newIndex;
+        }
+        return { true, t, newIndex };
+    }
+
     // Deletes several clips at once. Returns false if none existed.
     inline bool deleteClips(Song& s, std::vector<std::pair<int, int>> sel)
     {

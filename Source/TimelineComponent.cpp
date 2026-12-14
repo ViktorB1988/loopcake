@@ -1575,6 +1575,12 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         }
         if (onSelect)
             onSelect(t, selectedClip);
+        if (e.mods.isPopupMenu() && selectedClip >= 0 && onClipMenu)
+        {
+            dragClip = -1;
+            dragMoving = false;
+            onClipMenu();
+        }
     }
     repaint();
 }
@@ -1770,7 +1776,7 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
     {
         if (groupMoving && groupDelta != 0.0 && onMoveClips)
             onMoveClips(allSelected(), groupDelta);
-        else if (!groupMoving && e.getNumberOfClicks() == 1 && collapseClip >= 0)
+        else if (!groupMoving && !e.mods.isPopupMenu() && e.getNumberOfClicks() == 1 && collapseClip >= 0)
         {
             extraSel.clear();   // a plain click on one of several highlighted clips keeps just that one
             selectedClipTrack = collapseTrack;

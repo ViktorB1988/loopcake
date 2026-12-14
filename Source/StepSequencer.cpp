@@ -108,6 +108,8 @@ void StepSequencer::applyColours()
 
 Clip* StepSequencer::clip()
 {
+    if (group.active)
+        return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
         return nullptr;
     auto& clips = song.tracks[(size_t) trackIndex].clips;
@@ -116,6 +118,8 @@ Clip* StepSequencer::clip()
 
 const Clip* StepSequencer::clip() const
 {
+    if (group.active)
+        return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
         return nullptr;
     const auto& clips = song.tracks[(size_t) trackIndex].clips;
@@ -134,8 +138,32 @@ double StepSequencer::contentBeats() const
     return song.barBeats();   // no clip yet: the first click makes a one-bar clip
 }
 
+void StepSequencer::setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip)
+{
+    setClip(mainTrack, mainClip);
+    if (group.build(song, members, mainTrack, mainClip))
+    {
+        hasSel = false;
+        updateScrollBar();
+        repaint();
+    }
+}
+
+void StepSequencer::reload()
+{
+    if (group.active)
+    {
+        const auto members = group.refs;
+        const int t = trackIndex, i = clipIndex;
+        setGroup(members, t, i);
+    }
+    else
+        setClip(trackIndex, clipIndex);
+}
+
 void StepSequencer::setClip(int track, int index)
 {
+    group.active = false;
     if (track != trackIndex || index != clipIndex)
         hasSel = false;
     trackIndex = track;
@@ -232,7 +260,7 @@ int StepSequencer::findNote(int row, int step) const
 
 void StepSequencer::addNote(int row, int step)
 {
-    if (row < 0 || row >= (int) rows.size())
+    if (row < 0 || row >= (int) rows.size() || group.inGap(step * unit()))
         return;
     if (clip() == nullptr)
     {
@@ -343,7 +371,7 @@ void StepSequencer::seekFromX(float x)
 void StepSequencer::changeBars(int delta)
 {
     auto* c = clip();
-    if (c == nullptr)
+    if (c == nullptr || group.active)
         return;
     const double wanted = juce::jmax(song.barBeats(), c->length + song.barBeats() * delta);
     if (std::abs(wanted - c->length) < 1.0e-9)
@@ -504,6 +532,18 @@ void StepSequencer::paint(juce::Graphics& g)
             g.setColour(barLine ? Palette::rollBar : st % perBeat() == 0 ? Palette::gridBeat : juce::Colours::white.withAlpha(0.07f));
             g.drawVerticalLine((int) x, (float) grid.getY(), (float) grid.getBottom());
         }
+        // gaps between the highlighted clips (group editing): shaded, nothing can be added there
+        if (group.active)
+            for (const auto& gp : group.gaps())
+            {
+                const float x0 = juce::jmax((float) labelW, stepX(gp.first / unit())), x1 = stepX(gp.second / unit());
+                if (x1 > x0)
+                {
+                    g.setColour(Palette::bg.withAlpha(0.7f));
+                    g.fillRect(x0, (float) grid.getY(), x1 - x0, (float) grid.getHeight());
+                }
+            }
+
         // end of the pattern
         g.setColour(Palette::dim.withAlpha(0.6f));
         g.drawVerticalLine((int) stepX(steps), (float) grid.getY(), (float) grid.getBottom());

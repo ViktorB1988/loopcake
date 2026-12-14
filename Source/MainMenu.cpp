@@ -62,6 +62,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(14, "Split clip at playhead\tS", hasClip);
             m.addItem(15, "Delete clip\tDel", hasClip);
             m.addItem(190, "Keep only this take (delete the other takes)", o.hasOtherTakes());
+            m.addItem(191, "Combine highlighted clips into one", SongEdit::canCombine(o.song, o.timeline.allSelected()));
             m.addSeparator();
             m.addItem(150, "Add section marker at playhead\tK");
             {
@@ -222,6 +223,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 14: o.splitSelectedClip(); break;
         case 15: o.deleteSelectedClip(); break;
         case 190: o.keepOnlySelectedTake(); break;
+        case 191: o.combineSelectedClips(); break;
         case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
         case 151: o.repeatSectionAtPlayhead(1); break;
         case 152: o.repeatSectionAtPlayhead(2); break;
