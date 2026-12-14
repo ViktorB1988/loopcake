@@ -40,6 +40,7 @@ public:
     std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
     std::function<void(int track, int colour)> onSetTrackColour;   // -1 = default colour
     std::function<void(int track, bool collapsed)> onSetCollapsed;   // fold / unfold a track
+    std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenEnv;   // ENV button clicked   // volume line edited
     std::function<void(float volume)> onSetMaster;
@@ -242,7 +243,8 @@ private:
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + 4, 16, 16 }; }
 
     juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + 4, headerW - 128, 18 }; }
-    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 118, laneTop(t) + 21, 30, 14 }; }   // opens the arpeggiator popup
+    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 122, laneTop(t) + 21, 24, 14 }; }   // arpeggiator on / off
+    juce::Rectangle<int> arpMoreRect(int t) const    { return { headerW - 97, laneTop(t) + 21, 11, 14 }; }    // little arrow: opens the arpeggiator popup
     juce::Rectangle<int> autoRect(int t) const       { return { headerW - 70, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
     float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + blockH(t) - 14); return bot - v * (bot - top); }
     float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + blockH(t) - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
@@ -253,7 +255,7 @@ private:
     int autoMode[maxTracks] = {};   // volume button: 0 = nothing shown, 1 = show the volume line, 2 = editable
     bool autoEdit(int t) const { return autoMode[t] == 2; }
     int autoDragTrack = -1, autoDragIdx = -1;
-    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 134, 14 }; }
+    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 138, 14 }; }
     juce::Rectangle<int> envRect(int t) const        { return { headerW - 84, laneTop(t) + 21, 36, 14 }; }   // opens the envelope popup
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
     juce::Rectangle<int> soloRect(int t) const       { return { headerW - 50, laneTop(t) + 3, 18, 16 }; }

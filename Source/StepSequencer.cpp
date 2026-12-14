@@ -63,8 +63,9 @@ void StepSequencer::applyColours()
 {
     for (auto* b : { &lengthButton, &clearButton, &barsLess, &barsMore })
     {
-        b->setColour(juce::TextButton::buttonColourId, Palette::toolButton);   // the same as the piano roll's buttons
-        b->setColour(juce::TextButton::textColourOffId, Palette::bg);
+        b->setComponentID("tool");   // the same outlined look as the piano roll's buttons
+        b->setColour(juce::TextButton::textColourOffId, Palette::toolButton);
+        b->setColour(juce::TextButton::textColourOnId, Palette::bg);
     }
     hScroll.setColour(juce::ScrollBar::thumbColourId, Palette::dim.withAlpha(0.55f));
     repaint();

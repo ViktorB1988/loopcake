@@ -314,6 +314,15 @@ MainComponent::MainComponent()
         sequencer.addLiveMidi(on ? juce::MidiMessage::noteOn(1, pitch, 0.7f) : juce::MidiMessage::noteOff(1, pitch));
     };
     pianoRoll.onOpenArp = [this](int t, juce::Rectangle<int> area) { timeline.onOpenArp(t, area); };
+    timeline.onToggleArp = pianoRoll.onToggleArp = [this](int t)
+    {
+        if (t >= 0 && t < (int) song.tracks.size())
+        {
+            song.tracks[(size_t) t].arp.on = !song.tracks[(size_t) t].arp.on;
+            publishSong("arp" + juce::String(t));
+            timeline.repaint();
+        }
+    };
     addChildComponent(pianoRoll);
 
     stepSeq.onChanged = [this] { publishSong(); timeline.repaint(); };

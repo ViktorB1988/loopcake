@@ -46,13 +46,23 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
     arpButton.setWantsKeyboardFocus(false);
     arpButton.setMouseClickGrabsKeyboardFocus(false);
-    arpButton.setTooltip("Arpeggiator of this track (also used when you preview notes here)");
+    arpButton.setTooltip("Arpeggiator of this track on / off (also used when you preview notes here)");
     arpButton.onClick = [this]
     {
-        if (onOpenArp)
-            onOpenArp(trackIndex, arpButton.getScreenBounds());
+        if (onToggleArp)
+            onToggleArp(trackIndex);
     };
     addAndMakeVisible(arpButton);
+
+    arpMoreButton.setWantsKeyboardFocus(false);
+    arpMoreButton.setMouseClickGrabsKeyboardFocus(false);
+    arpMoreButton.setTooltip("Arpeggiator settings (pattern, rate, octaves, gate)");
+    arpMoreButton.onClick = [this]
+    {
+        if (onOpenArp)
+            onOpenArp(trackIndex, arpButton.getScreenBounds().getUnion(arpMoreButton.getScreenBounds()));
+    };
+    addAndMakeVisible(arpMoreButton);
 
     othersButton.setClickingTogglesState(true);
     othersButton.setWantsKeyboardFocus(false);
@@ -75,12 +85,11 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
 
 void PianoRollComponent::applyColours()
 {
-    // The buttons in the top right are lavender with dark text; a switched-on toggle is lighter.
-    for (auto* btn : { &snapButton, &equalButton, &gapButton, &othersButton, &arpButton })
+    // The buttons in the top right are outlined in the tool colour; a switched-on one is filled.
+    for (auto* btn : { &snapButton, &equalButton, &gapButton, &othersButton, &arpButton, &arpMoreButton })
     {
-        btn->setColour(juce::TextButton::buttonColourId, Palette::toolButton);
-        btn->setColour(juce::TextButton::buttonOnColourId, Palette::toolButton.interpolatedWith(juce::Colours::white, 0.55f));
-        btn->setColour(juce::TextButton::textColourOffId, bg);
+        btn->setComponentID("tool");   // outlined; filled while switched on
+        btn->setColour(juce::TextButton::textColourOffId, Palette::toolButton);
         btn->setColour(juce::TextButton::textColourOnId, bg);
     }
     closeGapToggle.setColour(juce::ToggleButton::textColourId, text);
@@ -127,8 +136,9 @@ void PianoRollComponent::resized()
     equalButton.setBounds(getWidth() - 206, 1, 104, toolH - 3);
     gapButton.setBounds(getWidth() - 306, 1, 94, toolH - 3);
     closeGapToggle.setBounds(getWidth() - 406, 1, 96, toolH - 3);
-    arpButton.setBounds(getWidth() - 466, 1, 54, toolH - 3);
-    othersButton.setBounds(getWidth() - 576, 1, 104, toolH - 3);
+    arpButton.setBounds(getWidth() - 480, 1, 46, toolH - 3);
+    arpMoreButton.setBounds(getWidth() - 432, 1, 20, toolH - 3);   // sits right next to ARP like one split button
+    othersButton.setBounds(getWidth() - 628, 1, 140, toolH - 3);
     hScroll.setBounds(keyW, getHeight() - sbH, juce::jmax(0, getWidth() - keyW), sbH);
     updateScrollBar();
 }
@@ -567,6 +577,12 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
 
 void PianoRollComponent::timerCallback()
 {
+    if (pickingTemplate || pickingGap)
+    {
+        repaint(0, 0, getWidth(), toolH);   // the banner and the button pulse
+        equalButton.repaint();
+        gapButton.repaint();
+    }
     if (trackIndex >= 0 && trackIndex < (int) song.tracks.size())
     {
         const bool on = song.tracks[(size_t) trackIndex].arp.on;
@@ -851,11 +867,26 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
     }
 
+    equalButton.setToggleState(pickingTemplate, juce::dontSendNotification);   // filled (and pulsing) while it is working
+    gapButton.setToggleState(pickingGap, juce::dontSendNotification);
+    equalButton.getProperties().set("pulse", pickingTemplate);
+    gapButton.getProperties().set("pulse", pickingGap);
     if (pickingTemplate || pickingGap)
     {
-        g.setColour(play);
-        g.setFont(Palette::fs(13.0f));
-        g.drawText(pickingGap ? "Click the template gap (between two notes)  (Esc cancels)" : "Click the template note  (Esc cancels)", keyW + 8, 0, arpButton.getX() - keyW - 16, toolH, juce::Justification::centredLeft);
+        // A filled banner across the toolbar: impossible to overlook.
+        const auto banner = juce::Rectangle<float>(0.0f, 0.0f, (float) othersButton.getX() - 8.0f, (float) toolH).reduced(1.0f);
+        const float pulse = 0.5f + 0.5f * std::sin((float) juce::Time::getMillisecondCounterHiRes() * 0.006f);
+        g.setColour(Palette::toolButton.brighter(0.12f * pulse));
+        g.fillRoundedRectangle(banner, 6.0f);
+        g.setColour(bg);
+        g.setFont(juce::Font(juce::FontOptions(Palette::fs(13.0f), juce::Font::bold)));
+        const auto cap = juce::Rectangle<float>(banner.getRight() - 46.0f, banner.getY() + 3.0f, 38.0f, banner.getHeight() - 6.0f);
+        g.drawText(pickingGap ? "Choose and click a template gap between two notes" : "Choose and click a template note",
+                   juce::Rectangle<float>(banner.getX() + 10.0f, banner.getY(), cap.getX() - banner.getX() - 14.0f, banner.getHeight()), juce::Justification::centredLeft);
+        g.setColour(bg.withAlpha(0.8f));
+        g.drawRoundedRectangle(cap, 4.0f, 1.2f);   // key cap
+        g.setFont(Palette::fs(11.0f));
+        g.drawText("Esc", cap, juce::Justification::centred);
     }
 
     // Pitch labels only (no keyboard): note names on every C, drum names on the drum pads.

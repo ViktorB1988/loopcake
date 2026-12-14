@@ -801,6 +801,13 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             g.setColour(aon ? bg : dim);
             g.setFont(Palette::fs(9.5f));
             g.drawText("ARP", pr, juce::Justification::centred);
+            const auto mr = arpMoreRect(t).toFloat();   // little arrow = settings
+            g.setColour(Palette::control);
+            g.fillRoundedRectangle(mr, 3.0f);
+            juce::Path arrow;
+            arrow.addTriangle(mr.getCentreX() - 3.0f, mr.getCentreY() - 1.5f, mr.getCentreX() + 3.0f, mr.getCentreY() - 1.5f, mr.getCentreX(), mr.getCentreY() + 2.0f);
+            g.setColour(aon ? accent : dim);
+            g.fillPath(arrow);
         }
         {
             const auto ar = autoRect(t).toFloat();
@@ -1287,8 +1294,14 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 
         if (!isCollapsed(t) && !e.mods.isPopupMenu() && arpRect(t).contains(e.getPosition()))
         {
+            if (onToggleArp)
+                onToggleArp(t);   // on / off
+            return;
+        }
+        if (!isCollapsed(t) && !e.mods.isPopupMenu() && arpMoreRect(t).contains(e.getPosition()))
+        {
             if (onOpenArp)
-                onOpenArp(t, arpRect(t).translated(getScreenX(), getScreenY()));
+                onOpenArp(t, arpRect(t).getUnion(arpMoreRect(t)).translated(getScreenX(), getScreenY()));   // settings
             return;
         }
 

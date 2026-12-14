@@ -17,6 +17,15 @@ public:
 
     juce::Font getPopupMenuFont() override { return juce::Font(juce::FontOptions(Palette::fs(14.5f))); }   // menu text
 
+    // Popups (ARP, envelope, tone...): app background with a fine plum frame instead of the default grey-blue.
+    void drawCallOutBoxBackground(juce::CallOutBox&, juce::Graphics& g, const juce::Path& path, juce::Image&) override
+    {
+        g.setColour(Palette::bg);
+        g.fillPath(path);
+        g.setColour(Palette::control.brighter(0.3f));
+        g.strokePath(path, juce::PathStrokeType(1.2f));
+    }
+
     void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool down) override
     {
         if (b.getComponentID() == "play" || b.getComponentID() == "rec")
@@ -37,6 +46,30 @@ public:
             g.fillRoundedRectangle(r, 10.0f);
             g.setColour(juce::Colours::white.withAlpha(isRec && !on ? 0.0f : 0.12f));
             g.drawLine(r.getX() + 10.0f, r.getY() + 1.0f, r.getRight() - 10.0f, r.getY() + 1.0f, 1.0f);   // top light
+            return;
+        }
+        if (b.getComponentID() == "tool")
+        {
+            // Tool buttons (piano roll / step sequencer): outlined in the tool colour; filled only while switched on / working.
+            const auto r = b.getLocalBounds().toFloat().reduced(0.75f);
+            const auto col = Palette::toolButton.withMultipliedAlpha(b.isEnabled() ? 1.0f : 0.5f);
+            if (b.getToggleState())
+            {
+                const float pulse = b.getProperties().getWithDefault("pulse", false)
+                                        ? 0.5f + 0.5f * std::sin((float) juce::Time::getMillisecondCounterHiRes() * 0.006f) : 0.0f;
+                g.setColour(down ? col.brighter(0.2f) : hover ? col.brighter(0.1f) : col.brighter(0.25f * pulse));
+                g.fillRoundedRectangle(r, 6.0f);
+            }
+            else
+            {
+                if (down || hover)
+                {
+                    g.setColour(col.withAlpha(down ? 0.3f : 0.15f));
+                    g.fillRoundedRectangle(r, 6.0f);
+                }
+                g.setColour(col);
+                g.drawRoundedRectangle(r, 6.0f, 1.5f);
+            }
             return;
         }
         auto c = b.findColour(b.getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);

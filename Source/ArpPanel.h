@@ -3,6 +3,7 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Song.h"
+#include "Palette.h"
 
 // Small popup with the arpeggiator settings of one track.
 class ArpPanel : public juce::Component
@@ -46,7 +47,29 @@ public:
         gate.setTooltip("How long each note sounds within its step");
         gate.onValueChange = [this] { arp.gate = (float) gate.getValue(); changed(); };
         addAndMakeVisible(gate);
+
+        // the app's own colours instead of the default grey-blue
+        onToggle.setColour(juce::ToggleButton::textColourId, Palette::text);
+        onToggle.setColour(juce::ToggleButton::tickColourId, Palette::accent);
+        onToggle.setColour(juce::ToggleButton::tickDisabledColourId, Palette::dim);
+        for (auto* l : { &patternLabel, &rateLabel, &octavesLabel, &gateLabel })
+            l->setColour(juce::Label::textColourId, Palette::dim);
+        for (auto* b : { &pattern, &rate, &octaves })
+        {
+            b->setColour(juce::ComboBox::backgroundColourId, Palette::control);
+            b->setColour(juce::ComboBox::textColourId, Palette::text);
+            b->setColour(juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
+            b->setColour(juce::ComboBox::arrowColourId, Palette::accent);
+        }
+        gate.setColour(juce::Slider::trackColourId, Palette::accent);
+        gate.setColour(juce::Slider::thumbColourId, Palette::accent);
+        gate.setColour(juce::Slider::backgroundColourId, Palette::control);
+        gate.setColour(juce::Slider::textBoxTextColourId, Palette::text);
+        gate.setColour(juce::Slider::textBoxBackgroundColourId, Palette::control);
+        gate.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     }
+
+    void paint(juce::Graphics& g) override { g.fillAll(Palette::bg); }
 
     void resized() override
     {
