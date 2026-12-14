@@ -28,14 +28,72 @@ void MainComponent::openPianoRoll()
         if (i < 0)
             return;
     }
+    if (!autoSwitch && t < maxTracks)
+        panelPref[t] = 1;
     pianoRoll.setClip(t, i);
     fxOpen = false;                 // one panel at a time: the tabs switch between them
     fxPanel.setVisible(false);
-    mixerOpen = false;
+    mixerOpen = false;              // the mixer and the notes / steps panel are never open together
     mixer.setVisible(false);
+    stopStepRecording();
+    stepsOpen = false;
+    stepSeq.setVisible(false);
     pianoRollOpen = true;
     pianoRoll.setVisible(true);
     resized();
+}
+
+void MainComponent::openPreferredPanel()
+{
+    const int sel = timeline.selectedClipTrack;
+    const int t = SongEdit::validTrack(song, sel) && timeline.selectedClip >= 0 ? sel : armedTrack;
+    if (prefersSteps(t))
+    {
+        autoSwitch = true;
+        openSteps();
+        autoSwitch = false;
+    }
+    else
+        openPianoRoll();
+}
+
+void MainComponent::openSteps()
+{
+    if (!autoSwitch && armedTrack >= 0 && armedTrack < maxTracks)
+        panelPref[armedTrack] = 2;
+    fxOpen = false;
+    fxPanel.setVisible(false);
+    mixerOpen = false;
+    mixer.setVisible(false);
+    pianoRollOpen = false;
+    pianoRoll.setVisible(false);
+    stepsOpen = true;
+    lastStepSig = -1;
+    syncStepSequencer();
+    stepSeq.setVisible(true);
+    resized();
+}
+
+void MainComponent::closeSteps()
+{
+    stopStepRecording();
+    stepsOpen = false;
+    stepSeq.setVisible(false);
+    resized();
+}
+
+// The step sequencer follows the armed track and the highlighted clip (else the clip under the position line).
+void MainComponent::syncStepSequencer()
+{
+    const int t = armedTrack;
+    const bool sel = timeline.selectedClipTrack == t && SongEdit::validClip(song, t, timeline.selectedClip);
+    const int sig = t * 1000 + (sel ? timeline.selectedClip + 1 : 0);
+    const bool valid = SongEdit::validClip(song, stepSeq.getTrack(), stepSeq.getClip());
+    if (sig != lastStepSig || (!valid && stepSeq.getClip() >= 0))
+    {
+        lastStepSig = sig;
+        stepSeq.setClip(t, sel ? timeline.selectedClip : defaultClipFor(t));
+    }
 }
 
 void MainComponent::closePianoRoll()
@@ -102,6 +160,24 @@ int MainComponent::defaultClipFor(int t) const
 
 void MainComponent::showNotesForTrack(int t)
 {
+    // Another track was chosen while Notes or Steps is open: show the view this track prefers (when it has a clip for the piano roll).
+    if ((pianoRollOpen || stepsOpen) && t >= 0 && t < (int) song.tracks.size())
+    {
+        if (stepsOpen && !prefersSteps(t) && defaultClipFor(t) >= 0)
+        {
+            autoSwitch = true;
+            openPianoRoll();
+            autoSwitch = false;
+            return;
+        }
+        if (pianoRollOpen && prefersSteps(t))
+        {
+            autoSwitch = true;
+            openSteps();
+            autoSwitch = false;
+            return;
+        }
+    }
     if (!pianoRollOpen || t < 0 || t >= (int) song.tracks.size())
         return;
     if (pianoRoll.getTrack() == t && pianoRoll.getClip() >= 0 && pianoRoll.getClip() < (int) song.tracks[(size_t) t].clips.size())
@@ -244,6 +320,7 @@ void MainComponent::openInstrumentPicker(int t)
     }
     // Drop down directly beneath the track's instrument name.
     const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
+    picker.setSize(380, picker.getHeight());   // (the effect list is narrower)
     picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
                               juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
     pickerTrack = t;

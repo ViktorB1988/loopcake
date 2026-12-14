@@ -24,7 +24,7 @@ InstrumentPicker::InstrumentPicker()
     setSize(380, 160);
 
     applyColours();
-    editor.setFont(juce::FontOptions(16.0f));
+    editor.setFont(juce::FontOptions(Palette::fs(16.0f)));
     editor.onTextChange = [this] { refilter(); };
     editor.onKey = [this](const juce::KeyPress& k)
     {
@@ -212,7 +212,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
     if (shown.empty())
     {
         g.setColour(dim);
-        g.setFont(14.0f);
+        g.setFont(Palette::fs(14.0f));
         g.drawText("No match", 16, headerH, getWidth() - 32, rowH, juce::Justification::centredLeft);
         return;
     }
@@ -227,7 +227,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
         if (l.item < 0)
         {
             g.setColour(Palette::accent);
-            g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
+            g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
             g.drawText(l.title.toUpperCase(), 16, y + 4, getWidth() - 32, 16, juce::Justification::left);
             continue;
         }
@@ -239,23 +239,23 @@ void InstrumentPicker::paint(juce::Graphics& g)
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
         }
         g.setColour(text);
-        g.setFont(15.0f);
+        g.setFont(Palette::fs(15.0f));
         const int textY = item.detail.isEmpty() ? r.getY() + (r.getHeight() - 18) / 2 : r.getY() + 3;
         g.drawText(item.name, r.getX() + 10, textY, r.getWidth() - 20, 18, juce::Justification::left);
         if (item.chipEnv)
         {
-            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(15.0f)), item.name);
+            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(Palette::fs(15.0f))), item.name);
             const juce::Rectangle<float> chip((float) r.getX() + 26.0f + nameW, (float) textY + 2.0f, 30.0f, 14.0f);
             g.setColour(Palette::accent);
             g.fillRoundedRectangle(chip, 3.0f);
             g.setColour(Palette::bg);
-            g.setFont(10.0f);
+            g.setFont(Palette::fs(10.0f));
             g.drawText("ENV", chip, juce::Justification::centred);
         }
         if (item.detail.isNotEmpty())
         {
             g.setColour(dim);
-            g.setFont(11.5f);
+            g.setFont(Palette::fs(11.5f));
             g.drawText(item.detail, r.getX() + 10, r.getY() + 20, r.getWidth() - 20, 14, juce::Justification::left);
         }
     }

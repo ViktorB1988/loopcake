@@ -156,6 +156,8 @@ double Core::getSmoothPositionBeats() const
 void Core::setPositionBeats(double beats)
 {
     position = (std::int64_t) std::llround(beats * samplesPerBeat());
+    blockPos = position.load();   // the smooth position must not show the old spot until the next block
+    blockStampMs = nowMs();
     jumped = true;
 }
 
@@ -294,7 +296,7 @@ void Core::render(float* const* out, int numChannels, int n, const std::vector<M
             trackEvents[t].insert(trackEvents[t].end(), songEvents.begin(), songEvents.end());
         }
 
-        if (computeClicks(b0, b1, spb, n, countInEnd.load(), metronome.load(), clickStep.load(), clicks))
+        if (computeClicks(b0, b1, spb, n, countInEnd.load(), metronome.load(), clickStep.load(), clicks, s->barBeats()))
             countInEnd = -1.0e9;   // count-in is over
     }
     for (auto& v : trackEvents)
@@ -400,7 +402,15 @@ void Core::render(float* const* out, int numChannels, int n, const std::vector<M
                 for (int i = 0; i < n; ++i) { out[c][i] *= g; g += inc; }
             }
             if (over)
+            {
                 killVoices();   // silent by now: nothing is left to ring on
+                // ... and the echoes / reverb tails of the insert effects must not come back once the fade is over.
+                if (fxGuard.isLocked())
+                    for (auto& fxList : effects)
+                        for (auto& e : fxList)
+                            if (e != nullptr)
+                                e->clearTail();
+            }
         }
         float peak = 0.0f;
         for (int c = 0; c < outChannels; ++c)
@@ -437,6 +447,12 @@ void Core::render(float* const* out, int numChannels, int n, const std::vector<M
         blockPos = position.load();
         blockStampMs = nowMs();
         position += n;
+    }
+    else
+    {
+        // Stopped: keep the reference fresh, so the first picture after Play does not start from where the last run ended.
+        blockPos = position.load();
+        blockStampMs = nowMs();
     }
 }
 }

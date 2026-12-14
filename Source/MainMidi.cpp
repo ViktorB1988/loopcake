@@ -121,6 +121,17 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
                                : juce::MidiMessage::noteOff(m.getChannel(), sounding, m.getVelocity());
     }
 
+    const bool stepRec = stepRecording.load() && msg.isNoteOnOrOff();
+    auto stepEvent = [this, stepRec](int pitch, float velocity, bool on)
+    {
+        if (stepRec)
+            juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), pitch, velocity, on]
+            {
+                if (safe != nullptr)
+                    safe->stepRecordEvent(pitch, velocity, on);
+            });
+    };
+
     if (msg.isNoteOn() && chordMode.load())
     {
         const int root = msg.getNoteNumber(), mask = chordScaleMask.load();
@@ -139,7 +150,10 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
             chordHeld[root] = notes;
         }
         for (int p : notes)
+        {
+            stepEvent(p, msg.getFloatVelocity(), true);
             sequencer.addLiveMidi(juce::MidiMessage::noteOn(msg.getChannel(), p, msg.getVelocity()));
+        }
         return;
     }
     if (msg.isNoteOff())
@@ -152,10 +166,17 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
         if (! notes.empty())
         {
             for (int p : notes)
+            {
+                stepEvent(p, 0.0f, false);
                 sequencer.addLiveMidi(juce::MidiMessage::noteOff(msg.getChannel(), p));
+            }
             return;
         }
     }
+    if (msg.isNoteOn())
+        stepEvent(msg.getNoteNumber(), msg.getFloatVelocity(), true);
+    else if (msg.isNoteOff())
+        stepEvent(msg.getNoteNumber(), 0.0f, false);
     sequencer.addLiveMidi(msg);
 }
 
@@ -454,6 +475,27 @@ void MainComponent::showKeyLockMenu()
     {
         if (safe == nullptr || r == 0) return;
         safe->setKeyLock(r == 1 ? -1 : r - 100);
+    });
+}
+
+void MainComponent::showTimeSigMenu()
+{
+    static const int sigs[][2] = { { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 6, 4 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
+    juce::PopupMenu m;
+    for (int i = 0; i < 9; ++i)
+        m.addItem(1 + i, juce::String(sigs[i][0]) + "/" + juce::String(sigs[i][1]), true, sigs[i][0] == song.timeSigNum && sigs[i][1] == song.timeSigDen);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&timeSigButton), [safe = juce::Component::SafePointer<MainComponent>(this)](int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        const double beat = safe->sequencer.getPositionBeats();
+        safe->song.timeSigNum = sigs[r - 1][0];
+        safe->song.timeSigDen = sigs[r - 1][1];
+        safe->publishSong("timesig");
+        safe->sequencer.setPositionBeats(beat);
+        safe->timeline.repaint();
+        safe->stepSeq.repaint();
+        safe->pianoRoll.repaint();
+        safe->dial.repaint();
     });
 }
 

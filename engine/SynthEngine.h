@@ -18,6 +18,7 @@ namespace engine
         void prepare(double newRate);
         void startNote(int midiNote, float velocity, int pitchWheel);
         void stopNote(bool allowTailOff);
+        void capRelease(float seconds) { adsr.capRelease(seconds); }
         void pitchWheelMoved(int newValue);
         void renderNextBlock(AudioView&, int startSample, int numSamples);
 

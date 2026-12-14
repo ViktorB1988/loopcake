@@ -17,7 +17,7 @@ namespace engine
     // Works out which clicks start inside the block [b0, b1) (in beats): the three count-in clicks before a recording
     // (always audible), or the metronome at its step (2, 1, 0.5 or 0.25 beats).
     // Returns true when the count-in has just ended (the caller then clears its count-in marker).
-    inline bool computeClicks(double b0, double b1, double samplesPerBeat, int n, double countInEnd, bool metronomeOn, double step, ClickTriggers& out)
+    inline bool computeClicks(double b0, double b1, double samplesPerBeat, int n, double countInEnd, bool metronomeOn, double step, ClickTriggers& out, double barBeats = 4.0)
     {
         auto offsetOf = [&](double beat) { return std::clamp((int) ((beat - b0) * samplesPerBeat), 0, n - 1); };
         bool countInOver = false;
@@ -43,7 +43,7 @@ namespace engine
             {
                 const double beat = (double) b * step;
                 out.pos[out.count] = offsetOf(beat);
-                out.accent[out.count] = std::fmod(beat, 4.0) < 1.0e-6;
+                out.accent[out.count] = std::fmod(beat, barBeats) < 1.0e-6;
                 ++out.count;
             }
         return countInOver;

@@ -8,7 +8,7 @@ MidiLearnComponent::MidiLearnComponent()
     hint.setText("Click Learn, then move a knob / press a button on your controller. Mappings are remembered per device.",
                  juce::dontSendNotification);
     hint.setColour(juce::Label::textColourId, dim);
-    hint.setFont(juce::FontOptions(13.0f));
+    hint.setFont(juce::FontOptions(Palette::fs(13.0f)));
     addAndMakeVisible(hint);
 
     for (int a = 0; a < MidiLearn::numActions; ++a)
@@ -31,7 +31,7 @@ MidiLearnComponent::MidiLearnComponent()
     }
 
     last.setColour(juce::Label::textColourId, dim);
-    last.setFont(juce::FontOptions(12.5f));
+    last.setFont(juce::FontOptions(Palette::fs(12.5f)));
     addAndMakeVisible(last);
     setSize(640, 100 + 34 * MidiLearn::numActions);
 }

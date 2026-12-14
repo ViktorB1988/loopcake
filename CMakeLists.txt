@@ -95,6 +95,8 @@ target_sources(CustomDAW PRIVATE
     Source/ProjectFile.cpp
     Source/ProjectFile.h
     Source/PianoRollComponent.cpp
+    Source/StepSequencer.cpp
+    Source/StepSequencer.h
     Source/PianoRollComponent.h
     Source/Sequencer.cpp
     Source/Sequencer.h

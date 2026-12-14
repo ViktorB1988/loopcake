@@ -15,6 +15,7 @@ namespace engine
         virtual ~Effect() = default;
         virtual void prepare(double sampleRate) = 0;
         virtual void process(AudioView& buffer, double bpm) = 0;   // processes the whole buffer
+        virtual void clearTail() {}   // forget what is still ringing (echoes, reverb): playback was stopped
 
         std::atomic<float> p[3] { 0.5f, 0.5f, 0.5f };
         std::atomic<bool> bypass { false };

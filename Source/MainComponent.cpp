@@ -3,6 +3,7 @@
 #include "MainCommon.h"
 #include "ArpPanel.h"
 #include "EnvPanel.h"
+#include "ToneBox.h"
 #include "../engine/SongEdit.h"
 
 MainComponent::MainComponent()
@@ -59,12 +60,25 @@ MainComponent::MainComponent()
     keyButton.onClick = [this] { showKeyLockMenu(); };
     addAndMakeVisible(keyButton);
     for (auto& h : keyHeld) h = -1;
+    mixerButton.setLookAndFeel(&flatLook);
+    mixerButton.setWantsKeyboardFocus(false);
+    mixerButton.setMouseClickGrabsKeyboardFocus(false);
+    mixerButton.setTooltip("Mixer: volume, pan, mute and solo of all tracks  [X]");
+    mixerButton.onClick = [this] { toggleMixer(); };
+
+    timeSigButton.setLookAndFeel(&flatLook);
+    timeSigButton.setWantsKeyboardFocus(false);
+    timeSigButton.setMouseClickGrabsKeyboardFocus(false);
+    timeSigButton.setTooltip("Time signature (rhythm): 4/4, 3/4, 6/8 ...");
+    timeSigButton.onClick = [this] { showTimeSigMenu(); };
+    addAndMakeVisible(timeSigButton);
+
     chordButton.setLookAndFeel(&flatLook);
     chordButton.setWantsKeyboardFocus(false);
     chordButton.setMouseClickGrabsKeyboardFocus(false);
     chordButton.setTooltip("Chord mode: one key plays a chord in the key of the active track  [H]");
     chordButton.onClick = [this] { toggleChordMode(); };
-    addAndMakeVisible(chordButton);
+    // (chordButton is no longer shown in the header; chord mode is still toggled with H)
     quantizeButton.setTooltip("Snap recorded notes to the grid (grid: Transport menu)");
     updateQuantizeButton();
     clickButton.setTooltip("Metronome  [M]  (speed: Transport menu)");
@@ -84,6 +98,7 @@ MainComponent::MainComponent()
     bpmSlider.setValue(song.bpm, juce::dontSendNotification);
     bpmSlider.setTextValueSuffix(" bpm");
     bpmSlider.setComponentID("tempo");
+    bpmSlider.setTooltip("Tempo: drag left / right, or use the mouse wheel");
     bpmSlider.setLookAndFeel(&flatLook);
     bpmSlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);   // the look-and-feel draws the number itself
     bpmSlider.onValueChange = [this]
@@ -94,14 +109,14 @@ MainComponent::MainComponent()
         sequencer.setPositionBeats(beat);
     };
 
-    positionLabel.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
+    positionLabel.setFont(juce::Font(juce::FontOptions(Palette::fs(22.0f), juce::Font::bold)));
     positionLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(positionLabel);
 
     timeline.onSeek = [this](double beat) { seek(beat); };
     timeline.onOpenClip = [this]
     {
-        openPianoRoll();   // the piano roll is closed only by Esc or its X button
+        openPreferredPanel();   // the panel is closed only by Esc or its X button
     };
     timeline.onSelect = [this](int t, int clip)
     {
@@ -123,7 +138,12 @@ MainComponent::MainComponent()
         setArmedTrack(t);
         if (clip >= 0 && SongEdit::validClip(song, t, clip))
         {
-            seek(song.tracks[(size_t) t].clips[(size_t) clip].start);   // a highlighted clip: the position line jumps to its beginning
+            // A highlighted clip: the position line jumps to its beginning, except while the music is playing inside that very clip
+            // (then playback just carries on).
+            const auto& c = song.tracks[(size_t) t].clips[(size_t) clip];
+            const double pos = sequencer.getPositionBeats();
+            if (!(sequencer.isPlaying() && pos >= c.start && pos < c.start + c.length))
+                seek(c.start);
         }
         if (pianoRollOpen && clip >= 0)
             pianoRoll.setClip(t, clip);
@@ -183,6 +203,22 @@ MainComponent::MainComponent()
                 song.tracks[(size_t) t].env = e;
                 syncEngines();
                 publishSong("env" + juce::String(t));
+                timeline.repaint();
+            }
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    };
+    timeline.onOpenTone = [this](int t, juce::Rectangle<int> area)
+    {
+        if (t < 0 || t >= (int) song.tracks.size())
+            return;
+        const auto& tr = song.tracks[(size_t) t];
+        auto panel = std::make_unique<ToneBox>(tr.instrument == Instrument::synth, tr.cutoff, tr.resonance);
+        panel->onChange = [this, t](int which, float value)
+        {
+            if (t < (int) song.tracks.size() && timeline.onSetFilter)
+            {
+                timeline.onSetFilter(t, which, value);
                 timeline.repaint();
             }
         };
@@ -249,6 +285,15 @@ MainComponent::MainComponent()
     timeline.onPickInstrument = [this](int t) { openInstrumentPicker(t); };
     timeline.onPickEffect = [this](int t) { showEffectsPopup(t); };
     timeline.onMoveClip = [this](int from, int clip, int to, double start, int lane) { moveClip(from, clip, to, start, lane); };
+    timeline.onRenameClip = [this](int t, int i, const juce::String& name)
+    {
+        if (t >= 0 && t < (int) song.tracks.size() && i >= 0 && i < (int) song.tracks[(size_t) t].clips.size())
+        {
+            song.tracks[(size_t) t].clips[(size_t) i].name = name.toStdString();
+            publishSong();
+            timeline.repaint();
+        }
+    };
     timeline.onRenameTrack = [this](int t, const juce::String& name)
     {
         if (t >= 0 && t < (int) song.tracks.size())
@@ -270,6 +315,41 @@ MainComponent::MainComponent()
     };
     pianoRoll.onOpenArp = [this](int t, juce::Rectangle<int> area) { timeline.onOpenArp(t, area); };
     addChildComponent(pianoRoll);
+
+    stepSeq.onChanged = [this] { publishSong(); timeline.repaint(); };
+    stepSeq.onAudition = [this](int pitch, bool on)
+    {
+        if (sequencer.isRecording())
+            return;
+        if (on && stepSeq.getTrack() >= 0 && stepSeq.getTrack() < (int) song.tracks.size() && stepSeq.getTrack() != armedTrack)
+            setArmedTrack(stepSeq.getTrack());
+        sequencer.addLiveMidi(on ? juce::MidiMessage::noteOn(1, pitch, 0.7f) : juce::MidiMessage::noteOff(1, pitch));
+    };
+    const auto outputLatency = [this]
+    {
+        if (auto* d = deviceManager.getCurrentAudioDevice(); d != nullptr && d->getCurrentSampleRate() > 0.0)
+            return (double) d->getOutputLatencyInSamples() / d->getCurrentSampleRate();
+        return 0.0;
+    };
+    stepSeq.latencySeconds = outputLatency;
+    timeline.latencySeconds = outputLatency;
+    stepSeq.onSeek = [this](double beat) { seek(beat); };
+    stepSeq.keyMask = [this] { return keyLockMask.load(); };
+    stepSeq.onCreateClip = [this](int t) -> int
+    {
+        if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
+            return -1;
+        auto& clips = song.tracks[(size_t) t].clips;
+        Clip c;
+        c.length = song.barBeats();
+        c.start = freeClipStart(clips, std::floor(sequencer.getPositionBeats() / song.barBeats()) * song.barBeats(), c.length, -1, true, 0);
+        clips.push_back(c);
+        const int idx = (int) clips.size() - 1;
+        timeline.selectedClipTrack = t;
+        timeline.selectedClip = idx;
+        return idx;
+    };
+    addChildComponent(stepSeq);
 
     fxPanel.onAdd = [this](int t) { openEffectPicker(t, false); };
     fxPanel.onRemove = [this](int t, int slot)
@@ -311,14 +391,11 @@ MainComponent::MainComponent()
 
     tabs.onSelect = [this](int tab)
     {
-        if (tab == 0 && !pianoRollOpen) openPianoRoll();
-        else if (tab == 1 && !mixerOpen) toggleMixer();
+        // a tab opens its panel; clicking the open tab again closes it (so does Esc)
+        if (tab == 0)      { if (pianoRollOpen) closePianoRoll(); else openPianoRoll(); }
+        else if (tab == 2) { if (stepsOpen) closeSteps(); else openSteps(); }
     };
-    tabs.onClose = [this]
-    {
-        if (pianoRollOpen)  closePianoRoll();
-        else if (mixerOpen) toggleMixer();
-    };
+    tabs.onMixer = [this] { toggleMixer(); };
     mixer.onSetVolume = timeline.onSetVolume;
     mixer.onSetPan = timeline.onSetPan;
     mixer.onSetMaster = [this](float v)
@@ -338,11 +415,16 @@ MainComponent::MainComponent()
         showEffectsPopup(t);
     };
     addChildComponent(mixer);
-    dial.onSeek = [this](double beat) { if (!sequencer.isRecording()) sequencer.setPositionBeats(beat); };
+    dial.onSeek = [this](double beat) { seek(beat); };
     addAndMakeVisible(dial);
-    tabs.onDragStart = [this] { bottomHAtDragStart = bottomH; };
-    tabs.onDrag = [this](int dy) { bottomH = bottomHAtDragStart - dy; resized(); };
+    grip.onDragStart = [this] { bottomHAtDragStart = mixerOpen ? mixerH : bottomH; };
+    grip.onDrag = [this](int dy)
+    {
+        (mixerOpen ? mixerH : bottomH) = bottomHAtDragStart - dy;   // dragging up makes the panel taller
+        resized();
+    };
     addChildComponent(tabs);
+    addChildComponent(grip);
 
     applyColours();
     juce::LookAndFeel::setDefaultLookAndFeel(&flatLook);   // dialogs use the app's look too
@@ -398,7 +480,7 @@ void MainComponent::applyColours()
         b->setColour(juce::TextButton::textColourOffId, Palette::text);
         b->setColour(juce::TextButton::textColourOnId, Palette::text);
     }
-    for (auto* b : { &keyButton, &chordButton })
+    for (auto* b : { &keyButton, &chordButton, &timeSigButton, &mixerButton })
     {
         b->setColour(juce::TextButton::buttonColourId, Palette::control);
         b->setColour(juce::TextButton::buttonOnColourId, Palette::accentOn);
@@ -438,6 +520,7 @@ void MainComponent::setTheme(int index)
     Palette::setTheme(index);
     applyColours();
     pianoRoll.applyColours();
+    stepSeq.applyColours();
     timeline.applyColours();
     picker.applyColours();
     for (auto* c : { (juce::Component*) &fxPanel, (juce::Component*) &mixer })
@@ -454,7 +537,7 @@ MainComponent::~MainComponent()
     deviceManager.removeChangeListener(&audioSaver);
     stopTimer();
     closePluginWindows();
-    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton, &chordButton, &keyButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &quantizeButton, &chordButton, &keyButton, &timeSigButton, &mixerButton })
         b->setLookAndFeel(nullptr);
     bpmSlider.setLookAndFeel(nullptr);
     menuBar.setLookAndFeel(nullptr);
@@ -483,6 +566,16 @@ void MainComponent::mouseDown(const juce::MouseEvent& e)
 
 bool MainComponent::keyPressed(const juce::KeyPress& k)
 {
+    if (stepRecording.load() && k == juce::KeyPress::spaceKey)
+    {
+        stepAdvance(1);   // a rest: the highlight moves on without a note
+        return true;
+    }
+    if (stepRecording.load() && k == juce::KeyPress::backspaceKey)
+    {
+        stepBackspace();   // takes back the previous step
+        return true;
+    }
     if (pianoRollOpen && pianoRoll.handleKey(k))
         return true;
 
@@ -505,8 +598,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     }
 
     const auto c = k.getTextCharacter();
-    if (k == juce::KeyPress::escapeKey && (pianoRollOpen || mixerOpen || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (pianoRollOpen) closePianoRoll(); else toggleMixer(); }
-    else if (k == juce::KeyPress::returnKey)                                   openPianoRoll();
+    if (k == juce::KeyPress::escapeKey && (pianoRollOpen || stepsOpen || mixerOpen || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (pianoRollOpen) closePianoRoll(); else if (stepsOpen) closeSteps(); else toggleMixer(); }
+    else if (k == juce::KeyPress::returnKey)                                   openPreferredPanel();
     else if (k == juce::KeyPress::spaceKey)                                    togglePlay();
     else if (c == 'r' || c == 'R')                                             toggleRecord();
     else if (c == 'm' || c == 'M')                                             sequencer.setMetronome(!sequencer.isMetronomeOn());
@@ -515,10 +608,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (c == 'i' || c == 'I')                                             openInstrumentPicker(armedTrack);
     else if (c == 'l' || c == 'L')                                             toggleLoopSelectedClip();
     else if (c == 'p' || c == 'P')                                             openInstrumentPluginWindow(armedTrack);
+    else if (c == 'g' || c == 'G')                                             { if (stepsOpen) closeSteps(); else openSteps(); }
     else if (k == juce::KeyPress::F2Key)                                       timeline.startRename(armedTrack);
     else if (c == 'j' || c == 'J')                                             timeline.scrollToPlayhead();
     else if (c == 'e' || c == 'E')                                             showEffectsPopup(armedTrack);
-    else if (c == 'h' || c == 'H')                                             toggleChordMode();
     else if (c == 'x' || c == 'X')                                             toggleMixer();
     else if (c == '+')                                                         timeline.zoomBy(1.25);
     else if (c == '-')                                                         timeline.zoomBy(0.8);
@@ -544,7 +637,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (k == juce::KeyPress::downKey)                                     setArmedTrack(juce::jmin((int) song.tracks.size() - 1, armedTrack + 1));
     else if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
     {
-        if (timeline.selectedClip >= 0) deleteSelectedClip();   // a clip is selected: delete it
+        if (stepsOpen && stepSeq.deleteSelected()) {}            // a step is highlighted in the step sequencer: delete just that step
+        else if (timeline.selectedClip >= 0) deleteSelectedClip();   // a clip is selected: delete it
         else                            confirmDeleteTrack(armedTrack);   // otherwise the selected (armed) track, after asking
     }
     else return false;
@@ -648,7 +742,7 @@ void MainComponent::timerCallback()
         {
             const auto& tr = song.tracks[(size_t) et];
             const auto& c = tr.clips[(size_t) ec];
-            const int b0 = (int) std::floor(c.start / 4.0) + 1, b1 = juce::jmax(b0, (int) std::ceil((c.start + c.length) / 4.0));
+            const int b0 = (int) std::floor(c.start / song.barBeats()) + 1, b1 = juce::jmax(b0, (int) std::ceil((c.start + c.length) / song.barBeats()));
             what = juce::String(tr.name) + "  " + juce::String::charToString(0x00b7) + "  Clip " + juce::String(ec + 1)
                    + "  " + juce::String::charToString(0x00b7) + "  bar" + (b1 > b0 ? "s " + juce::String(b0) + juce::String::charToString(0x2013) + juce::String(b1) : " " + juce::String(b0));
         }
@@ -668,16 +762,21 @@ void MainComponent::timerCallback()
 
     const bool playing = sequencer.isPlaying(), recording = sequencer.isRecording();
         playButton.setToggleState(playing && !recording, juce::dontSendNotification);
-    recButton.setToggleState(recording, juce::dontSendNotification);
+    recButton.setToggleState(recording || stepRecording.load(), juce::dontSendNotification);
+    if (recButton.getToggleState())
+        recButton.repaint();   // the dot pulses while recording
     clickButton.setToggleState(sequencer.isMetronomeOn(), juce::dontSendNotification);
     quantizeButton.setToggleState(quantizeRec, juce::dontSendNotification);
     bpmSlider.setEnabled(!playing && !finalizePending);
+    timeSigButton.setEnabled(!playing && !finalizePending);
+    mixerButton.setToggleState(mixerOpen, juce::dontSendNotification);
+    timeSigButton.setButtonText(juce::String(song.timeSigNum) + "/" + juce::String(song.timeSigDen));
 
     const double beat = sequencer.getPositionBeats();
     if (beat < 0.0)
         positionLabel.setText(juce::String(juce::jlimit(1, 3, (int) std::ceil(-(beat - recStartBeat) - 1.0e-9))), juce::dontSendNotification);
     else
-        positionLabel.setText(juce::String::formatted("%03d:%d", (int) (beat / 4.0) + 1, (int) std::fmod(beat, 4.0) + 1),
+        positionLabel.setText(juce::String::formatted("%d.%d", (int) (beat / song.barBeats()) + 1, (int) std::fmod(beat, song.barBeats()) + 1),
                               juce::dontSendNotification);
 
     // Show the take as it is being played (notes still held grow up to the playhead).
@@ -701,6 +800,10 @@ void MainComponent::timerCallback()
     dial.repaint();
     if (pianoRollOpen)
         pianoRoll.repaint();
+    if (stepsOpen)
+    {
+        syncStepSequencer();
+    }
 }
 
 void MainComponent::resized()
@@ -720,32 +823,40 @@ void MainComponent::resized()
     clickButton.setBounds(transport.removeFromLeft(92));
     quantizeButton.setBounds(bar.removeFromRight(96));   // far right
     bar.removeFromRight(8);
-    chordButton.setBounds(bar.removeFromRight(76));
-    bar.removeFromRight(8);
     keyButton.setBounds(bar.removeFromRight(112));
     bar.removeFromRight(16);
 
     positionLabel.setBounds(bar.removeFromRight(86));
     bar.removeFromRight(8);
     bpmSlider.setBounds(bar.removeFromRight(86));
+    bar.removeFromRight(8);
+    timeSigButton.setBounds(bar.removeFromRight(56));
 
-    // Bottom panel: one panel at a time (Notes or Effects) under a tab strip that also acts as the resize handle.
-    const bool bottomOpen = pianoRollOpen || mixerOpen;
-    tabs.setVisible(true);          // the tab strip is always there; panels open beneath it
+
+    // Bottom: the tab strip (Notes | Steps ... Mixer) always sits at the very bottom; the open panel (notes, steps or the mixer - never two) is above it.
+    const bool bottomOpen = pianoRollOpen || stepsOpen;
+    tabs.setVisible(true);
     {
-        // The track view keeps its size: an open panel slides over its lower part instead of squeezing it.
-        auto whole = r;
-        const int minH = mixerOpen ? 270 : 150;   // the mixer strips need some height
-        bottomH = juce::jlimit(minH, juce::jmax(minH, r.getHeight() * 7 / 10), bottomH);
-        auto stripArea = r.removeFromBottom(BottomTabs::height);
-        auto panel = bottomOpen ? whole.removeFromBottom(bottomH) : stripArea;
-        tabs.active = mixerOpen ? 1 : pianoRollOpen ? 0 : -1;
+        // The track view keeps its size: the open panel slides over its lower part instead of squeezing it.
+        const int minH = stepsOpen ? 230 : 150;
+        bottomH = juce::jlimit(minH, juce::jmax(minH, r.getHeight() * 7 / 10), bottomH);   // (strip + panel)
+        tabs.active = stepsOpen ? 2 : pianoRollOpen ? 0 : -1;
+        tabs.mixerOpen = mixerOpen;
         tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen || defaultClipFor(armedTrack) >= 0;
-        tabs.setBounds(panel.removeFromTop(BottomTabs::height));
+        tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
-        pianoRoll.setBounds(panel);
-        mixer.setBounds(panel);
         timeline.setBounds(r);   // r is now everything above the tab strip
+        mixerH = juce::jlimit(150, juce::jmax(150, r.getHeight() * 7 / 10), mixerH);
+        const int panelH = mixerOpen ? mixerH : bottomOpen ? bottomH - BottomTabs::height : 0;
+        auto panel = r.removeFromBottom(panelH);
+        grip.setVisible(bottomOpen || mixerOpen);
+        if (bottomOpen || mixerOpen)
+            grip.setBounds(panel.removeFromTop(PanelGrip::height));   // the handle sits above the panel's own content
+        grip.toFront(false);
+        pianoRoll.setBounds(panel);
+        stepSeq.setBounds(panel);
+        mixer.setBounds(panel);
+        timeline.setBottomCover(panelH);   // the open panel hides the lower part of the tracks: they can be scrolled up above it
     }
     layoutEffectsPopup();
 }
@@ -756,7 +867,7 @@ void MainComponent::paint(juce::Graphics& g)
     g.setColour(Palette::topBar);
     g.fillRect(0, 0, getWidth(), menuH + topBarH);
     g.setColour(dim);
-    g.setFont(12.0f);
+    g.setFont(Palette::fs(12.0f));
     auto area = juce::Rectangle<int>(12, getHeight() - statusH, getWidth() - 24, statusH);
     g.drawText("MIDI: " + deviceNames.trim().replace("\n", ", "), area.removeFromLeft(220), juce::Justification::centredLeft);
     g.drawText("Space play   R rec   T track   I instrument   E effects   J find line   Enter edit   D copy   S split   Del   Ctrl+Z undo   Ctrl+S save",

@@ -17,7 +17,9 @@
 #include "CakeDial.h"
 #include "PluginHost.h"
 #include <map>
+#include <set>
 #include "PianoRollComponent.h"
+#include "StepSequencer.h"
 #include "ProjectFile.h"
 #include "TimelineComponent.h"
 
@@ -54,13 +56,36 @@ private:
     juce::uint32 lastEditMs = 0;
     void togglePlay();
     void toggleRecord();
+    // Step recording (step sequencer open): time stands still. Each key you play is entered at the highlighted column; when all keys
+    // are up the highlight moves on to the next column. Space adds a rest. Record (R) again, or any other panel, ends it.
+    void toggleStepRecording();
+    void stopStepRecording();
+    void stepRecordEvent(int pitch, float velocity, bool on);   // message thread
+    void stepAdvance(int steps);
+    void stepBackspace();   // deletes the previous step's notes and moves the highlight back
+    std::atomic<bool> stepRecording { false };
+    std::set<int> stepHeld;
+    bool stepPending = false;
     void startRecording();
     void stopAll();
     void finalizeRecording();
     std::vector<Note> collectRecordedNotes(double endBeat) const;
     void seek(double beat);
+    double clampToHighlighted(double beat) const;   // with highlighted clips the play bar stays inside them
     void deleteSelectedClip();
     void openPianoRoll();
+    void openSteps();
+    // Each track remembers whether you last edited it as notes (piano roll) or as steps; drum-machine tracks start with steps.
+    signed char panelPref[maxTracks] {};   // 0 = default, 1 = notes, 2 = steps
+    bool autoSwitch = false;               // the panel is changing by itself (another track was chosen): do not count it as a choice
+    bool prefersSteps(int t) const
+    {
+        if (t < 0 || t >= (int) song.tracks.size() || t >= maxTracks) return false;
+        return panelPref[t] != 0 ? panelPref[t] == 2 : song.tracks[(size_t) t].instrument == Instrument::drums;
+    }
+    void openPreferredPanel();
+    void closeSteps();
+    void syncStepSequencer();
     void closePianoRoll();
 
     // Tracks
@@ -77,7 +102,7 @@ private:
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
     void showNotesForTrack(int track);
-    void openEffectPicker(int t, bool belowHeader = false);
+    void openEffectPicker(int t, bool belowHeader = false, bool thenShowPanel = false);
     void addEffect(int t, EffectType type);
     void syncEffects();   // push every track's effect chain to the audio engine
 
@@ -189,6 +214,9 @@ private:
     juce::TooltipWindow tooltipWindow { this, 600 };
     PianoRollComponent pianoRoll { song, sequencer };
     bool pianoRollOpen = false;
+    StepSequencer stepSeq { song, sequencer };
+    bool stepsOpen = false;
+    int lastStepSig = -1;
     int clickRollTrack = -1, clickRollClip = -1;   // clip the roll showed before the current click
     juce::uint32 lastSelectMs = 0;
     PluginHost pluginHost;
@@ -208,6 +236,8 @@ private:
     CakeDial dial { song, sequencer };
     float meterLevels[maxTracks] {};
     float masterMeter = 0.0f;
+    int mixerH = 270;              // height of the mixer panel (drag its top edge)
+    PanelGrip grip;                // thin handle on the top edge of the notes / steps panel: drag to change its height
     BottomTabs tabs;               // Notes | Effects tab strip above the bottom panel
     int bottomH = 280;             // height of the bottom panel incl. tab strip (dragged by the user)
     int bottomHAtDragStart = 280;
@@ -228,12 +258,13 @@ private:
     juce::CriticalSection chordLock;
     std::vector<int> chordHeld[128];             // pressed key -> notes that sound for it
     // Key lock: live notes outside the chosen key are moved to the nearest note of the key.
-    juce::TextButton keyButton { "Key: off" };
+    juce::TextButton keyButton { "Key: off" }, timeSigButton { "4/4" }, mixerButton { "Mixer" };
     std::atomic<int> keyLockMask { 0 };          // 0 = off, else one bit per pitch class
     int keyLockIndex = -1;                       // -1 off, 0..11 major, 12..23 minor
     int keyHeld[128] {};                         // key pressed -> note that actually sounds (-1 none)
     void setKeyLock(int index);
     void showKeyLockMenu();
+    void showTimeSigMenu();
     void updateChordScale();
     void toggleChordMode();
     bool trackActive = true;                     // false: no track is highlighted (all play, no recording)

@@ -23,6 +23,8 @@ namespace
     class DelayEffect : public Effect
     {
     public:
+        void clearTail() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.0f); }
+
         void prepare(double sr) override
         {
             sampleRate = sr;
@@ -293,6 +295,7 @@ namespace
     class ReverbEffect : public Effect
     {
     public:
+        void clearTail() override { reverb.reset(); }
         void prepare(double sr) override { reverb.setSampleRate(sr); reverb.reset(); }
 
         void process(AudioView& buffer, double) override
@@ -530,6 +533,7 @@ namespace
     class ChorusEffect : public Effect
     {
     public:
+        void clearTail() override { chorus.reset(); }
         void prepare(double sr) override
         {
             chorus.prepare(sr);

@@ -4,50 +4,50 @@ instrument 2                 f52267033e13ea47 peak 0.4589
 instrument 4                 4358a7cbd12853b7 peak 0.4260
 instrument 5                 ce6fd11fac5bd81b peak 0.2998
 instrument 6                 70e1e0716580cd93 peak 0.2536
-instrument 7                 36e47d6eb12f8d47 peak 0.3903
-instrument 8                 04ed64b56f45afa7 peak 0.3170
+instrument 7                 d4942cda0efabcdb peak 0.3903
+instrument 8                 8957b6053bc47d4f peak 0.3170
 instrument 9                 7079c5a925e43e3d peak 0.4191
 instrument 10                af6d6f215814cf29 peak 0.4891
 instrument 11                cc5a0603ddda2c0d peak 0.7217
 instrument 12                83633333bef90e3d peak 0.3643
 instrument 13                11a9627b8af82703 peak 0.4018
 instrument 14                f595c91b5ad1c75b peak 0.4415
-instrument 15                73a901d2d288182d peak 0.3430
-instrument 16                76ad84bb9292587d peak 0.3139
+instrument 15                07af4ddae07652a5 peak 0.3430
+instrument 16                eb237b35eb2b2f73 peak 0.3139
 instrument 17                44e1e0358088ce29 peak 0.2107
 instrument 18                a9303df262ec4203 peak 0.2348
 instrument 19                76803033f63bbc41 peak 0.2556
 instrument 20                53ca76604ea735cf peak 0.3961
-instrument 21                398465992323bc13 peak 0.1231
-instrument 22                e979fe60a6fd63d7 peak 0.1660
-instrument 23                f88be4bfdacc95fd peak 0.2409
-instrument 24                d2dd7934789789e3 peak 0.1365
-instrument 25                d2d4581ced1144bd peak 0.1634
-instrument 26                582897e52c3f6cbd peak 0.1120
-instrument 27                bed4903feb01e47b peak 0.2941
-instrument 28                2c914d5b0dba4f2b peak 0.3482
+instrument 21                b89caa6a8060e085 peak 0.1231
+instrument 22                e567f4352ce7598d peak 0.1660
+instrument 23                e6f30b98920ca21b peak 0.1408
+instrument 24                180342ece0c82273 peak 0.1226
+instrument 25                7f40219e90c4cbe5 peak 0.1296
+instrument 26                7a90ac848631483d peak 0.1109
+instrument 27                0024e3789713ca01 peak 0.2631
+instrument 28                175c64626439a0a3 peak 0.3378
 instrument 29                ffb1677b902a9389 peak 0.6360
 instrument 30                9556e94f8eb1f7bf peak 0.6248
 instrument 31                107daeb03eaa4153 peak 0.4516
 instrument 32                225250b02800313d peak 0.3769
 instrument 33                77b3bb9cbfab1899 peak 0.4822
 instrument 34                9d45fd7246919e7d peak 0.3085
-instrument 35                3fcc03dd6855b57d peak 0.0672
-instrument 36                4191f4e207ad7ba9 peak 0.2906
-instrument 37                9237037c8b57e1e9 peak 0.1742
-instrument 38                8a9a1c08864b35a5 peak 0.1438
-instrument 39                a78bd50bd842aadb peak 0.1208
-instrument 40                3e4775e9b5021ab5 peak 0.3002
+instrument 35                36a8e07dc7b1107b peak 0.0595
+instrument 36                47ba351b09683305 peak 0.2906
+instrument 37                f9b57bae1b3e0c95 peak 0.1735
+instrument 38                b22f3394e3f2de97 peak 0.1432
+instrument 39                7c4b604524a10bc1 peak 0.1110
+instrument 40                e5a658cd5d852a85 peak 0.3002
 instrument 41                6504119c0e6cf2ad peak 0.3032
 instrument 42                d041eb4b48080bfb peak 0.5583
-instrument 43                6045f6a80071df35 peak 0.2840
-instrument 44                271128f35437aaf5 peak 0.5137
-instrument 45                6a09c890ed902443 peak 0.0309
+instrument 43                db6a555584321dc7 peak 0.2840
+instrument 44                f5f205e287fb83c7 peak 0.5137
+instrument 45                a5c70c8645d02773 peak 0.0222
 instrument 46                865c77561a2b69b5 peak 0.2611
 instrument 47                f218c332029e370b peak 0.3286
-overload 0                   36838fd74e6634fb peak 1.0684
+overload 0                   3edd2e445730d7b1 peak 1.0684
 overload 2                   960635c33bdb71cb peak 1.1161
-overload 4                   33f8f79e89e6ee61 peak 0.9704
+overload 4                   f8eedd2c33dce061 peak 0.9704
 overload 1                   6977f9610585cbff peak 0.3922
 effect 1 v=0.1               7bf97af39a38fd6f peak 0.2569
 effect 1 v=0.9               a1c8ffd40d0c1b63 peak 0.3463
@@ -73,4 +73,4 @@ arp pattern 6                2a3b1a176a5b0905 peak 0.3365
 arp pattern 7                833ae0d80db78141 peak 0.2981
 arp pattern 8                124b52776956ea39 peak 0.3054
 arp pattern 9                b879f115506214e7 peak 0.9340
-multi-track + fx + auto      9c92a47f499e37af peak 0.7503
+multi-track + fx + auto      2c1297b1ebbf6f50 peak 0.7382

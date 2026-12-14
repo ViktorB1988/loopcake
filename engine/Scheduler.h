@@ -59,6 +59,22 @@ namespace engine
             });
         }
 
+        // A clip ends and no other audible clip of the track carries on there: fading sounds are shortened (clipEndReleaseSeconds).
+        for (int ci = 0; ci < (int) clips.size(); ++ci)
+        {
+            const auto& clip = clips[(size_t) ci];
+            const double clipEnd = clip.start + clip.length;
+            if (!relevant(ci, clip) || clipEnd < b0 || clipEnd >= b1)
+                continue;
+            bool carriesOn = false;
+            for (int cj = 0; cj < (int) clips.size() && !carriesOn; ++cj)
+                if (cj != ci && filter.allows(track, cj) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
+                    && clips[(size_t) cj].start + clips[(size_t) cj].length > clipEnd + 1.0e-6)
+                    carriesOn = true;
+            if (!carriesOn)
+                out.push_back(MidiEvent::capRelease(1, offsetOf(clipEnd)));
+        }
+
         for (int ci = 0; ci < (int) clips.size(); ++ci)
         {
             const auto& clip = clips[(size_t) ci];

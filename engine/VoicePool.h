@@ -28,6 +28,7 @@ namespace engine
 
         bool isVoiceActive() const { return note >= 0; }
         bool isPlayingButReleased() const { return isVoiceActive() && !(keyDown || sostenuto || sustain); }
+        void capRelease(float) {}   // voices with a long release tail override this
         void clearCurrentNote() { note = -1; channel = 0; }
         double getSampleRate() const { return sampleRate; }
         void setSampleRate(double sr) { sampleRate = sr; }
@@ -139,7 +140,13 @@ namespace engine
             }
             else if ((m.status & 0xF0) == 0xB0)
             {
-                if (m.data1 == 0x40)      sustainPedal(ch, m.data2 >= 64);
+                if (m.data1 == 119)
+                {
+                    for (auto& v : voices)
+                        if (v.channel == ch && v.isPlayingButReleased())
+                            v.capRelease(clipEndReleaseSeconds);
+                }
+                else if (m.data1 == 0x40) sustainPedal(ch, m.data2 >= 64);
                 else if (m.data1 == 0x42) sostenutoPedal(ch, m.data2 >= 64);
             }
         }

@@ -3,6 +3,7 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sequencer.h"
+#include "SteadyBeat.h"
 #include "../engine/Song.h"
 
 // Linear timeline: bar ruler, one lane per track (header with name, instrument, mute and level),
@@ -51,10 +52,12 @@ public:
     std::function<void(int marker)> onRenameMarker;
     std::function<void(int marker)> onDeleteMarker;
     std::function<void(int marker, int times)> onRepeatSection;   // repeat the section that starts at the marker
+    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenTone;   // TONE button clicked
     std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
     std::function<void(int track)> onPickInstrument;
     std::function<void(int track)> onPickEffect;   // opens the add-effect dropdown
     std::function<void(int track, const juce::String& name)> onRenameTrack;
+    std::function<void(int track, int clip, const juce::String& name)> onRenameClip;   // double-click on a clip's title
     std::function<void(int fromTrack, int clip, int toTrack, double newStart, int lane)> onMoveClip;   // lane: the take lane it was dropped on
     std::function<void(int track, int clip, double newStart, double newEnd)> onTrimClip;   // dragged a clip's left or right edge
 
@@ -75,13 +78,14 @@ public:
                 heldSince[p] = 0.0;
         }
     }
+    void setBottomCover(int c) { c = juce::jmax(0, c); if (c != bottomCover) { bottomCover = c; clampScroll(); repaint(); } }
     int trackHeight = 64;   // height of a track lane in pixels (View > Track height)
     void setTrackHeight(int h) { trackHeight = juce::jlimit(40, 140, h); clampScroll(); repaint(); }
     void ensureTrackVisible(int t)   // scrolls just enough to bring a track fully into view
     {
         if (t < 0 || t >= numTracks()) return;
         const int top = laneTop(t) + scrollY - rulerH, bottom = top + blockH(t);   // in scroll-free coordinates
-        const int viewH = getHeight() - rulerH;
+        const int viewH = viewportH();
         if (top < scrollY) scrollY = top;
         else if (bottom + 10 > scrollY + viewH) scrollY = bottom + 10 - viewH;
         clampScroll();
@@ -175,12 +179,16 @@ private:
     void paintScrollBar(juce::Graphics&);
     void tickPlayhead();
     double playheadBeat();
-    double smoothBeat = 0.0, lastTickMs = 0.0;
+    SteadyBeat steady;
+public:
+    std::function<double()> latencySeconds;   // audio output delay: the position line waits for the sound
+private:
     PlayheadOverlay overlay { *this };
     juce::VBlankAttachment vblank { &overlay, [this] { tickPlayhead(); } };
     int shownX = -1000, shownBottom = 0;
     float pulse[maxTracks] = {};     // 0 .. 1: how strongly a track's background wave shows while it is audible (smoothed; drawn in the overlay)
     bool shownRec = false;
+    juce::uint64 clipSoloSig = 0;   // highlighted clips + playing: when it changes the dimming / hint is redrawn
     juce::uint64 trackSoundSig[maxTracks] = {};
 
     static constexpr int headerW = 190, rulerH = 28;
@@ -234,7 +242,7 @@ private:
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + 4, 16, 16 }; }
 
     juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + 4, headerW - 128, 18 }; }
-    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 100, laneTop(t) + 3, 28, 16 }; }   // opens the arpeggiator popup
+    juce::Rectangle<int> arpRect(int t) const        { return { headerW - 118, laneTop(t) + 21, 30, 14 }; }   // opens the arpeggiator popup
     juce::Rectangle<int> autoRect(int t) const       { return { headerW - 70, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
     float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + blockH(t) - 14); return bot - v * (bot - top); }
     float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + blockH(t) - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
@@ -245,14 +253,15 @@ private:
     int autoMode[maxTracks] = {};   // volume button: 0 = nothing shown, 1 = show the volume line, 2 = editable
     bool autoEdit(int t) const { return autoMode[t] == 2; }
     int autoDragTrack = -1, autoDragIdx = -1;
-    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 98, 14 }; }
+    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 134, 14 }; }
     juce::Rectangle<int> envRect(int t) const        { return { headerW - 84, laneTop(t) + 21, 36, 14 }; }   // opens the envelope popup
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
     juce::Rectangle<int> soloRect(int t) const       { return { headerW - 50, laneTop(t) + 3, 18, 16 }; }
     juce::Rectangle<int> muteRect(int t) const       { return { headerW - 30, laneTop(t) + 3, 22, 16 }; }
     juce::Rectangle<int> volumeRect(int t) const     { return { 8, laneTop(t) + juce::jmin(38, laneHeight(t) - 14), headerW - 16, 8 }; }
-    juce::Rectangle<int> filterRect(int t, int which) const { return { 8, laneTop(t) + 54 + which * 18, headerW - 16, 14 }; }
-    bool showFilters(int t) const { return !isCollapsed(t) && laneH() >= 88 && song.tracks[(size_t) t].instrument != Instrument::vst; }   // plugins have their own controls
+    juce::Rectangle<int> filterRect(int t, int which) const { return { 8, laneTop(t) + 40 + which * 14, headerW - 16, 12 }; }
+    juce::Rectangle<int> toneRect(int t) const       { return { 10, laneTop(t) + 40, 96, 14 }; }   // opens the cutoff / resonance popup
+    bool showFilters(int t) const { return !isCollapsed(t) && laneH() >= 60 && song.tracks[(size_t) t].instrument != Instrument::vst; }   // plugins have their own controls
     void setFilterFromX(int t, int which, int x);
     void setVolumeFromX(int track, int x);
     juce::Rectangle<int> masterRect() const { return { headerW - 50, 9, 42, 10 }; }
@@ -269,14 +278,33 @@ private:
     int markerAt(int x, int y) const;
 
     void beginRename(int t);
+    void beginRenameClip(int t, int i);
+    int renamingClipTrack = -1, renamingClip = -1;
     void commitRename();
 
     const Song& song;
     Sequencer& sequencer;
     double viewStart = 0.0;
+    bool panning = false;   // middle mouse button held: drag to move around the timeline
+    double panViewStart = 0.0;
+    int panScrollY = 0;
     int scrollY = 0;   // pixels the tracks are scrolled up (the ruler stays where it is)
     int contentHeight() const { int h = 0; for (int i = 0; i < numTracks(); ++i) h += blockH(i); return h; }
-    int maxScrollY() const { return juce::jmax(0, contentHeight() + 10 - (getHeight() - rulerH)); }
+    int bottomCover = 0;   // pixels at the bottom that a panel (piano roll, steps, mixer) slides over
+    int viewportH() const { return juce::jmax(1, getHeight() - rulerH - bottomCover); }   // the part of the tracks area that can be seen
+    int maxScrollY() const { return juce::jmax(0, contentHeight() + 10 - viewportH()); }
+    // Vertical scrollbar on the right edge (only when the tracks do not fit).
+    static constexpr int scrollBarW = 12;
+    juce::Rectangle<int> scrollTrackRect() const { return { getWidth() - scrollBarW, rulerH, scrollBarW, viewportH() }; }
+    juce::Rectangle<int> scrollThumbRect() const
+    {
+        const int maxS = maxScrollY(), viewH = viewportH();
+        const int thumbH = juce::jmax(28, viewH * viewH / (viewH + juce::jmax(1, maxS)));
+        const int thumbY = rulerH + (maxS > 0 ? (viewH - thumbH) * scrollY / maxS : 0);
+        return { getWidth() - scrollBarW + 2, thumbY, scrollBarW - 4, thumbH };
+    }
+    bool draggingScroll = false;
+    int scrollGrab = 0;   // where on the thumb it was grabbed
     void clampScroll() { scrollY = juce::jlimit(0, maxScrollY(), scrollY); }
     float shownBase = 48.0f, shownSpan = 36.0f;   // eased pitch range of the lanes
     double lastRangeMs = 0.0;

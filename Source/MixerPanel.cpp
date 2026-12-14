@@ -32,13 +32,13 @@ void MixerPanel::paint(juce::Graphics& g)
         g.drawRoundedRectangle(s.toFloat(), 6.0f, 1.0f);
 
         g.setColour(tr.mute ? dim : text);
-        g.setFont(14.0f);
+        g.setFont(Palette::fs(14.0f));
         g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::centredLeft);
 
         const juce::String inst = tr.instrument == Instrument::vst ? juce::String(tr.vstName)
                                 : juce::String(instrumentLabel(tr.instrument));
         g.setColour(tc.withAlpha(0.9f));
-        g.setFont(11.5f);
+        g.setFont(Palette::fs(11.5f));
         g.drawText(inst, s.getX() + 8, s.getY() + 25, s.getWidth() - 16, 14, juce::Justification::centredLeft);
 
         // pan
@@ -51,7 +51,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setColour(text.withAlpha(0.6f));
         g.fillRect(cx - 0.5f, p.getY() - 2.0f, 1.0f, p.getHeight() + 4.0f);
         g.setColour(dim);
-        g.setFont(10.5f);
+        g.setFont(Palette::fs(10.5f));
         const juce::String panText = std::abs(tr.pan) < 0.02f ? "C" : (tr.pan < 0 ? "L" : "R") + juce::String(juce::roundToInt(std::abs(tr.pan) * 100));
         g.drawText("Pan  " + panText, s.getX() + 10, s.getY() + 36 + 0, s.getWidth() - 20, 10, juce::Justification::centredRight);
 
@@ -78,7 +78,7 @@ void MixerPanel::paint(juce::Graphics& g)
 
         // value
         g.setColour(dim);
-        g.setFont(11.5f);
+        g.setFont(Palette::fs(11.5f));
         const juce::String db = tr.volume < 0.001f ? juce::String("-inf") : juce::String(20.0f * std::log10(tr.volume), 1);
         g.drawText(db + " dB", s.getX(), s.getBottom() - 74, s.getWidth(), 16, juce::Justification::centred);
 
@@ -87,7 +87,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setColour(tr.mute ? muted : control);
         g.fillRoundedRectangle(mr.toFloat(), 4.0f);
         g.setColour(tr.mute ? bg : dim);
-        g.setFont(12.5f);
+        g.setFont(Palette::fs(12.5f));
         g.drawText("M", mr, juce::Justification::centred);
 
         const auto sr = soloRect(t);
@@ -100,7 +100,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setColour(control);
         g.fillRoundedRectangle(fr.toFloat(), 4.0f);
         g.setColour(tr.effects.empty() ? dim : text);
-        g.setFont(11.5f);
+        g.setFont(Palette::fs(11.5f));
         g.drawText("FX " + juce::String((int) tr.effects.size()), fr, juce::Justification::centred);
     }
 
@@ -112,7 +112,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.setColour(edge);
         g.drawRoundedRectangle(s.toFloat(), 6.0f, 1.0f);
         g.setColour(text);
-        g.setFont(14.0f);
+        g.setFont(Palette::fs(14.0f));
         g.drawText("Master", nameRect(masterTrack), juce::Justification::centredLeft);
 
         const auto f = faderRect(masterTrack);
@@ -136,7 +136,7 @@ void MixerPanel::paint(juce::Graphics& g)
         g.fillRect(m.getX(), m.getBottom() - mh, m.getWidth(), mh);
 
         g.setColour(dim);
-        g.setFont(11.5f);
+        g.setFont(Palette::fs(11.5f));
         const juce::String db = v < 0.001f ? juce::String("-inf") : juce::String(20.0f * std::log10(v), 1);
         g.drawText(db + " dB", s.getX(), s.getBottom() - 74, s.getWidth(), 16, juce::Justification::centred);
     }

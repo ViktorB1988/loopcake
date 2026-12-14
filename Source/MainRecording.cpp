@@ -1,6 +1,7 @@
 // Transport and recording: play, record, stop, taking the played notes into a new clip
 #include "MainComponent.h"
 #include "MainCommon.h"
+#include "../engine/SongEdit.h"
 
 // Where the audible material ends: the highlighted clips, else the clips of the unmuted (and soloed) tracks. -1 = there is none.
 double MainComponent::playbackEnd() const
@@ -29,19 +30,191 @@ double MainComponent::playbackEnd() const
 
 void MainComponent::togglePlay()
 {
+    if (stepRecording.load())
+        stopStepRecording();
     if (sequencer.isPlaying())
         stopAll();
     else
     {
-        const double end = playbackEnd();
-        if (end >= 0.0 && sequencer.getPositionBeats() >= end && !sequencer.isMetronomeOn())
-            return;   // nothing left to play behind the end: the position line stays where it is
+        // At the end (of the clip being edited in the step sequencer, or of everything): start again from the beginning.
+        const double pos = sequencer.getPositionBeats();
+        if (stepsOpen && SongEdit::validClip(song, stepSeq.getTrack(), stepSeq.getClip()))
+        {
+            const auto& c = song.tracks[(size_t) stepSeq.getTrack()].clips[(size_t) stepSeq.getClip()];
+            if (pos >= c.start + c.length - 1.0e-6)
+                sequencer.setPositionBeats(c.start);
+        }
+        else
+        {
+            const double end = playbackEnd();
+            if (end >= 0.0 && pos >= end - 1.0e-6)
+            {
+                // Highlighted clips play alone: start again at the first of them, otherwise at the very beginning.
+                double from = 0.0;
+                if (!lastSolo.empty())
+                {
+                    from = 1.0e18;
+                    for (const auto& p : lastSolo)
+                        from = juce::jmin(from, song.tracks[(size_t) p.first].clips[(size_t) p.second].start);
+                }
+                sequencer.setPositionBeats(from);
+            }
+        }
+        if (!lastSolo.empty() && !sequencer.isRecording())
+            sequencer.setPositionBeats(clampToHighlighted(sequencer.getPositionBeats()));   // starts inside the highlighted clip(s)
         sequencer.setPlaying(true);
     }
 }
 
+void MainComponent::toggleStepRecording()
+{
+    if (stepRecording.load())
+    {
+        stopStepRecording();
+        return;
+    }
+    if (tracksLocked() || !stepsOpen || stepSeq.getTrack() < 0)
+        return;
+    if (sequencer.isPlaying() || sequencer.isRecording())
+        stopAll();
+    if (!trackActive)
+    {
+        trackActive = true;
+        syncEngines();
+    }
+    // Start at the highlighted column, or at the beginning of the clip when the position line is somewhere else.
+    if (SongEdit::validClip(song, stepSeq.getTrack(), stepSeq.getClip()))
+    {
+        const auto& c = song.tracks[(size_t) stepSeq.getTrack()].clips[(size_t) stepSeq.getClip()];
+        const double pos = sequencer.getPositionBeats();
+        if (pos < c.start - 1.0e-6 || pos >= c.start + c.length - 1.0e-6)
+            sequencer.setPositionBeats(c.start);
+    }
+    stepHeld.clear();
+    stepPending = false;
+    stepRecording = true;
+    stepSeq.recording = true;
+    stepSeq.repaint();
+}
+
+void MainComponent::stopStepRecording()
+{
+    if (!stepRecording.load())
+        return;
+    stepRecording = false;
+    stepSeq.recording = false;
+    stepHeld.clear();
+    stepPending = false;
+    stepSeq.repaint();
+}
+
+void MainComponent::stepAdvance(int steps)
+{
+    const int t = stepSeq.getTrack();
+    if (!SongEdit::validClip(song, t, stepSeq.getClip()))
+    {
+        // No clip yet: a rest simply moves the highlight (the clip appears with the first note).
+        sequencer.setPositionBeats(sequencer.getPositionBeats() + 0.25 * steps);
+        return;
+    }
+    auto& clips = song.tracks[(size_t) t].clips;
+    auto& c = clips[(size_t) stepSeq.getClip()];
+    const double length = c.patternLength > 0.0 ? c.patternLength : c.length;
+    const double step = std::round((sequencer.getPositionBeats() - c.start) * 4.0) + steps;
+    if (step * 0.25 >= length - 1.0e-9)
+    {
+        if (c.patternLength > 0.0)
+            return;   // a looped pattern has a fixed size
+        // The clip is full: one more bar if the next clip is not in the way.
+        double s = c.start, e = c.start + c.length + song.barBeats();
+        clampClipExtent(clips, stepSeq.getClip(), s, e);
+        if (e - s < c.length + song.barBeats() - 1.0e-9)
+            return;
+        c.length += song.barBeats();
+        publishSong("steprec");
+        timeline.repaint();
+    }
+    sequencer.setPositionBeats(c.start + step * 0.25);
+}
+
+void MainComponent::stepBackspace()
+{
+    const int t = stepSeq.getTrack();
+    if (!SongEdit::validClip(song, t, stepSeq.getClip()))
+        return;
+    auto& c = song.tracks[(size_t) t].clips[(size_t) stepSeq.getClip()];
+    double step = std::round((sequencer.getPositionBeats() - c.start) * 4.0);
+    if (!stepPending)
+        step -= 1.0;   // the highlight already moved on: the previous column is the one to clear
+    stepPending = false;
+    stepHeld.clear();
+    if (step < 0.0)
+        return;
+    const double start = step * 0.25;
+    const auto before = c.notes.size();
+    c.notes.erase(std::remove_if(c.notes.begin(), c.notes.end(), [&](const Note& n) { return std::abs(n.start - start) < 0.01; }), c.notes.end());
+    if (c.notes.size() != before)
+        publishSong("steprec");
+    sequencer.setPositionBeats(c.start + start);
+    timeline.repaint();
+    stepSeq.repaint();
+}
+
+void MainComponent::stepRecordEvent(int pitch, float velocity, bool on)
+{
+    if (!stepRecording.load())
+        return;
+    if (!on)
+    {
+        stepHeld.erase(pitch);
+        if (stepHeld.empty() && stepPending)
+        {
+            stepPending = false;
+            stepAdvance(1);   // all keys are up: on to the next column
+        }
+        return;
+    }
+
+    const int t = stepSeq.getTrack();
+    if (t < 0 || t >= (int) song.tracks.size() || tracksLocked())
+        return;
+    if (!SongEdit::validClip(song, t, stepSeq.getClip()))
+    {
+        const int idx = stepSeq.onCreateClip ? stepSeq.onCreateClip(t) : -1;
+        if (idx < 0)
+            return;
+        stepSeq.setClip(t, idx);
+        sequencer.setPositionBeats(song.tracks[(size_t) t].clips[(size_t) idx].start);
+    }
+    auto& c = song.tracks[(size_t) t].clips[(size_t) stepSeq.getClip()];
+    const double step = juce::jmax(0.0, std::round((sequencer.getPositionBeats() - c.start) * 4.0));
+    const double start = step * 0.25;
+    const double length = c.patternLength > 0.0 ? c.patternLength : c.length;
+    if (start >= length - 1.0e-9)
+        return;
+    stepHeld.insert(pitch);
+    stepPending = true;
+    for (const auto& n : c.notes)
+        if (n.pitch == pitch && std::abs(n.start - start) < 0.01)
+            return;   // already there
+    Note n;
+    n.start = start;
+    n.length = juce::jmin(stepSeq.newStepLength(), length - start);
+    n.pitch = pitch;
+    n.velocity = juce::jlimit(0.05f, 1.0f, velocity);
+    c.notes.push_back(n);
+    publishSong("steprec");
+    timeline.repaint();
+    stepSeq.repaint();
+}
+
 void MainComponent::toggleRecord()
 {
+    if (stepsOpen)
+    {
+        toggleStepRecording();   // with the step sequencer open, Record enters steps instead of recording in time
+        return;
+    }
     if (sequencer.isRecording())
         stopAll();
     else
@@ -196,8 +369,28 @@ void MainComponent::finalizeRecording()
     // The position line stays where recording ended.
 }
 
+// Highlighted clips play alone, so the play bar is kept between the start of the first and the end of the last of them.
+double MainComponent::clampToHighlighted(double beat) const
+{
+    if (lastSolo.empty())
+        return beat;
+    double lo = 1.0e18, hi = -1.0;
+    for (const auto& p : lastSolo)
+    {
+        if (!SongEdit::validClip(song, p.first, p.second))
+            continue;
+        const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
+        lo = juce::jmin(lo, c.start);
+        hi = juce::jmax(hi, c.start + c.length);
+    }
+    return hi < 0.0 ? beat : juce::jlimit(lo, hi, beat);
+}
+
 void MainComponent::seek(double beat)
 {
-    if (!sequencer.isRecording() && !finalizePending)
-        sequencer.setPositionBeats(beat);
+    if (sequencer.isRecording() || finalizePending)
+        return;
+    if (std::abs(clampToHighlighted(beat) - beat) > 1.0e-9)
+        return;   // outside the highlighted clip(s): nothing happens
+    sequencer.setPositionBeats(beat);
 }

@@ -1,0 +1,95 @@
+#pragma once
+
+#include <functional>
+#include <vector>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "Sequencer.h"
+#include "SteadyBeat.h"
+#include "../engine/Song.h"
+
+// Step sequencer for one clip: a grid of 16th-note steps. Every row is a drum pad (drum machine) or a pitch (all other
+// instruments; only the notes of the chosen key when the key lock is on). Click a cell to switch a step on or off, drag to paint,
+// right-click a step to cycle its loudness. It edits the same notes as the piano roll, so both views always agree.
+class StepSequencer : public juce::Component, private juce::ScrollBar::Listener
+{
+public:
+    StepSequencer(Song& s, Sequencer& q);
+
+    std::function<void()> onChanged;                  // song edited: publish it
+    std::function<void(int pitch, bool on)> onAudition;
+    std::function<int()> keyMask;                     // key lock mask (0 = off)
+    std::function<double()> latencySeconds;           // audio output delay: the display waits for the sound
+    std::function<void(double beat)> onSeek;          // click in the ruler: move the position line
+    std::function<int(int track)> onCreateClip;       // makes an empty one-bar clip on the track; returns its index (or -1)
+
+    void setClip(int track, int index);
+    int getTrack() const { return trackIndex; }
+    int getClip() const { return clipIndex; }
+    void applyColours();
+    double newStepLength() const;                     // length of the steps that are added (the Step button)
+    bool recording = false;                           // step recording is on: the highlighted column is red
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    bool hasSelection() const { return selectedIndex() >= 0; }
+    bool deleteSelected();   // removes the highlighted step; false when none
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+private:
+    static constexpr int labelW = 92, toolH = 28, rulerH = 18, sbH = 12, rowH = 22, cellW = 26;
+
+    struct Row { int pitch; juce::String label; bool drum; };
+
+    Clip* clip();
+    const Clip* clip() const;
+    bool isDrums() const;
+    double contentBeats() const;                      // what the grid shows: one pattern of a looped clip, else the whole clip
+    int numSteps() const { return juce::jmax(1, (int) std::ceil(contentBeats() * 4.0 - 1.0e-9)); }
+    void buildRows();
+    juce::Rectangle<int> gridArea() const { return { labelW, toolH + rulerH, getWidth() - labelW, getHeight() - toolH - rulerH - sbH }; }
+    float stepX(double step) const { return (float) labelW + (float) ((step - scrollStep) * cellW); }
+    int rowAt(float y) const;
+    int stepAt(float x) const;
+    int findNote(int row, int step) const;            // note that starts in this cell, or -1
+    void addNote(int row, int step);
+    void removeNote(int index);
+    void changed() { if (onChanged) onChanged(); }
+    void audition(int pitch);
+    void seekFromX(float x);
+    void updateScrollBar();
+    void scrollBarMoved(juce::ScrollBar*, double newStart) override { scrollStep = newStart; repaint(); }
+    void changeBars(int delta);
+
+    Song& song;
+    Sequencer& sequencer;
+    int trackIndex = -1, clipIndex = -1;
+    std::vector<Row> rows;
+    double scrollStep = 0.0;
+    float scrollY = 0.0f;
+    bool needsCentre = true;
+
+    int lengthIndex = 0;                              // length of new steps: 1/16, 1/8, 1/4, 1/2
+    enum class Drag { none, add, erase, velocity, seek, move } drag = Drag::none;
+    int lastRow = -1, lastStep = -1;
+    bool dirtyDuringDrag = false;
+    int moveIndex = -1, grabOffset = 0;   // grabOffset: steps between the clicked cell and the start of the dragged note
+    void showNoteMenu(const juce::MouseEvent&);
+    bool hasSel = false;   // the clicked step is highlighted; Delete / Backspace removes it
+    int selPitch = 0;
+    double selStart = 0.0;
+    int selectedIndex() const;
+
+    void tick();                                      // every screen refresh: moves the highlighted column
+    double currentStep();                             // position of the playhead in steps (-1 = outside the pattern)
+    SteadyBeat steady;
+    int shownStep = -2;
+    bool shownPlaying = false;
+    juce::VBlankAttachment vblank { this, [this] { tick(); } };
+
+    juce::TextButton lengthButton, clearButton, barsLess, barsMore;
+    juce::ScrollBar hScroll { false };
+};

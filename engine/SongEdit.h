@@ -203,7 +203,19 @@ namespace SongEdit
         if ((int) s.tracks.size() >= maxTracks)
             return -1;
         Track tr;
-        tr.name = "Track " + std::to_string(s.tracks.size() + 1);
+        // The first free number: after deleting a track, names stay unique ("Track 7" never appears twice).
+        for (size_t n = s.tracks.size() + 1;; ++n)
+        {
+            const auto name = "Track " + std::to_string(n);
+            bool used = false;
+            for (const auto& other : s.tracks)
+                used = used || other.name == name;
+            if (!used)
+            {
+                tr.name = name;
+                break;
+            }
+        }
         s.tracks.push_back(std::move(tr));
         return (int) s.tracks.size() - 1;
     }

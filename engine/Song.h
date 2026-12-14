@@ -1,12 +1,13 @@
 #pragma once
 
 #include "Music.h"
+#include "MidiEvent.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
 
-// Song data model. All times are in beats (4/4, fixed tempo for now).
+// Song data model. All times are in beats (fixed tempo; the time signature only changes where bars start).
 
 constexpr int maxTracks = 16;
 
@@ -23,6 +24,7 @@ struct Clip
     double start = 0.0;    // beats from the song start
     double length = 4.0;
     double patternLength = 0.0;   // > 0: the clip loops; its notes (one pattern of this length) repeat until the clip ends
+    std::string name;      // optional title (empty: "Clip n" / "Take n")
     int lane = 0;          // take lane: clips on different lanes may overlap in time (see tidyTakes)
     std::vector<Note> notes;
 };
@@ -385,7 +387,32 @@ struct Marker
 struct Song
 {
     double bpm = 120.0;
+    int timeSigNum = 4, timeSigDen = 4;   // time signature (e.g. 3/4, 6/8); bar lines, snapping and clip lengths follow it
+    // Length of one bar in beats (quarter notes): 4/4 = 4, 3/4 = 3, 6/8 = 3, 7/8 = 3.5.
+    double barBeats() const { return timeSigNum * 4.0 / timeSigDen; }
     float masterVolume = 1.0f;   // final output level, 0 .. 1
     std::vector<Track> tracks = std::vector<Track>(1);
     std::vector<Marker> markers;
 };
+
+// Where the sound of a note that ends at `noteEnd` (inside clip `clip` of `track`) has faded out, in beats. Equals noteEnd for sounds without
+// a release (drums, piano, plugins). It follows the track's envelope, but when the clip ends without another one carrying on, the fade is
+// shortened to clipEndReleaseSeconds after the clip's end (see Scheduler.h). Used to draw the release tails.
+inline double noteTailEnd(const Song& song, int track, int clip, double noteEnd)
+{
+    const auto& tr = song.tracks[(size_t) track];
+    if (!instrumentHasEnvelope(tr.instrument))
+        return noteEnd;
+    const Env e = tr.env.custom ? tr.env : instrumentDefaultEnv(tr.instrument, tr.resonance);
+    const double beatsPerSecond = song.bpm / 60.0;
+    double tailEnd = noteEnd + (double) e.release * beatsPerSecond;
+    const auto& c = tr.clips[(size_t) clip];
+    const double clipEnd = c.start + c.length;
+    bool carriesOn = false;
+    for (int j = 0; j < (int) tr.clips.size() && !carriesOn; ++j)
+        if (j != clip && tr.clips[(size_t) j].start <= clipEnd + 1.0e-6 && tr.clips[(size_t) j].start + tr.clips[(size_t) j].length > clipEnd + 1.0e-6)
+            carriesOn = true;
+    if (!carriesOn)
+        tailEnd = std::min(tailEnd, std::max(noteEnd, clipEnd + (double) engine::clipEndReleaseSeconds * beatsPerSecond));
+    return tailEnd;
+}

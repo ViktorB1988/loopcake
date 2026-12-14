@@ -11,6 +11,9 @@ namespace Palette
     // JUCE widgets (setColour) re-apply them in applyColours().
     inline juce::Colour bg, text, dim, control, accent, alert, amber, card, edge, laneArmed, lane, deep;
     inline juce::Colour gridBeat, gridSub, gridBar, playhead, panel, panelEdge, highlight, faint, recording, headerArmed;
+    inline juce::Colour buttonOn;                 // lit state of the play button and the piano roll buttons ("strawberry cream" in the default theme)
+    inline juce::Colour playButton;               // the play button ("strawberry cream" in the default theme)
+    inline juce::Colour toolButton;               // the piano roll's tool buttons ("strawberry cream" in the default theme)
     inline juce::Colour accentOn;                 // fill of a switched-on button (text on it is Palette::text)
     inline juce::Colour rollBg, rowWhite, rowBlack, rollSub, rollBar;   // piano roll
     inline juce::Colour muteWash;                 // laid over the clips of a muted track
@@ -31,6 +34,11 @@ namespace Palette
     // Size of the whole interface (text and layout). 90 % is the size the layout was designed at; other sizes scale it.
     inline constexpr int uiPercents[] = { 80, 90, 100, 110, 125, 150 };
     inline int uiPercent = 90;
+    // Font size: every font size in the app goes through fs(), so one setting scales them all and keeps their relation to each other.
+    inline constexpr int fontPercents[] = { 85, 100, 115, 130 };
+    inline int fontPercent = 100;
+    inline float fs(float size) { return size * (float) fontPercent / 100.0f; }
+
     inline void applyUiScale(int percent)
     {
         uiPercent = percent;
@@ -74,6 +82,9 @@ namespace Palette
                 muteWash = c(0xff1c1c20); soundingNote = c(0xffffffff); topBar = bg; crumb = c(0x00000000);
                 break;
         }
+        buttonOn = (t == midnight) ? c(0xfff2799f) : accent;
+        playButton = (t == midnight) ? c(0xfff2799f) : accent;
+        toolButton = (t == midnight) ? c(0xfff2799f) : accent;
     }
     // The default theme is set before main() runs, so anything created at start-up already has colours.
     inline const bool themeInit = (setTheme(midnight), true);

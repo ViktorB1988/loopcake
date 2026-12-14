@@ -1,0 +1,730 @@
+#include "StepSequencer.h"
+#include "Palette.h"
+#include "../engine/DrumKit.h"
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace
+{
+    const double stepLengths[] = { 0.25, 0.5, 1.0, 2.0 };
+    const char* stepLengthNames[] = { "1/16", "1/8", "1/4", "1/2" };
+    constexpr float defaultVelocity = 0.787f;
+
+    juce::String pitchLabel(int pitch)
+    {
+        return juce::String(Music::noteNames[Music::pitchClass(pitch)]) + juce::String(pitch / 12 - 1);
+    }
+}
+
+StepSequencer::StepSequencer(Song& s, Sequencer& q) : song(s), sequencer(q)
+{
+    for (auto* b : { &lengthButton, &clearButton, &barsLess, &barsMore })
+    {
+        b->setWantsKeyboardFocus(false);
+        b->setMouseClickGrabsKeyboardFocus(false);
+        addAndMakeVisible(*b);
+    }
+    lengthButton.setButtonText(juce::String("Step ") + stepLengthNames[lengthIndex]);
+    lengthButton.setTooltip("Length of the steps you add");
+    lengthButton.onClick = [this]
+    {
+        lengthIndex = (lengthIndex + 1) % 4;
+        lengthButton.setButtonText(juce::String("Step ") + stepLengthNames[lengthIndex]);
+    };
+    clearButton.setButtonText("Clear");
+    clearButton.setTooltip("Remove every step of this clip (Ctrl+Z brings them back)");
+    clearButton.onClick = [this]
+    {
+        if (auto* c = clip(); c != nullptr && !c->notes.empty())
+        {
+            c->notes.clear();
+            changed();
+            repaint();
+        }
+    };
+    barsLess.setButtonText("- bar");
+    barsLess.setTooltip("Make the clip one bar shorter");
+    barsLess.onClick = [this] { changeBars(-1); };
+    barsMore.setButtonText("+ bar");
+    barsMore.setTooltip("Make the clip one bar longer");
+    barsMore.onClick = [this] { changeBars(+1); };
+
+    hScroll.addListener(this);
+    hScroll.setAutoHide(false);
+    hScroll.setColour(juce::ScrollBar::thumbColourId, Palette::dim.withAlpha(0.55f));
+    addAndMakeVisible(hScroll);
+    applyColours();
+}
+
+double StepSequencer::newStepLength() const { return stepLengths[lengthIndex]; }
+
+void StepSequencer::applyColours()
+{
+    for (auto* b : { &lengthButton, &clearButton, &barsLess, &barsMore })
+    {
+        b->setColour(juce::TextButton::buttonColourId, Palette::toolButton);   // the same as the piano roll's buttons
+        b->setColour(juce::TextButton::textColourOffId, Palette::bg);
+    }
+    hScroll.setColour(juce::ScrollBar::thumbColourId, Palette::dim.withAlpha(0.55f));
+    repaint();
+}
+
+Clip* StepSequencer::clip()
+{
+    if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
+        return nullptr;
+    auto& clips = song.tracks[(size_t) trackIndex].clips;
+    return clipIndex >= 0 && clipIndex < (int) clips.size() ? &clips[(size_t) clipIndex] : nullptr;
+}
+
+const Clip* StepSequencer::clip() const
+{
+    if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
+        return nullptr;
+    const auto& clips = song.tracks[(size_t) trackIndex].clips;
+    return clipIndex >= 0 && clipIndex < (int) clips.size() ? &clips[(size_t) clipIndex] : nullptr;
+}
+
+bool StepSequencer::isDrums() const
+{
+    return trackIndex >= 0 && trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums;
+}
+
+double StepSequencer::contentBeats() const
+{
+    if (const auto* c = clip())
+        return c->patternLength > 0.0 ? c->patternLength : c->length;
+    return song.barBeats();   // no clip yet: the first click makes a one-bar clip
+}
+
+void StepSequencer::setClip(int track, int index)
+{
+    if (track != trackIndex || index != clipIndex)
+        hasSel = false;
+    trackIndex = track;
+    clipIndex = index;
+    drag = Drag::none;
+    needsCentre = true;
+    scrollStep = 0.0;
+    repaint();
+}
+
+void StepSequencer::buildRows()
+{
+    rows.clear();
+    if (isDrums())
+    {
+        for (int i = 0; i < drumPads; ++i)
+            rows.push_back({ drumFirstNote + i, drumName(i), true });
+        return;
+    }
+    const int mask = keyMask ? keyMask() : 0;
+    std::set<int> pitches;
+    for (int p = 36; p <= 96; ++p)
+        if (mask == 0 || Music::inMask(mask, p))
+            pitches.insert(p);
+    if (const auto* c = clip())
+        for (const auto& n : c->notes)
+            if (n.start >= -1.0e-9 && n.start < contentBeats() - 1.0e-9)
+                pitches.insert(n.pitch);   // notes outside the key stay visible and editable
+    for (auto it = pitches.rbegin(); it != pitches.rend(); ++it)
+        rows.push_back({ *it, pitchLabel(*it), false });
+}
+
+int StepSequencer::rowAt(float y) const
+{
+    const float rel = y - (float) (toolH + rulerH) + scrollY;
+    if (rel < 0.0f)
+        return -1;
+    const int r = (int) (rel / (float) rowH);
+    return r < (int) rows.size() ? r : -1;
+}
+
+int StepSequencer::stepAt(float x) const
+{
+    const double s = scrollStep + (x - (float) labelW) / (double) cellW;
+    const int st = (int) std::floor(s);
+    return st >= 0 && st < numSteps() ? st : -1;
+}
+
+int StepSequencer::selectedIndex() const
+{
+    const auto* c = clip();
+    if (!hasSel || c == nullptr)
+        return -1;
+    for (int i = 0; i < (int) c->notes.size(); ++i)
+        if (c->notes[(size_t) i].pitch == selPitch && std::abs(c->notes[(size_t) i].start - selStart) < 1.0e-6)
+            return i;
+    return -1;
+}
+
+bool StepSequencer::deleteSelected()
+{
+    const int i = selectedIndex();
+    if (i < 0)
+        return false;
+    removeNote(i);
+    hasSel = false;
+    changed();
+    repaint();
+    return true;
+}
+
+int StepSequencer::findNote(int row, int step) const
+{
+    const auto* c = clip();
+    if (c == nullptr || row < 0 || row >= (int) rows.size())
+        return -1;
+    const auto& r = rows[(size_t) row];
+    const double lo = step * 0.25 - 0.125, hi = step * 0.25 + 0.125;
+    auto samePitchAs = [&](const Note& n) { return r.drum ? drumIndex(n.pitch) == drumIndex(r.pitch) : n.pitch == r.pitch; };
+    for (int i = 0; i < (int) c->notes.size(); ++i)   // a note that starts in this cell ...
+    {
+        const auto& n = c->notes[(size_t) i];
+        if (samePitchAs(n) && n.start >= lo && n.start < hi)
+            return i;
+    }
+    for (int i = 0; i < (int) c->notes.size(); ++i)   // ... or a longer one that covers it: nothing can be added on top of it
+    {
+        const auto& n = c->notes[(size_t) i];
+        if (samePitchAs(n) && n.start < lo && n.start + n.length > lo + 1.0e-6)
+            return i;
+    }
+    return -1;
+}
+
+void StepSequencer::addNote(int row, int step)
+{
+    if (row < 0 || row >= (int) rows.size())
+        return;
+    if (clip() == nullptr)
+    {
+        if (!onCreateClip || trackIndex < 0)
+            return;
+        const int idx = onCreateClip(trackIndex);
+        if (idx < 0)
+            return;
+        clipIndex = idx;
+        updateScrollBar();
+    }
+    auto* c = clip();
+    if (c == nullptr)
+        return;
+    Note n;
+    n.start = step * 0.25;
+    n.length = juce::jmin(stepLengths[lengthIndex], contentBeats() - n.start);
+    n.pitch = rows[(size_t) row].pitch;
+    for (const auto& o : c->notes)   // does not run into the next note of the same pitch
+        if (o.pitch == n.pitch && o.start > n.start + 1.0e-6)
+            n.length = juce::jmin(n.length, o.start - n.start);
+    n.velocity = defaultVelocity;
+    c->notes.push_back(n);
+    dirtyDuringDrag = true;
+}
+
+void StepSequencer::removeNote(int index)
+{
+    if (auto* c = clip(); c != nullptr && index >= 0 && index < (int) c->notes.size())
+    {
+        c->notes.erase(c->notes.begin() + index);
+        dirtyDuringDrag = true;
+    }
+}
+
+void StepSequencer::audition(int pitch)
+{
+    if (!onAudition)
+        return;
+    onAudition(pitch, true);
+    juce::Component::SafePointer<StepSequencer> safe(this);
+    juce::Timer::callAfterDelay(170, [safe, pitch] { if (safe != nullptr && safe->onAudition) safe->onAudition(pitch, false); });
+}
+
+double StepSequencer::currentStep()
+{
+    const auto* c = clip();
+    const double pos = steady.get(sequencer, song.bpm, latencySeconds ? latencySeconds() : 0.0);
+    const double clipStart = c != nullptr ? c->start : std::floor(pos / song.barBeats()) * song.barBeats();
+    double rel = pos - clipStart;
+    if (c != nullptr && c->patternLength > 0.0 && rel >= 0.0)
+        rel = std::fmod(rel, c->patternLength);
+    if (rel >= -1.0e-9 && rel <= contentBeats() + 1.0e-9)
+        return juce::jmax(0.0, rel * 4.0);
+    return -1.0;
+}
+
+// Only the old and the new column are repainted, and only when the step changes: cheap and exactly on time.
+void StepSequencer::tick()
+{
+    if (!isShowing())
+        return;
+    const double hs = currentStep();
+    const int step = hs >= 0.0 ? (int) std::floor(hs + 1.0e-6) : -1;
+    const bool playing = sequencer.isPlaying();
+    if (step == shownStep && playing == shownPlaying)
+        return;
+    const auto grid = gridArea();
+    auto column = [&](int st) { return juce::Rectangle<int>((int) stepX(st) - 1, grid.getY(), cellW + 2, grid.getHeight()); };
+    if (shownStep >= 0 && step != shownStep)
+        repaint(column(shownStep));
+    shownStep = step;
+    shownPlaying = playing;
+    if (step >= 0)
+        repaint(column(step));
+}
+
+void StepSequencer::seekFromX(float x)
+{
+    const auto* c = clip();
+    const double clipStart = c != nullptr ? c->start : std::floor(sequencer.getPositionBeats() / song.barBeats()) * song.barBeats();
+    const double step = juce::jlimit(0.0, (double) numSteps(), std::round(scrollStep + (x - (float) labelW) / (double) cellW));
+    const double beat = clipStart + step * 0.25;
+    if (onSeek)
+        onSeek(beat);
+    else
+        sequencer.setPositionBeats(beat);
+    repaint();
+}
+
+void StepSequencer::changeBars(int delta)
+{
+    auto* c = clip();
+    if (c == nullptr)
+        return;
+    const double wanted = juce::jmax(song.barBeats(), c->length + song.barBeats() * delta);
+    if (std::abs(wanted - c->length) < 1.0e-9)
+        return;
+    double s = c->start, e = c->start + wanted;
+    clampClipExtent(song.tracks[(size_t) trackIndex].clips, clipIndex, s, e);
+    if (e - s < wanted - 1.0e-9)
+        return;   // the next clip is in the way
+    c->length = wanted;
+    changed();
+    updateScrollBar();
+    repaint();
+}
+
+void StepSequencer::resized()
+{
+    int x = getWidth() - 8;
+    for (auto* b : { &barsMore, &barsLess, &clearButton, &lengthButton })
+    {
+        const int w = b == &lengthButton ? 84 : b == &clearButton ? 62 : 62;
+        x -= w;
+        b->setBounds(x, 3, w, toolH - 6);
+        x -= 6;
+    }
+    hScroll.setBounds(labelW, getHeight() - sbH, juce::jmax(0, getWidth() - labelW), sbH);
+    updateScrollBar();
+}
+
+void StepSequencer::updateScrollBar()
+{
+    const double visible = juce::jmax(1.0, (double) (getWidth() - labelW) / cellW);
+    const double total = (double) numSteps();
+    hScroll.setRangeLimits(0.0, juce::jmax(total, visible));
+    scrollStep = juce::jlimit(0.0, juce::jmax(0.0, total - visible), scrollStep);
+    hScroll.setCurrentRange(scrollStep, visible, juce::dontSendNotification);
+}
+
+void StepSequencer::paint(juce::Graphics& g)
+{
+    g.fillAll(Palette::rollBg);
+    buildRows();
+    updateScrollBar();
+
+    const auto grid = gridArea();
+    const int totalRows = (int) rows.size();
+    const float contentH = (float) (totalRows * rowH);
+    const float viewH = (float) grid.getHeight();
+    if (needsCentre && totalRows > 0)
+    {
+        // Centre on the notes of the clip (or on middle C / the first pads).
+        double sum = 0.0;
+        int count = 0;
+        if (const auto* c = clip())
+            for (const auto& n : c->notes)
+                for (int r = 0; r < totalRows; ++r)
+                    if (rows[(size_t) r].pitch == n.pitch) { sum += r; ++count; break; }
+        double centreRow = count > 0 ? sum / count : 0.0;
+        if (count == 0 && !isDrums())
+            for (int r = 0; r < totalRows; ++r)
+                if (rows[(size_t) r].pitch <= 62) { centreRow = r; break; }
+        scrollY = (float) (centreRow * rowH + rowH * 0.5 - viewH * 0.5);
+        needsCentre = false;
+    }
+    scrollY = juce::jlimit(0.0f, juce::jmax(0.0f, contentH - viewH), scrollY);
+
+    const auto* c = clip();
+    const int steps = numSteps();
+    const double beatsShown = contentBeats();
+    const auto accent = Palette::accent;
+
+    // ---- toolbar
+    g.setColour(Palette::bg);
+    g.fillRect(0, 0, getWidth(), toolH);
+    g.setColour(Palette::text);
+    g.setFont(juce::Font(juce::FontOptions(Palette::fs(13.0f), juce::Font::bold)));
+    juce::String title = "Step sequencer";
+    if (trackIndex >= 0 && trackIndex < (int) song.tracks.size())
+        title += "  " + juce::String::charToString(0x00b7) + "  " + juce::String(song.tracks[(size_t) trackIndex].name);
+    g.drawText(title, 12, 0, juce::jmax(40, getWidth() - 440), toolH, juce::Justification::centredLeft);
+    if (recording)
+    {
+        g.setColour(Palette::recording);
+        g.setFont(juce::Font(juce::FontOptions(Palette::fs(12.0f), juce::Font::bold)));
+        g.drawText("Recording steps: keys, Space = rest, Backspace = undo step, R = stop", getWidth() - 640, 0, 390, toolH, juce::Justification::centredRight);
+    }
+    else if (c == nullptr)
+    {
+        g.setColour(Palette::dim);
+        g.setFont(Palette::fs(12.0f));
+        g.drawText("No clip yet: click a step to start one", getWidth() - 440, 0, 190, toolH, juce::Justification::centredRight);
+    }
+    else if (c->patternLength > 0.0)
+    {
+        g.setColour(Palette::dim);
+        g.setFont(Palette::fs(12.0f));
+        g.drawText("looped pattern", getWidth() - 440, 0, 190, toolH, juce::Justification::centredRight);
+    }
+
+    // ---- ruler (bar numbers) and row labels
+    {
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(labelW, toolH, getWidth() - labelW, rulerH);
+        g.setColour(Palette::bg);
+        g.fillRect(labelW, toolH, getWidth() - labelW, rulerH);
+        g.setFont(Palette::fs(10.0f));
+        const double clipStart = c != nullptr ? c->start : std::floor(sequencer.getPositionBeats() / song.barBeats()) * song.barBeats();
+        for (int st = 0; st < steps; ++st)
+        {
+            const float x = stepX(st);
+            if (x < (float) labelW - 40 || x > (float) getWidth())
+                continue;
+            const double beat = clipStart + st * 0.25;
+            const bool bar = std::abs(std::fmod(beat, song.barBeats())) < 1.0e-6;
+            if (st % 4 != 0 && !bar)
+                continue;
+            // bar.beat numbers (1.1, 1.2, 1.3, 1.4, 2.1 ...)
+            const auto barNo = (int) std::floor(beat / song.barBeats() + 1.0e-6);
+            const int beatNo = (int) std::floor(beat - barNo * song.barBeats() + 1.0e-6) + 1;
+            g.setColour(bar ? Palette::text : Palette::dim);
+            g.drawText(juce::String(barNo + 1) + "." + juce::String(beatNo), (int) x + 3, toolH, 30, rulerH, juce::Justification::centredLeft);
+        }
+    }
+
+    // ---- grid
+    {
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(grid);
+        for (int r = 0; r < totalRows; ++r)
+        {
+            const float y = (float) grid.getY() + (float) (r * rowH) - scrollY;
+            if (y + rowH < (float) grid.getY() || y > (float) grid.getBottom())
+                continue;
+            const bool black = !rows[(size_t) r].drum && Music::isBlackKey(rows[(size_t) r].pitch);
+            g.setColour(black ? Palette::rowBlack : Palette::rowWhite);
+            g.fillRect((float) labelW, y, (float) grid.getWidth(), (float) rowH);
+            g.setColour(Palette::rollSub.withAlpha(0.6f));
+            g.drawHorizontalLine((int) (y + rowH - 1), (float) labelW, (float) getWidth());
+        }
+        // beat shading and step lines
+        for (int st = 0; st <= steps; ++st)
+        {
+            const float x = stepX(st);
+            if (x < (float) labelW - cellW || x > (float) getWidth())
+                continue;
+            if ((st / 4) % 2 == 1 && st < steps)
+            {
+                g.setColour(juce::Colours::white.withAlpha(0.06f));
+                g.fillRect(x, (float) grid.getY(), (float) cellW, (float) grid.getHeight());
+            }
+        }
+        for (int st = 0; st <= steps; ++st)
+        {
+            const float x = stepX(st);
+            if (x < (float) labelW - 1 || x > (float) getWidth())
+                continue;
+            const double beat = (c != nullptr ? c->start : 0.0) + st * 0.25;
+            const bool barLine = c != nullptr ? std::abs(std::fmod(beat, song.barBeats())) < 1.0e-6 : (st % (int) std::lround(song.barBeats() * 4.0) == 0);
+            g.setColour(barLine ? Palette::rollBar : st % 4 == 0 ? Palette::gridBeat : juce::Colours::white.withAlpha(0.07f));
+            g.drawVerticalLine((int) x, (float) grid.getY(), (float) grid.getBottom());
+        }
+        // end of the pattern
+        g.setColour(Palette::dim.withAlpha(0.6f));
+        g.drawVerticalLine((int) stepX(steps), (float) grid.getY(), (float) grid.getBottom());
+
+        // playhead column
+        const double headStep = shownStep >= 0 ? (double) shownStep : -1.0;
+        if (headStep >= 0.0)
+        {
+            // Only the current column is highlighted (no line); stopped, it shows where the position line is.
+            g.setColour((recording ? Palette::recording : accent).withAlpha(recording ? 0.32f : sequencer.isPlaying() ? 0.2f : 0.12f));
+            g.fillRect(stepX(shownStep), (float) grid.getY(), (float) cellW, (float) grid.getHeight());
+        }
+
+        // steps
+        if (c != nullptr)
+        {
+            const double rel = headStep >= 0.0 ? headStep * 0.25 : -1.0;
+            for (const auto& n : c->notes)
+            {
+                if (n.start < -1.0e-9 || n.start >= beatsShown - 1.0e-9)
+                    continue;
+                int row = -1;
+                for (int r = 0; r < totalRows; ++r)
+                {
+                    const auto& rw = rows[(size_t) r];
+                    if (rw.drum ? drumIndex(n.pitch) == drumIndex(rw.pitch) : n.pitch == rw.pitch) { row = r; break; }
+                }
+                if (row < 0)
+                    continue;
+                const float y = (float) grid.getY() + (float) (row * rowH) - scrollY;
+                if (y + rowH < (float) grid.getY() || y > (float) grid.getBottom())
+                    continue;
+                const float x0 = stepX(n.start * 4.0);
+                const float w = juce::jmax((float) cellW - 4.0f, (float) (n.length * 4.0 * cellW) - 4.0f);
+                const bool sounding = rel >= 0.0 && rel >= n.start && rel < n.start + n.length;
+                const auto col = Palette::pitchColour(n.pitch);
+                g.setColour(sounding ? Palette::soundingNote : col.withAlpha(0.35f + 0.65f * n.velocity));
+                const float inset = 2.0f + (1.0f - n.velocity) * 3.0f;   // quieter steps are slimmer
+                g.fillRoundedRectangle(x0 + 2.0f, y + inset, w, (float) rowH - 2.0f * inset, 4.0f);
+                if (hasSel && n.pitch == selPitch && std::abs(n.start - selStart) < 1.0e-6)
+                {
+                    g.setColour(Palette::text);
+                    g.drawRoundedRectangle(x0 + 1.0f, y + 1.0f, w + 2.0f, (float) rowH - 2.0f, 4.0f, 1.5f);   // highlighted step
+                }
+            }
+        }
+    }
+
+    // ---- row labels (drawn over the grid's left edge)
+    {
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(0, toolH + rulerH, labelW, grid.getHeight());
+        g.setColour(Palette::bg);
+        g.fillRect(0, toolH + rulerH, labelW, grid.getHeight());
+        g.setFont(Palette::fs(11.5f));
+        for (int r = 0; r < totalRows; ++r)
+        {
+            const float y = (float) grid.getY() + (float) (r * rowH) - scrollY;
+            if (y + rowH < (float) grid.getY() || y > (float) grid.getBottom())
+                continue;
+            g.setColour(Palette::pitchColour(rows[(size_t) r].pitch));
+            g.fillRoundedRectangle(8.0f, y + 6.0f, 8.0f, (float) rowH - 12.0f, 2.0f);
+            g.setColour(Palette::text);
+            g.drawText(rows[(size_t) r].label, 22, (int) y, labelW - 24, rowH, juce::Justification::centredLeft);
+        }
+        g.setColour(Palette::edge);
+        g.drawVerticalLine(labelW - 1, (float) grid.getY(), (float) grid.getBottom());
+    }
+}
+
+void StepSequencer::mouseDown(const juce::MouseEvent& e)
+{
+    buildRows();
+    const float x = (float) e.x, y = (float) e.y;
+    if (y >= (float) toolH && y < (float) (toolH + rulerH) && x >= (float) labelW)
+    {
+        drag = Drag::seek;   // the ruler sets the position line (drag to scrub)
+        seekFromX(x);
+        return;
+    }
+    if (y < (float) (toolH + rulerH) || y >= (float) (getHeight() - sbH))
+        return;
+
+    const int row = rowAt(y);
+    if (x < (float) labelW)
+    {
+        if (row >= 0)
+            audition(rows[(size_t) row].pitch);   // click a label: hear that pitch / pad
+        return;
+    }
+    const int step = stepAt(x);
+    if (row < 0 || step < 0)
+        return;
+
+    dirtyDuringDrag = false;
+    lastRow = row;
+    lastStep = step;
+    const int hit = findNote(row, step);
+    if (e.mods.isPopupMenu())
+    {
+        // Right-click: a menu for the step under the pointer (it never deletes by itself).
+        drag = Drag::none;
+        if (hit >= 0)
+        {
+            hasSel = true;
+            selPitch = clip()->notes[(size_t) hit].pitch;
+            selStart = clip()->notes[(size_t) hit].start;
+            showNoteMenu(e);
+        }
+        repaint();
+        return;
+    }
+    else if (hit >= 0)
+    {
+        hasSel = true;
+        selPitch = clip()->notes[(size_t) hit].pitch;
+        selStart = clip()->notes[(size_t) hit].start;
+        drag = Drag::move;   // a plain click never deletes a step; dragging moves it (double-click = loudness, right-click = menu)
+        moveIndex = hit;
+        grabOffset = step - (int) std::lround(clip()->notes[(size_t) hit].start * 4.0);
+        audition(rows[(size_t) row].pitch);
+    }
+    else
+    {
+        hasSel = false;
+        addNote(row, step);
+        if (clip() != nullptr)
+            audition(rows[(size_t) row].pitch);
+        drag = Drag::add;
+    }
+    repaint();
+}
+
+void StepSequencer::mouseDrag(const juce::MouseEvent& e)
+{
+    if (drag == Drag::seek)
+    {
+        seekFromX((float) e.x);
+        return;
+    }
+    if (drag == Drag::none || drag == Drag::velocity)
+        return;
+    const int row = rowAt((float) e.y), step = stepAt((float) e.x);
+    if (row < 0 || step < 0 || (row == lastRow && step == lastStep))
+        return;
+    if (drag == Drag::move)
+    {
+        auto* c = clip();
+        if (c == nullptr || moveIndex < 0 || moveIndex >= (int) c->notes.size())
+            return;
+        auto& n = c->notes[(size_t) moveIndex];
+        const int newStep = step - grabOffset;   // the note keeps the spot where it was grabbed
+        const double newStart = newStep * 0.25;
+        if (newStep < 0 || newStart >= contentBeats() - 1.0e-6)
+            return;
+        const int newPitch = rows[(size_t) row].pitch;
+        const double newLength = juce::jmin(n.length, contentBeats() - newStart);
+        for (int i = 0; i < (int) c->notes.size(); ++i)   // never on top of another note of that pitch
+        {
+            const auto& o = c->notes[(size_t) i];
+            const bool same = rows[(size_t) row].drum ? drumIndex(o.pitch) == drumIndex(newPitch) : o.pitch == newPitch;
+            if (i != moveIndex && same && o.start < newStart + newLength - 1.0e-6 && o.start + o.length > newStart + 1.0e-6)
+                return;
+        }
+        n.pitch = newPitch;
+        n.start = newStart;
+        selPitch = n.pitch;
+        selStart = n.start;
+        n.length = newLength;
+        if (row != lastRow)
+            audition(n.pitch);
+        lastRow = row;
+        lastStep = step;
+        dirtyDuringDrag = true;
+        repaint();
+        return;
+    }
+    lastRow = row;
+    lastStep = step;
+    const int hit = findNote(row, step);
+    if (drag == Drag::add && hit < 0)
+        addNote(row, step);
+    else if (drag == Drag::erase && hit >= 0)
+        removeNote(hit);
+    repaint();
+}
+
+void StepSequencer::showNoteMenu(const juce::MouseEvent& e)
+{
+    const int idx = selectedIndex();
+    if (idx < 0)
+        return;
+    const double length = clip()->notes[(size_t) idx].length;
+    juce::PopupMenu m;
+    m.addItem(1, "Delete\tDel");
+    m.addSeparator();
+    m.addItem(2, "Soft");
+    m.addItem(3, "Normal");
+    m.addItem(4, "Loud");
+    m.addSeparator();
+    for (int parts = 2; parts <= 4; ++parts)
+        m.addItem(10 + parts, "Split in " + juce::String(parts) + " parts", length / parts >= 0.124);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(juce::Rectangle<int>(e.getScreenX(), e.getScreenY(), 1, 1)),
+                    [safe = juce::Component::SafePointer<StepSequencer>(this)](int id)
+                    {
+                        if (safe == nullptr || id == 0)
+                            return;
+                        const int i = safe->selectedIndex();
+                        auto* c = safe->clip();
+                        if (i < 0 || c == nullptr)
+                            return;
+                        if (id == 1)
+                        {
+                            safe->deleteSelected();
+                            return;
+                        }
+                        auto& n = c->notes[(size_t) i];
+                        if (id >= 2 && id <= 4)
+                            n.velocity = id == 2 ? 0.45f : id == 3 ? defaultVelocity : 1.0f;
+                        else if (id >= 12 && id <= 14)
+                        {
+                            const int parts = id - 10;
+                            const Note original = n;
+                            const double len = original.length / parts;
+                            n.length = len;
+                            for (int k = 1; k < parts; ++k)
+                            {
+                                Note p = original;
+                                p.start = original.start + k * len;
+                                p.length = len;
+                                c->notes.push_back(p);
+                            }
+                        }
+                        safe->changed();
+                        safe->repaint();
+                    });
+}
+
+void StepSequencer::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    // Double-click a step: cycle its loudness (soft, normal, loud).
+    buildRows();
+    if (e.mods.isPopupMenu() || (float) e.x < (float) labelW)
+        return;
+    const int hit = findNote(rowAt((float) e.y), stepAt((float) e.x));
+    if (hit < 0)
+        return;
+    auto& n = clip()->notes[(size_t) hit];
+    n.velocity = n.velocity < 0.6f ? defaultVelocity : n.velocity < 0.9f ? 1.0f : 0.45f;
+    audition(n.pitch);
+    changed();
+    repaint();
+}
+
+void StepSequencer::mouseUp(const juce::MouseEvent&)
+{
+    if (drag != Drag::none && dirtyDuringDrag)
+        changed();
+    drag = Drag::none;
+    dirtyDuringDrag = false;
+    repaint();
+}
+
+void StepSequencer::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (e.mods.isShiftDown() || std::abs(w.deltaX) > std::abs(w.deltaY))
+    {
+        const double d = std::abs(w.deltaX) > std::abs(w.deltaY) ? w.deltaX : w.deltaY;
+        scrollStep -= d * 12.0;
+        updateScrollBar();
+    }
+    else
+    {
+        scrollY -= w.deltaY * 120.0f;
+    }
+    repaint();
+}

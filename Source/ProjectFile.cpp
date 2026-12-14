@@ -8,6 +8,8 @@ namespace ProjectFile
         auto* root = new juce::DynamicObject();
         root->setProperty("version", 2);
         root->setProperty("bpm", song.bpm);
+        if (song.timeSigNum != 4 || song.timeSigDen != 4)
+            root->setProperty("timeSig", juce::Array<juce::var> { song.timeSigNum, song.timeSigDen });   // omitted for 4/4 so older readers see the same file
         root->setProperty("master", (double) song.masterVolume);
 
         juce::Array<juce::var> tracks;
@@ -29,6 +31,8 @@ namespace ProjectFile
                 auto* c = new juce::DynamicObject();
                 c->setProperty("start", clip.start);
                 c->setProperty("length", clip.length);
+                if (!clip.name.empty())
+                    c->setProperty("name", juce::String(clip.name));
                 if (clip.patternLength > 0.0)
                     c->setProperty("loop", clip.patternLength);
                 c->setProperty("notes", juce::var(notes));
@@ -151,6 +155,15 @@ namespace ProjectFile
         Song s;
         const double bpm = root->getProperty("bpm");
         s.bpm = bpm > 0.0 ? juce::jlimit(40.0, 240.0, bpm) : 120.0;
+        if (auto* ts = root->getProperty("timeSig").getArray(); ts != nullptr && ts->size() == 2)
+        {
+            const int num = (int) (*ts)[0], den = (int) (*ts)[1];
+            if (num >= 1 && num <= 16 && (den == 2 || den == 4 || den == 8 || den == 16))
+            {
+                s.timeSigNum = num;
+                s.timeSigDen = den;
+            }
+        }
         if (root->hasProperty("master"))
             s.masterVolume = juce::jlimit(0.0f, 1.0f, (float) (double) root->getProperty("master"));
 
@@ -269,6 +282,7 @@ namespace ProjectFile
                     {
                         Clip clip;
                         clip.start = juce::jmax(0.0, (double) cv.getProperty("start", 0.0));
+                        clip.name = cv.getProperty("name", "").toString().toStdString();
                         clip.length = juce::jmax(1.0, (double) cv.getProperty("length", 4.0));
                         clip.patternLength = juce::jmax(0.0, (double) cv.getProperty("loop", 0.0));
                         if (auto* notes = cv.getProperty("notes", {}).getArray())

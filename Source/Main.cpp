@@ -22,6 +22,7 @@ public:
             {
                 Palette::setTheme(xml->getIntAttribute("theme", 0));
                 Palette::applyUiScale(juce::jlimit(70, 200, xml->getIntAttribute("uiPercent", 90)));
+                Palette::fontPercent = juce::jlimit(70, 150, xml->getIntAttribute("fontPercent", 100));
             }
         }
         window = std::make_unique<MainWindow>(getApplicationName());

@@ -284,7 +284,7 @@
 <nav>
   <a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
   <a href="#layout">Layout</a><a href="#components">Components</a><a href="#keys">Shortcuts</a>
-  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#pianoroll-split">Piano roll vs timeline</a><a href="#identity">Identity ideas</a><a href="#cakelook">More cake</a><a href="#cakebuttons">Play button</a><a href="#appicon">App icon</a><a href="#schemes">Colour schemes</a>
+  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#pianoroll-split">Piano roll vs timeline</a><a href="#identity">Identity ideas</a><a href="#cakelook">More cake</a><a href="#cakebuttons">Play button</a><a href="#appicon">App icon</a><a href="#btncolours">Button colours</a><a href="#schemes">Colour schemes</a>
 </nav>
 
 <main>
@@ -844,6 +844,52 @@
   </script>
 </section>
 
+<style>
+  .bcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px;margin-top:14px}
+  .bc{background:#2a1d3a;border:1px solid #4a3a60;border-radius:12px;padding:16px}
+  .bc h3{margin:0 0 2px;font-size:16px;color:#fff} .bc .hex{font:12px monospace;color:#bda9d6;margin-bottom:12px}
+  .bc .strip{background:#33263f;border-radius:8px;padding:8px 10px;display:flex;gap:8px;align-items:center;border-top:2px solid var(--c)}
+  .bc .b{padding:7px 16px;border-radius:7px;font:bold 14px sans-serif;border:1px solid #6b5a85;background:#45365a;color:#f3ecff}
+  .bc .b.on{background:var(--c);border-color:var(--c);color:#241a30}
+  .bc .sp{flex:1}
+  .bc .row{display:flex;gap:8px;margin-top:10px}
+  .bc .sm{padding:4px 12px;border-radius:5px;font:12px sans-serif;background:#45365a;color:#f3ecff;border:1px solid #6b5a85}
+  .bc .sm.on{background:var(--c);color:#241a30;border-color:var(--c);font-weight:bold}
+  .bc .why{margin-top:12px;font-size:13px;line-height:1.45;color:#d9cdea}
+</style>
+<section id="btncolours">
+  <h2>Button colours: fourteen cake flavours</h2>
+  <p class="lead">Each of the fourteen flavours shows the bottom strip (active tab, other tab, Mixer) and two small header-style buttons, on the plum background of the app. Pick one for the active / lit state.</p>
+  <div class="bcs" id="bcs"></div>
+  <script>
+  (function(){
+    var f=[
+      ['1 · Strawberry cream','#F2799F','Close to today\'s pink accent, so nothing changes visually. The classic frosting colour.'],
+      ['2 · Blueberry glaze','#8E7CF0','A cool violet that sits naturally in the plum background; calm, but still clearly lit.'],
+      ['3 · Pistachio cream','#9ED9A8','Soft green as a counterweight to all the pink; makes "on" unmistakable at a glance.'],
+      ['4 · Caramel drizzle','#F0B46A','Warm and friendly; matches the amber of the mute button and the sprinkles.'],
+      ['5 · Lemon curd','#F5DE7A','The brightest of the five: very easy to see, echoes the yellow notes in the editor.'],
+      ['6 · Mint frosting','#7EDDC8','A fresh turquoise, like the teal notes in the editor; cool and clean next to the warm plum.'],
+      ['7 · Apricot jam','#FF9B76','A soft coral-orange: warmer than the pink but still gentle, with good contrast on plum.'],
+      ['8 · Lavender icing','#C7A4FF','A light, pale violet; stays close to the app\'s purple world and keeps the look quiet.'],
+      ['9 · Raspberry ripple','#E8559F','A deeper, more saturated pink: stronger than strawberry cream, still the same family.'],
+      ['10 · Grape jelly','#A878F0','Sits between blueberry and lavender: a medium violet with a slightly warmer, fruitier feel.'],
+      ['10a · Wisteria glaze','#9E7FF0','A touch bluer than grape jelly; still a warm, soft violet.'],
+      ['10b · Iris cream','#9387F1','The midpoint between grape jelly and periwinkle: balanced violet-blue.'],
+      ['10c · Bluebell frosting','#888EF1','Almost periwinkle, with just a little violet left in it.'],
+      ['11 · Periwinkle sprinkle','#7E95F2','A bluer take on blueberry glaze; cooler and a little more electric.']
+    ];
+    var h='';
+    f.forEach(function(x){
+      h+='<div class="bc" style="--c:'+x[1]+'"><h3>'+x[0]+'</h3><div class="hex">'+x[1]+'</div>'
+       +'<div class="strip"><span class="b on">Notes</span><span class="b">Steps</span><span class="sp"></span><span class="b on">Mixer</span></div>'
+       +'<div class="row"><span class="sm on">FX 2x</span><span class="sm">ARP</span><span class="sm on">ENV</span><span class="sm">Key: B minor</span></div>'
+       +'<div class="why">'+x[2]+'</div></div>';
+    });
+    document.getElementById('bcs').innerHTML=h;
+  })();
+  </script>
+</section>
 <section id="schemes">
   <h2>Colour schemes</h2>
   <p class="lead">Alternative palettes for the same layout. Only the colours change; the shapes stay flat. The sketches show a track lane with two clips, the playhead and the record dot. The neon arcade palette is shown in the identity ideas above.</p>

@@ -52,7 +52,8 @@ public:
         snapIndex = juce::jlimit(0, 3, i);
         snapButton.setButtonText(juce::String("Snap ") + snapNames[snapIndex]);
     }
-    void evenGaps();          // same gap (the snap grid step) between all notes / chords, in time order
+    void evenGaps();          // asks for a template gap (click between two notes), then calls applyTemplateGap
+    void applyTemplateGap(double gap);   // the same gap between all notes / chords, in time order
     void equalizeLengths();   // give the selected notes (or all) the length of the earliest one
     bool handleKey(const juce::KeyPress&);
 
@@ -96,12 +97,14 @@ private:
     int velocityBarAt(float x) const;                 // note whose velocity bar is at x, or -1
     void setVelocityFromY(float y);
     void rampVelocity(bool crescendo);
+    void splitNotes(int parts);   // parts > 0: that many equal pieces; 0: pieces of one grid step
     int velTarget = -1;
     void transposeBy(int semitones);                 // selected notes (or all)
     void showContextMenu(const juce::MouseEvent& e);
     void addChord(const std::vector<int>& intervals);   // stack notes above every selected note
     void suitableChord();                                // diatonic triad in the key the clip's notes suggest
     void applyTemplateLength(double len, bool ripple);
+    bool pickingGap = false;        // Even gaps is waiting for a click on the template gap
     bool pickingTemplate = false;   // Equal length is waiting for a click on the template note
     void timerCallback() override;
     void clampView();
@@ -124,7 +127,7 @@ private:
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
-    juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" };
+    juce::TextButton snapButton, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, othersButton { "Other tracks" };
     RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back
     void removeNotes(std::vector<int> indices);
     void closeGapsAfter(std::vector<Note> removed);
@@ -145,7 +148,7 @@ private:
     double downBeat = 0.0, anchorStart = 0.0;   // anchorStart: start of the note that was grabbed
     static constexpr double viewPad = 12.0;   // beats you can scroll past either end of the clip (to see the neighbouring clips)
     double snapAbs(double relBeat) const;     // nearest grid line, counted from the song's beat 0 (not from the clip start)
-    int downPitch = 0, lastPitch = -1, auditionPitch = -1;
+    int downPitch = 0, lastPitch = -1, auditionPitch = -1, auditionToken = 0;
     juce::Point<float> rubberStart, rubberEnd;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollComponent)

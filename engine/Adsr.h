@@ -41,6 +41,13 @@ namespace engine
             }
         }
 
+        // Makes a release that is already running finish within `seconds` at the latest (never slower than it was).
+        void capRelease(float seconds)
+        {
+            if (state == State::release && seconds > 0.0f && envelopeVal > releaseRate * (float) (seconds * sampleRate))
+                releaseRate = (float) (envelopeVal / (seconds * sampleRate));
+        }
+
         float getNextSample()
         {
             switch (state)

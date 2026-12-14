@@ -166,7 +166,7 @@ void MainComponent::openProject()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, timeline.trackHeight })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight })
         v << x << ",";
     return v;
 }
@@ -220,6 +220,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("bottomHeight", bottomH);
     xml.setAttribute("theme", Palette::currentTheme);
     xml.setAttribute("uiPercent", Palette::uiPercent);
+    xml.setAttribute("fontPercent", Palette::fontPercent);
     xml.setAttribute("trackHeight", timeline.trackHeight);
     const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");
     file.getParentDirectory().createDirectory();

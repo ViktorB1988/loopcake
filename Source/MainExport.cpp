@@ -20,7 +20,7 @@ bool MainComponent::writeMidiFile(const juce::File& f) const
     // Track 0: tempo and time signature.
     juce::MidiMessageSequence conductor;
     conductor.addEvent(juce::MidiMessage::tempoMetaEvent((int) std::round(60000000.0 / song.bpm)), 0.0);
-    conductor.addEvent(juce::MidiMessage::timeSignatureMetaEvent(4, 4), 0.0);
+    conductor.addEvent(juce::MidiMessage::timeSignatureMetaEvent(song.timeSigNum, song.timeSigDen), 0.0);
     conductor.updateMatchedPairs();
     file.addTrack(conductor);
 

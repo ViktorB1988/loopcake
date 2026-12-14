@@ -3,6 +3,8 @@
 #include "MainCommon.h"
 #include "../engine/SongEdit.h"
 
+namespace { constexpr int trackHeightPercents[] = { 70, 85, 100, 125, 150, 200 }; }   // track height presets, in % of the default
+
 juce::StringArray MainComponent::AppMenu::getMenuBarNames()
 {
     return { "File", "Edit", "Track", "Transport", "View" };
@@ -68,7 +70,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(25, "Open plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
             m.addItem(23, "Next track\tTab");
             m.addSeparator();
-            m.addItem(70, "Chord mode (one key plays a chord)\tH", true, o.chordMode.load());
+            m.addItem(70, "Chord mode (one key plays a chord)", true, o.chordMode.load());
             {
                 juce::PopupMenu keys;
                 for (int mode = 0; mode < 2; ++mode)
@@ -108,6 +110,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             break;
         case 4:
             m.addItem(42, "Mixer\tX", true, o.mixerOpen);
+            m.addItem(46, "Step sequencer\tG", true, o.stepsOpen);
             m.addSeparator();
             m.addItem(43, "Zoom in\t+", true, false);
             m.addItem(44, "Zoom out\t-", true, false);
@@ -123,11 +126,13 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                 for (int k = 0; k < (int) std::size(Palette::uiPercents); ++k)
                     sizes.addItem(160 + k, juce::String(Palette::uiPercents[k]) + " %", true, Palette::uiPercent == Palette::uiPercents[k]);
                 m.addSubMenu("Interface size", sizes);
+                juce::PopupMenu fonts;
+                for (int k = 0; k < (int) std::size(Palette::fontPercents); ++k)   // all text, in proportion: 100 % = as designed
+                    fonts.addItem(180 + k, juce::String(Palette::fontPercents[k]) + " %", true, Palette::fontPercent == Palette::fontPercents[k]);
+                m.addSubMenu("Font size", fonts);
                 juce::PopupMenu heights;
-                static const char* heightNames[] = { "Small", "Medium", "Large" };
-                static const int heightValues[] = { 48, 64, 92 };
-                for (int k = 0; k < 3; ++k)
-                    heights.addItem(170 + k, heightNames[k], true, o.timeline.trackHeight == heightValues[k]);
+                for (int k = 0; k < (int) std::size(trackHeightPercents); ++k)   // 100 % = the default height (64 px)
+                    heights.addItem(170 + k, juce::String(trackHeightPercents[k]) + " %", true, o.timeline.trackHeight == (int) std::lround(64.0 * trackHeightPercents[k] / 100.0));
                 m.addSubMenu("Track height", heights);
             }
             break;
@@ -146,10 +151,18 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         o.grabKeyboardFocus();
         return;
     }
-    if (id >= 170 && id < 173)
+    if (id >= 170 && id < 170 + (int) std::size(trackHeightPercents))
     {
-        static const int heightValues[] = { 48, 64, 92 };
-        o.timeline.setTrackHeight(heightValues[id - 170]);
+        o.timeline.setTrackHeight((int) std::lround(64.0 * trackHeightPercents[id - 170] / 100.0));
+        return;
+    }
+    if (id >= 180 && id < 180 + (int) std::size(Palette::fontPercents))
+    {
+        Palette::fontPercent = Palette::fontPercents[id - 180];
+        o.resized();
+        o.timeline.repaint();   // (its cached picture is redrawn)
+        o.repaint();
+        o.saveSettingsIfChanged();
         return;
     }
     if (id >= 160 && id < 160 + (int) std::size(Palette::uiPercents))
@@ -223,6 +236,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 60: case 61: case 62: case 63: o.quantizeIndex = id - 60; o.quantizeRec = true; o.updateQuantizeButton(); break;
         case 70: o.toggleChordMode(); break;
         case 42: o.toggleMixer(); break;
+        case 46: if (o.stepsOpen) o.closeSteps(); else o.openSteps(); break;
         case 43: o.timeline.zoomBy(1.25); break;
         case 44: o.timeline.zoomBy(0.8); break;
         case 45: o.timeline.zoomBy(0.0); break;

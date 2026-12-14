@@ -125,7 +125,7 @@ private:
                 g.fillEllipse(p.x - 5.0f, p.y - 5.0f, 10.0f, 10.0f);
 
             g.setColour(Palette::dim);
-            g.setFont(10.0f);
+            g.setFont(Palette::fs(10.0f));
             const char* names[4] = { "A", "D", "S", "R" };
             for (int i = 0; i < 4; ++i)
                 g.drawText(names[i], (int) (b.getX() + segW() * i) + 3, (int) b.getBottom() - 14, 12, 12, juce::Justification::left);

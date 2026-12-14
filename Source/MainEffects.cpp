@@ -37,8 +37,8 @@ void MainComponent::layoutEffectsPopup()
         return;
     }
     const int cards = juce::jmin((int) song.tracks[(size_t) fxPanel.track].effects.size() + 1, maxEffects);
-    const int w = juce::jmin(getWidth() - 16, 20 + cards * 226 + (cards - 1) * 8);
-    const int h = 200;
+    const int w = juce::jmin(getWidth() - 16, 16 + (cards - 1) * 208 + (cards <= (int) song.tracks[(size_t) fxPanel.track].effects.size() ? 190 : 190));
+    const int h = EffectsPanel::panelH;
     const auto a = timeline.getPosition() + timeline.effectAnchor(fxPanel.track);
     fxPanel.setBounds(juce::jlimit(8, juce::jmax(8, getWidth() - w - 8), a.x + 44 - w),
                       juce::jlimit(0, juce::jmax(0, getHeight() - h), a.y), w, h);
@@ -49,8 +49,11 @@ void MainComponent::toggleMixer()
     mixerOpen = !mixerOpen;
     if (mixerOpen)
     {
-        pianoRollOpen = false;
+        // The mixer and the notes / steps panel are never open together.
+        stopStepRecording();
+        pianoRollOpen = stepsOpen = false;
         pianoRoll.setVisible(false);
+        stepSeq.setVisible(false);
         fxOpen = false;
         fxPanel.setVisible(false);
     }
@@ -58,7 +61,7 @@ void MainComponent::toggleMixer()
     resized();
 }
 
-void MainComponent::openEffectPicker(int t, bool belowHeader)
+void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel)
 {
     if (t < 0 || t >= (int) song.tracks.size() || (int) song.tracks[(size_t) t].effects.size() >= maxEffects)
         return;
@@ -74,6 +77,7 @@ void MainComponent::openEffectPicker(int t, bool belowHeader)
         items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
                           vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k });
 
+    picker.setSize(210, picker.getHeight());   // only five short entries: no need for the wide instrument list
     // The effects strip sits at the bottom, so the list opens upwards from its top edge.
     if (belowHeader)
     {
@@ -83,15 +87,20 @@ void MainComponent::openEffectPicker(int t, bool belowHeader)
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
     }
     else
-        picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), fxPanel.getX() + 12),
+        picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), fxPanel.getX() + 8 + (int) song.tracks[(size_t) t].effects.size() * 208),   // under the "+ Add effect" card
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), fxPanel.getBottom() + 2));
     picker.onHighlight = nullptr;
-    picker.open(std::move(items), -1, [this, t, vsts](int id)
+    picker.open(std::move(items), -1, [this, t, vsts, thenShowPanel](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())
                         addVstEffect(t, vsts[(size_t) (id - 100)]);
                     else
                         addEffect(t, (EffectType) id);
+                    if (thenShowPanel)
+                        showEffectsPopup(t);
+                    // The click that picked the effect also reaches the main window: it must not close the effects panel.
+                    fxJustOpened = true;
+                    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->fxJustOpened = false; });
                 }, "Type to search effects...");
     pickerJustOpened = true;
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
@@ -112,6 +121,7 @@ void MainComponent::addEffect(int t, EffectType type)
     fx.push_back(slot);
     recordEdit();
     syncEffects();
+    fxPanel.flashSlot((int) fx.size() - 1);
     fxPanel.repaint();
 }
 
@@ -246,6 +256,7 @@ void MainComponent::addVstEffect(int t, const juce::PluginDescription& d)
     slot.vstId = PluginHost::identifierOf(d).toStdString();
     slot.vstName = d.name.toStdString();
     song.tracks[(size_t) t].effects.push_back(slot);
+    fxPanel.flashSlot((int) song.tracks[(size_t) t].effects.size() - 1);
     syncEffects();
     recordEdit();
     fxPanel.repaint();

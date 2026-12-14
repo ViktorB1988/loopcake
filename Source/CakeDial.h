@@ -31,7 +31,7 @@ public:
             int owner = -1;
             for (int t = 0; t < (int) song.tracks.size() && owner < 0; ++t)
                 for (auto& clip : song.tracks[(size_t) t].clips)
-                    if (clip.start < (b + 1) * 4.0 && clip.start + clip.length > b * 4.0) { owner = t; break; }
+                    if (clip.start < (b + 1) * song.barBeats() && clip.start + clip.length > b * song.barBeats()) { owner = t; break; }
 
             juce::Path slice;
             const float a0 = sweep * (float) b + gap, a1 = sweep * (float) (b + 1) - gap;
@@ -42,7 +42,7 @@ public:
 
         // playhead
         const double beat = juce::jmax(0.0, sequencer.getPositionBeats());
-        const float angle = (float) std::fmod(beat / 4.0 / bars, 1.0) * juce::MathConstants<float>::twoPi;
+        const float angle = (float) std::fmod(beat / song.barBeats() / bars, 1.0) * juce::MathConstants<float>::twoPi;
         g.setColour(sequencer.isRecording() ? Palette::alert : Palette::playhead);
         g.drawLine(c.x + std::sin(angle) * radius * 0.30f, c.y - std::cos(angle) * radius * 0.30f,
                    c.x + std::sin(angle) * radius * 1.02f, c.y - std::cos(angle) * radius * 1.02f, 2.0f);
@@ -56,7 +56,7 @@ public:
             angle += juce::MathConstants<float>::twoPi;
         const int bar = (int) (angle / juce::MathConstants<float>::twoPi * (float) barCount());
         if (onSeek)
-            onSeek(bar * 4.0);
+            onSeek(bar * song.barBeats());
     }
 
 private:
@@ -66,7 +66,7 @@ private:
         for (auto& t : song.tracks)
             for (auto& c : t.clips)
                 end = juce::jmax(end, c.start + c.length);
-        return juce::jlimit(4, 32, (int) std::ceil(end / 4.0 - 1.0e-9));
+        return juce::jlimit(4, 32, (int) std::ceil(end / song.barBeats() - 1.0e-9));
     }
 
     const Song& song;
