@@ -418,6 +418,7 @@ void MainComponent::moveTrack(int from, int to)
         arr[to] = keep;
     };
     follow(soloed);
+    follow(soloedLanes);
     follow(timeline.soloed);
     follow(mixer.soloed);
     follow(panelPref);

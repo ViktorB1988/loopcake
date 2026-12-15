@@ -35,6 +35,8 @@ namespace ProjectFile
                     c->setProperty("name", juce::String(clip.name));
                 if (clip.patternLength > 0.0)
                     c->setProperty("loop", clip.patternLength);
+                if (clip.muted)
+                    c->setProperty("muted", true);
                 if (clip.lane > 0)
                     c->setProperty("lane", clip.lane);   // optional: the take lane (older files and the web port work it out from the overlaps)
                 c->setProperty("notes", juce::var(notes));
@@ -305,6 +307,7 @@ namespace ProjectFile
                         clip.length = juce::jmax(1.0, (double) cv.getProperty("length", 4.0));
                         clip.patternLength = juce::jmax(0.0, (double) cv.getProperty("loop", 0.0));
                         clip.lane = juce::jlimit(0, 64, (int) cv.getProperty("lane", 0));
+                        clip.muted = (bool) cv.getProperty("muted", false);
                         if (auto* notes = cv.getProperty("notes", {}).getArray())
                             for (auto& nv : *notes)
                                 if (auto* a = nv.getArray(); a != nullptr && a->size() >= 4)

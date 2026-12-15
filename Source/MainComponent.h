@@ -70,7 +70,7 @@ private:
     void timerCallback() override;
     void rescanInputs();
 
-    void publishSong(const juce::String& coalesceKey = {});
+    void publishSong(const juce::String& coalesceKey = {}, bool keepVoices = false);
     void recordEdit(const juce::String& coalesceKey = {});   // push an undo step (merged while dragging)
     juce::String lastEditKey;
     juce::uint32 lastEditMs = 0;
@@ -93,6 +93,9 @@ private:
     bool recLongFired = false;
     void stopAll();
     void finalizeRecording();
+    void toggleMuteSelectedClips();
+    void commitLoopPasses();
+    std::vector<Note> recordedPassNotes(int pass);
     std::vector<Note> collectRecordedNotes(double endBeat) const;
     void seek(double beat);
     void deleteSelectedClip();
@@ -307,6 +310,7 @@ private:
     void updateChordScale();
     void toggleChordMode();
     bool trackActive = true;                     // false: no track is highlighted (all play, no recording)
+    unsigned soloedLanes[maxTracks] = {};        // take lanes soloed by a long press (not saved): bit n = lane n
     bool soloed[maxTracks] = {};                 // tracks the user soloed with the S buttons (not saved); only these play
     size_t soloTrackCount = 0;                   // track count when the solos were set (indices shift when it changes)
     void setTrackSolo(int t, bool on);
@@ -352,6 +356,7 @@ private:
     bool loopEnabled = false;                          // loop playback (and loop recording: every pass becomes a take)
     bool recLooping = false;                           // the running / last recording was a loop recording ...
     double recLoopLo = 0.0, recLoopHi = 0.0;           // ... over this range
+    int recCommittedPasses = 0;                        // loop passes already turned into take clips while recording
     int recPasses = 0;                                 // loop wraps during that recording
     bool finalizePending = false;
     double finalizeAtMs = 0.0;

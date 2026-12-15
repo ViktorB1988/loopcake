@@ -199,7 +199,9 @@ void TimelineComponent::tickPlayhead()
     if (headerDownT >= 0 && !headerDragging && !headerLongFired && !holdCancelled && juce::Time::getMillisecondCounter() - headerDownMs >= 500)
     {
         headerLongFired = true;
-        if (headerDownT < numTracks() && onSetSolo)
+        if (headerDownT < numTracks() && downOnEmpty && laneCount(headerDownT) > 1 && headerDownLane >= 0 && onSetLaneSolo)
+            onSetLaneSolo(headerDownT, headerDownLane, ((soloedLanes[headerDownT] >> headerDownLane) & 1u) == 0);   // a lane of a multi-lane track
+        else if (headerDownT < numTracks() && onSetSolo)
             onSetSolo(headerDownT, !soloed[headerDownT]);
         repaint();
     }
@@ -481,7 +483,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                     continue;   // outside the part being redrawn
                 const bool selected = isSelected(t, i);
                 const bool beingMoved = dragMoving && t == dragTrack && i == dragClip;
-                const ClipStyle style(selected, song.tracks[(size_t) t].mute, lit(t), beingMoved);
+                const ClipStyle style(selected, song.tracks[(size_t) t].mute || clip.muted, lit(t), beingMoved);
 
                 const auto tc = Palette::trackColour(song.tracks[(size_t) t].colour);
                 g.setColour(tc.withAlpha(style.fill));
@@ -717,6 +719,19 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                                        : "T adds a track   -   I changes the instrument   -   R records on the armed track",
                    headerW, bottom + 10, w - headerW, 20, juce::Justification::centred);
     }
+
+    // Soloed take lanes carry a small S at their left edge.
+    for (int t = 0; t < n && t < maxTracks; ++t)
+        for (int l = 0; l < laneCount(t) && l < 32; ++l)
+            if (((soloedLanes[t] >> l) & 1u) != 0 && !isCollapsed(t))
+            {
+                const juce::Rectangle<float> sb((float) headerW + 4.0f, (float) clipTop(t, l) + 18.0f, 16.0f, 14.0f);
+                g.setColour(accent);
+                g.fillRoundedRectangle(sb, 3.0f);
+                g.setColour(bg);
+                g.setFont(Palette::fs(11.0f));
+                g.drawText("S", sb.toNearestInt(), juce::Justification::centred);
+            }
 
     // Track headers
     g.setColour(bg);
@@ -1604,6 +1619,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             headerLongFired = false;
             holdCancelled = false;
             downOnEmpty = true;
+            headerDownLane = laneAtY(t, e.y);
             emptyPrevClip = prevClip;
             headerDropIdx = t;
             headerDownMs = juce::Time::getMillisecondCounter();
@@ -1780,6 +1796,9 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         if (dragTrack < numTracks() && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
         {
             const auto& dragged = song.tracks[(size_t) dragTrack].clips[(size_t) dragClip];
+            // Alt: a clip that fits into a bar snaps to the start of the nearest bar (its rhythm slot).
+            if (e.mods.isAltDown() && dragged.length <= song.barBeats() + 1.0e-9)
+                ghostStart = juce::jmax(0.0, std::round(ghostStart / song.barBeats()) * song.barBeats());
             const double wanted = ghostStart;
             const int ignore = ghostTrack == dragTrack ? dragClip : -1;
             ghostStart = freeClipStart(song.tracks[(size_t) ghostTrack].clips, wanted, dragged.length, ignore, false, ghostLane);   // never on top of a clip of the same lane

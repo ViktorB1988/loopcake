@@ -22,12 +22,12 @@ void MainComponent::recordEdit(const juce::String& coalesceKey)
     ++editSerial;
 }
 
-void MainComponent::publishSong(const juce::String& coalesceKey)
+void MainComponent::publishSong(const juce::String& coalesceKey, bool keepVoices)
 {
     for (auto& tr : song.tracks)
         tidyTakes(tr);   // lanes follow the overlaps
     recordEdit(coalesceKey);
-    sequencer.setSong(std::make_shared<const Song>(song));
+    sequencer.setSong(std::make_shared<const Song>(song), keepVoices);
 }
 
 void MainComponent::resetHistory()

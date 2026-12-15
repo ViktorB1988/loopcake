@@ -225,6 +225,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 15: o.deleteSelectedClip(); break;
         case 190: o.keepOnlySelectedTake(); break;
         case 191: o.combineSelectedClips(); break;
+        case 193: o.toggleMuteSelectedClips(); break;
         case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
         case 151: o.repeatSectionAtPlayhead(1); break;
         case 152: o.repeatSectionAtPlayhead(2); break;

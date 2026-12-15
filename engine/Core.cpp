@@ -32,14 +32,15 @@ void Core::trackKey(const MidiEvent& e)
         held[(e.note() & 127) >> 6].fetch_and(~(1ull << (e.note() & 63)));
 }
 
-void Core::setSong(std::shared_ptr<const Song> s)
+void Core::setSong(std::shared_ptr<const Song> s, bool keepVoices)
 {
     bpm = s->bpm;
     {
         SpinLock::Scoped sl(songLock);
         song = std::move(s);
     }
-    songChanged = true;
+    if (!keepVoices)
+        songChanged = true;
 }
 
 void Core::applyTrackSettings(const Song& src)
@@ -294,6 +295,7 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
     const bool jumpedNow = jumped.exchange(false);   // the position was moved: notes that sound at the new position must start
 
     const bool panic = releaseAll.exchange(false);
+    const unsigned releaseMask = releaseTracks.exchange(0);
     bool vstOff = false;   // hosted plugins get all-notes-off when a stop begins and again when it ends
     if (wasPlaying && !isPlaying && !stopFade.active())
     {
@@ -312,6 +314,15 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         for (auto& p : pianos) p.allNotesOff();
         for (auto& tn : tones) tn.allNotesOff();
     }
+    else if (releaseMask != 0)
+        for (int t = 0; t < maxTracks; ++t)
+            if ((releaseMask >> t) & 1u)
+            {
+                synths[t].allNotesOff();
+                drums[t].allNotesOff();
+                pianos[t].allNotesOff();
+                tones[t].allNotesOff();
+            }
     wasPlaying = isPlaying;
 
     std::shared_ptr<const Song> s;
@@ -347,7 +358,10 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             SpinLock::Scoped sl(soloLock);
             solo = soloSet;
         }
-        const PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording, soloMaskBits.load() };   // highlighted clips / track play alone
+        unsigned laneMasks[maxTracks];
+        bool laneAny = false;
+        for (int t = 0; t < maxTracks; ++t) { laneMasks[t] = soloLaneBits[t].load(); laneAny = laneAny || laneMasks[t] != 0; }
+        const PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording, soloMaskBits.load(), laneMasks, laneAny };   // highlighted clips / track play alone
 
         // Song playback: note-offs first so that back-to-back notes retrigger cleanly.
         const bool silentTake = songSilent.load() && isRecording;

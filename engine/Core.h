@@ -60,7 +60,7 @@ namespace engine
         std::atomic<float> masterVolume { 1.0f };
         float takeMasterPeak() { return masterPeak.exchange(0.0f); }
 
-        void setSong(std::shared_ptr<const Song> s);
+        void setSong(std::shared_ptr<const Song> s, bool keepVoices = false);
         // Applies the song's per-track settings (levels, pan, mute, tone, envelope, instrument, master volume and the built-in
         // insert effects) as the desktop's syncEngines does. Hosted plugins (VST) are not touched.
         void applySettings(const Song& s);        // = applyTrackSettings + applyEffects
@@ -73,16 +73,26 @@ namespace engine
         void setInstrument(int track, Instrument i)
         {
             if (instrument[track].exchange((int) i) != (int) i)
-                releaseAll = true;
+                releaseTracks |= 1u << track;   // only this track's sounding notes are released (the others keep playing)
         }
         void setArmedTrack(int t)   // -1: no active track, live notes go nowhere
         {
             t = std::max(-1, std::min(maxTracks - 1, t));
-            if (armedTrack.exchange(t) != t)
-                releaseAll = true;   // keys still down belong to the old track; don't leave them hanging
+            const int old = armedTrack.exchange(t);
+            if (old != t)
+                if (old >= 0)
+                    releaseTracks |= 1u << old;   // keys still down belong to the old track; don't leave them hanging
         }
         void requestRelease() { releaseAll = true; }
+        std::atomic<unsigned> releaseTracks { 0 };   // bit n: release the sounding notes of track n only
 
+        void setSoloLanes(const unsigned* masks)   // per track: bit n = take lane n is soloed (like soloed tracks)
+        {
+            bool changed = false;
+            for (int t = 0; t < maxTracks; ++t)
+                changed = (soloLaneBits[t].exchange(masks[t]) != masks[t]) || changed;
+            if (changed) jumped = true;
+        }
         void setSoloMask(unsigned m) { if (soloMaskBits.exchange(m) != m) jumped = true; }   // (a change restarts what sounds, so no note-off is lost)   // bit n: track n is soloed (0 = none); only those tracks play
         void setSongSilent(bool b) { songSilent = b; }   // recording only: the song itself is not played (only the metronome and live notes)
         void setSoloTrack(int t)   { soloTrackIdx = t; }   // >= 0: only this track plays (not while recording); -1: all
@@ -166,6 +176,7 @@ namespace engine
         std::atomic<int> soloTrackIdx { -1 };
         std::atomic<bool> songSilent { false };
         std::atomic<unsigned> soloMaskBits { 0 };
+        std::atomic<unsigned> soloLaneBits[maxTracks] = {};
         SpinLock soloLock;
         std::shared_ptr<const std::vector<std::pair<int, int>>> soloSet;
     };

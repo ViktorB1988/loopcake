@@ -37,6 +37,22 @@ void MainComponent::combineSelectedClips()
         pianoRoll.setClip(r.track, r.clip);
 }
 
+void MainComponent::toggleMuteSelectedClips()
+{
+    const auto sel = timeline.allSelected();
+    if (tracksLocked() || sel.empty())
+        return;
+    bool allMuted = true;
+    for (const auto& [t, i] : sel)
+        if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].muted)
+            allMuted = false;
+    for (const auto& [t, i] : sel)
+        if (SongEdit::validClip(song, t, i))
+            song.tracks[(size_t) t].clips[(size_t) i].muted = !allMuted;
+    publishSong();
+    timeline.repaint();
+}
+
 void MainComponent::showClipMenu()
 {
     const auto sel = timeline.allSelected();
@@ -46,9 +62,32 @@ void MainComponent::showClipMenu()
     m.addItem(191, "Combine into one clip", SongEdit::canCombine(song, sel));
     m.addSeparator();
     m.addItem(12, "Edit notes");
+    {
+        bool allMuted = true;
+        for (const auto& [t, i] : sel)
+            if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].muted)
+                allMuted = false;
+        m.addItem(193, allMuted ? "Unmute" : "Mute", true, allMuted);
+    }
     m.addItem(13, "Duplicate");
     m.addItem(14, "Split at playhead");
     m.addItem(19, "Loop clip", true, sel.size() == 1 && SongEdit::validClip(song, sel[0].first, sel[0].second) && song.tracks[(size_t) sel[0].first].clips[(size_t) sel[0].second].patternLength > 0.0);
+    {
+        // Octave shifts of the highlighted clips; only offered when every note still fits into the MIDI range.
+        int lo = 127, hi = 0;
+        bool melodic = false;
+        for (const auto& [t, i] : sel)
+            if (SongEdit::validClip(song, t, i) && song.tracks[(size_t) t].instrument != Instrument::drums)
+            {
+                melodic = true;
+                for (const auto& n : song.tracks[(size_t) t].clips[(size_t) i].notes) { lo = juce::jmin(lo, n.pitch); hi = juce::jmax(hi, n.pitch); }
+            }
+        juce::PopupMenu oct;
+        for (int o : { 2, 1, -1, -2 })
+            oct.addItem(1000 + o + 2, juce::String(o > 0 ? "Up " : "Down ") + juce::String(std::abs(o)) + (std::abs(o) == 1 ? " octave" : " octaves"),
+                        melodic && hi >= lo && lo + o * 12 >= 0 && hi + o * 12 <= 127);
+        m.addSubMenu("Transpose octave", oct, melodic && hi >= lo);
+    }
     m.addSeparator();
     m.addItem(17, "Copy");
     m.addItem(16, "Cut");
@@ -56,9 +95,23 @@ void MainComponent::showClipMenu()
     m.addSeparator();
     m.addItem(190, "Keep only this take (delete the other takes)", hasOtherTakes());
     m.addItem(15, "Delete");
-    m.showMenuAsync(juce::PopupMenu::Options(), [this](int id)
+    m.showMenuAsync(juce::PopupMenu::Options(), [this, sel](int id)
     {
-        if (id != 0)
+        if (id >= 1000)
+        {
+            if (tracksLocked())
+                return;
+            const int semis = (id - 1002) * 12;
+            for (const auto& [t, i] : sel)
+                if (SongEdit::validClip(song, t, i) && song.tracks[(size_t) t].instrument != Instrument::drums)
+                    for (auto& n : song.tracks[(size_t) t].clips[(size_t) i].notes)
+                        n.pitch = juce::jlimit(0, 127, n.pitch + semis);
+            publishSong();
+            if (pianoRollOpen)
+                pianoRoll.reload();
+            timeline.repaint();
+        }
+        else if (id != 0)
             appMenu.menuItemSelected(id, 0);
     });
 }
@@ -131,7 +184,10 @@ void MainComponent::pasteClip()
     if (clipboardGroup.size() > 1)
     {
         // Several clips: they keep their distances, tracks and lanes; they land at the position line, or right behind clips in the way.
-        const auto placed = SongEdit::pasteClips(song, clipboardGroup, sequencer.getPositionBeats());
+        double groupEnd = 0.0;
+        for (const auto& g : clipboardGroup)
+            groupEnd = juce::jmax(groupEnd, g.second.start + g.second.length);
+        const auto placed = SongEdit::pasteClips(song, clipboardGroup, groupEnd);   // right behind the copied clips
         if (placed.empty())
             return;
         publishSong();   // (lane tidying keeps the clip numbers)
@@ -141,8 +197,10 @@ void MainComponent::pasteClip()
         timeline.repaint();
         return;
     }
-    const auto r = SongEdit::pasteClip(song, clipboardClip, armedTrack, sequencer.getPositionBeats(),
-                                     armedTrack == clipboardTrack ? clipboardClip.lane : 0);   // at the position line, on the active track (same lane as the copy)
+    // Right behind the copied clip, on its own track and lane (whichever track is highlighted).
+    const int target = SongEdit::validTrack(song, clipboardTrack) ? clipboardTrack : armedTrack;
+    const auto r = SongEdit::pasteClip(song, clipboardClip, target, clipboardClip.start + clipboardClip.length,
+                                     target == clipboardTrack ? clipboardClip.lane : 0);
     if (!r)
         return;
     timeline.selectedClipTrack = r.track;

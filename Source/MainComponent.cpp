@@ -258,6 +258,7 @@ MainComponent::MainComponent()
             closePianoRoll();   // the open clip may be on that lane
         if (!SongEdit::deleteLane(song, t, lane))
             return;
+        if (t < maxTracks) soloedLanes[t] = 0;   // lane numbers shift
         timeline.selectedClip = -1;
         timeline.extraSel.clear();
         publishSong();
@@ -458,6 +459,14 @@ MainComponent::MainComponent()
     timeline.onSetMaster = mixer.onSetMaster;
     mixer.onSetMute = timeline.onSetMute;
     timeline.onSetSolo = [this](int t, bool on) { setTrackSolo(t, on); };
+    timeline.onSetLaneSolo = [this](int t, int lane, bool on)
+    {
+        if (t < 0 || t >= (int) song.tracks.size() || t >= maxTracks || lane < 0 || lane >= 32)
+            return;
+        if (on) soloedLanes[t] |= 1u << lane; else soloedLanes[t] &= ~(1u << lane);
+        timeline.soloedLanes[t] = soloedLanes[t];
+        timeline.repaint();
+    };
     mixer.onSetSolo = timeline.onSetSolo;
     mixer.onSelectTrack = [this](int t) { setArmedTrack(t); };
     mixer.onOpenEffects = [this](int t)
@@ -758,14 +767,17 @@ void MainComponent::timerCallback()
     {
         soloTrackCount = song.tracks.size();
         std::fill(std::begin(soloed), std::end(soloed), false);
+        std::fill(std::begin(soloedLanes), std::end(soloedLanes), 0u);
     }
     unsigned soloMask = 0;
     for (int t = 0; t < maxTracks; ++t)
     {
         if (soloed[t]) soloMask |= 1u << t;
         timeline.soloed[t] = mixer.soloed[t] = soloed[t];
+        timeline.soloedLanes[t] = soloedLanes[t];
     }
     sequencer.setSoloMask(soloMask);
+    sequencer.setSoloLanes(soloedLanes);
     sequencer.setSoloTrack(-1);   // highlighting a track or opening the piano roll never isolates it: only S buttons and highlighted clips do
 
     // Which clips are highlighted does not change what is played (the position line decides); it only sets the range the Loop button repeats.
@@ -849,6 +861,8 @@ void MainComponent::timerCallback()
         finalizeRecording();
 
     const bool playing = sequencer.isPlaying(), recording = sequencer.isRecording();
+    if (recording && recLooping)
+        commitLoopPasses();
         playButton.setToggleState(playing && !recording, juce::dontSendNotification);
     recButton.setToggleState(recording || stepRecording.load(), juce::dontSendNotification);
     if (recButton.getToggleState())
@@ -870,7 +884,7 @@ void MainComponent::timerCallback()
                               juce::dontSendNotification);
 
     // Show the take as it is being played (notes still held grow up to the playhead).
-    timeline.countdown = (recording && beat < recStartBeat) ? juce::jlimit(1, 3, (int) std::ceil(recStartBeat - beat - 1.0e-9)) : 0;
+    timeline.countdown = (recording && !recLooping && beat < recStartBeat) ? juce::jlimit(1, 3, (int) std::ceil(recStartBeat - beat - 1.0e-9)) : 0;
     // After stopping, the take stays visible until it has been turned into a clip (no flicker in between).
     timeline.showLive = recording || finalizePending;
     if (recording || finalizePending)

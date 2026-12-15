@@ -9,10 +9,10 @@ double MainComponent::playbackEnd() const
     double end = -1.0;
     bool anySolo = false;
     for (int t = 0; t < (int) song.tracks.size() && t < maxTracks; ++t)
-        anySolo = anySolo || soloed[t];
+        anySolo = anySolo || soloed[t] || soloedLanes[t] != 0;
     {
         for (int ti = 0; ti < (int) song.tracks.size(); ++ti)
-            if (!song.tracks[(size_t) ti].mute && (!anySolo || soloed[ti]))
+            if (!song.tracks[(size_t) ti].mute && (!anySolo || soloed[ti] || soloedLanes[ti] != 0))
                 for (const auto& c : song.tracks[(size_t) ti].clips)
                     end = juce::jmax(end, c.start + c.length);
     }
@@ -304,6 +304,7 @@ void MainComponent::startRecording(bool silent)
     recTrack = armedTrack;
     recLooping = false;
     recPasses = 0;
+    recCommittedPasses = 0;
     {
         double lo = 0.0, hi = 0.0;
         if (loopEnabled && loopRange(lo, hi))
@@ -322,7 +323,7 @@ void MainComponent::startRecording(bool silent)
     for (int p = 0; p < 128; ++p)
         if (sequencer.isNoteHeld(p))
             heldAtRecStart.emplace_back(p, sequencer.lastVelocity(p) > 0.0f ? sequencer.lastVelocity(p) : 0.8f);
-    if (countIn && !sequencer.isPlaying())
+    if (countIn && !recLooping && !sequencer.isPlaying())   // no count-in when recording over a loop
     {
         sequencer.setCountInEnd(recStartBeat);                     // three clicks, then recording
         sequencer.setPositionBeats(recStartBeat - countInBeats);
@@ -420,13 +421,19 @@ void MainComponent::finalizeRecording()
         }
     }
 
+    bool hadFresh = false;
+    for (auto& tr : song.tracks)
+        for (auto& c : tr.clips)
+            if (c.fresh) { c.fresh = false; hadFresh = true; }
+
     if (!notes.empty() && recLooping)
     {
         // Loop recording: every pass over the loop becomes its own take (a clip on its own lane).
         auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
         const auto passes = splitIntoPasses(notes, recLoopLo, recLength, recPasses);
-        for (const auto& pass : passes)
+        for (size_t pi = (size_t) recCommittedPasses; pi < passes.size(); ++pi)
         {
+            const auto& pass = passes[pi];
             if (pass.empty())
                 continue;
             Clip clip;
@@ -439,6 +446,8 @@ void MainComponent::finalizeRecording()
         }
         publishSong();
     }
+    else if (hadFresh)
+        publishSong();
     else if (!notes.empty())
     {
         auto& recClips = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)].clips;
@@ -463,6 +472,49 @@ void MainComponent::finalizeRecording()
     }
 
     // The position line stays where recording ended.
+}
+
+// Notes of one finished (or running) loop pass, folded into the loop and quantized like the final take.
+std::vector<Note> MainComponent::recordedPassNotes(int pass)
+{
+    const double length = recLoopHi - recLoopLo;
+    auto notes = collectRecordedNotes(recLoopLo + (pass + 1) * length);
+    if (quantizeRec)
+    {
+        static const double grids[] = { 1.0, 0.5, 0.25, 0.125 };
+        const double g = grids[quantizeIndex];
+        for (auto& n : notes)
+        {
+            n.start = juce::jmax(0.0, std::round(n.start / g) * g);
+            n.length = juce::jmax(g, std::round(n.length / g) * g);
+        }
+    }
+    return splitIntoPasses(notes, recLoopLo, length, pass)[(size_t) pass];
+}
+
+// While a loop recording runs, every finished pass appears at once as its own take clip (silent until recording stops).
+void MainComponent::commitLoopPasses()
+{
+    const int done = sequencer.getLoopPasses();
+    if (recCommittedPasses >= done)
+        return;
+    auto& tr = song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)];
+    const double length = recLoopHi - recLoopLo;
+    for (; recCommittedPasses < done; ++recCommittedPasses)
+    {
+        const auto pass = recordedPassNotes(recCommittedPasses);
+        if (pass.empty())
+            continue;
+        Clip clip;
+        clip.start = recLoopLo;
+        clip.length = length;
+        clip.fresh = true;
+        for (auto n : pass) { n.start -= recLoopLo; clip.notes.push_back(n); }
+        if (!tr.clips.empty())
+            clip.lane = newTakeLane(tr);
+        tr.clips.push_back(std::move(clip));
+    }
+    publishSong({}, true);
 }
 
 // Loop recording: the recorded notes count on over all passes ("virtual" beats). Cuts them into one list per pass,

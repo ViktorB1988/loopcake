@@ -22,16 +22,25 @@ public:
     std::function<void(int track, bool mute)> onSetMute;
     std::function<void(int track, bool solo)> onSetSolo;   // S button: only soloed tracks play
     bool soloed[maxTracks] = {};   // set by the owner
-    bool anySolo() const { for (int t = 0; t < numTracks(); ++t) if (soloed[t]) return true; return false; }
+    unsigned soloedLanes[maxTracks] = {};   // set by the owner: bit n = take lane n of the track is soloed
+    std::function<void(int track, int lane, bool solo)> onSetLaneSolo;   // long press on an empty spot of a lane
+    bool anySolo() const { for (int t = 0; t < numTracks(); ++t) if (soloed[t] || soloedLanes[t] != 0) return true; return false; }
     // Does this clip sound? Highlighted clips play alone; else soloed tracks; else everything.
     bool clipSounds(int t, int i) const
     {
-        (void) i;   // highlighting a clip does not change what is played: the position line decides
+        // highlighting a clip does not change what is played: the position line decides
+        if (t >= 0 && t < numTracks() && i >= 0 && i < (int) song.tracks[(size_t) t].clips.size() && song.tracks[(size_t) t].clips[(size_t) i].muted)
+            return false;
+        if (anySolo() && !soloed[t] && t >= 0 && t < numTracks() && i >= 0 && i < (int) song.tracks[(size_t) t].clips.size())
+        {
+            const int lane = song.tracks[(size_t) t].clips[(size_t) i].lane;
+            return lane < 32 && ((soloedLanes[t] >> lane) & 1u) != 0;
+        }
         return trackSounds(t);
     }
     bool trackSounds(int t) const
     {
-        return !anySolo() || soloed[t];
+        return !anySolo() || soloed[t] || soloedLanes[t] != 0;
     }
     std::function<void(int track, float volume)> onSetVolume;
     std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
@@ -211,6 +220,7 @@ private:
     juce::VBlankAttachment vblank { &overlay, [this] { tickPlayhead(); } };
     int shownX = -1000, shownBottom = 0;
     static constexpr int maxLanesShown = 16;
+    int headerDownLane = -1;   // lane under the mouse when an empty spot was pressed
     int headerDownT = -1, headerDownY = 0, headerDropIdx = -1;   // pressing a track header: a click, or a drag to reorder the tracks
     bool headerDragging = false, headerLongFired = false, downOnEmpty = false, holdCancelled = false;   // downOnEmpty: pressed on an empty part of the track (not its header)
     int emptyPrevClip = -1;

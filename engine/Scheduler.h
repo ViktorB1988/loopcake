@@ -17,13 +17,19 @@ namespace engine
         int soloTrack = -1;                                            // >= 0: only this track
         bool recording = false;
         unsigned soloMask = 0;                                         // bit n: track n is soloed by the user (any bit set: only those tracks play)
+        const unsigned* soloLanes = nullptr;                           // per track: bit n = take lane n is soloed (only with soloLanesAny)
+        bool soloLanesAny = false;
 
-        bool allows(int track, int clip) const
+        bool allows(int track, int clip, int lane = 0) const
         {
             if (soloClips == nullptr || soloClips->empty())
             {
-                if (soloMask != 0)
-                    return track < 32 && ((soloMask >> track) & 1u) != 0;
+                if (soloMask != 0 || soloLanesAny)
+                {
+                    if (track < 32 && ((soloMask >> track) & 1u) != 0)
+                        return true;
+                    return soloLanesAny && soloLanes != nullptr && track < 16 && lane < 32 && ((soloLanes[track] >> lane) & 1u) != 0;
+                }
                 return soloTrack < 0 || recording || track == soloTrack;
             }
             for (const auto& p : *soloClips)
@@ -43,7 +49,7 @@ namespace engine
         auto offsetOf = [&](double beat) { return std::clamp((int) ((beat - b0) * samplesPerBeat), 0, n - 1); };
         auto relevant = [&](int ci, const Clip& clip)
         {
-            return filter.allows(track, ci) && !(clip.start + clip.length < b0 || clip.start >= b1);
+            return filter.allows(track, ci, clip.lane) && !clip.muted && !(filter.recording && clip.fresh) && !(clip.start + clip.length < b0 || clip.start >= b1);
         };
 
         for (int ci = 0; ci < (int) clips.size(); ++ci)
@@ -68,7 +74,7 @@ namespace engine
                 continue;
             bool carriesOn = false;
             for (int cj = 0; cj < (int) clips.size() && !carriesOn; ++cj)
-                if (cj != ci && filter.allows(track, cj) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
+                if (cj != ci && !clips[(size_t) cj].muted && filter.allows(track, cj, clips[(size_t) cj].lane) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
                     && clips[(size_t) cj].start + clips[(size_t) cj].length > clipEnd + 1.0e-6)
                     carriesOn = true;
             if (!carriesOn)

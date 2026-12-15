@@ -26,6 +26,8 @@ struct Clip
     double length = 4.0;
     double patternLength = 0.0;   // > 0: the clip loops; its notes (one pattern of this length) repeat until the clip ends
     std::string name;      // optional title (empty: "Clip n" / "Take n")
+    bool muted = false;    // the clip is not played
+    bool fresh = false;    // not saved: a take of the running loop recording (silent until the recording ends)
     int lane = 0;          // take lane: clips on different lanes may overlap in time (see tidyTakes)
     std::vector<Note> notes;
 };
