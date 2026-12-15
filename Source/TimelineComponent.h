@@ -99,6 +99,8 @@ public:
     std::function<void(int marker)> onRenameMarker;
     std::function<void(int marker)> onDeleteMarker;
     std::function<void(int marker, int times)> onRepeatSection;   // repeat the section that starts at the marker
+    std::function<void(int track, int lane, bool muted)> onSetLaneMute;   // the M button of a lane below the first
+    std::function<void(int track, int lane, int what)> onLaneSetting;   // 0 tone, 1 envelope, 2 pan, 3 effects, 4 back to the track's
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenTone;   // TONE button clicked
     std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
     std::function<void(int track)> onPickInstrument;
@@ -173,6 +175,7 @@ public:
 
     void followPlayhead();
     int countdown = 0;         // 3, 2, 1 during a count-in, otherwise 0 (drawn large over the lanes)
+    juce::Point<int> laneFxAnchor(int t, int lane) const { const auto r = laneBtnRect(t, lane, 3); return { r.getX(), r.getBottom() + 2 }; }   // just under a lane's FX button
     juce::Point<int> effectAnchor(int t) const { return { headerW - 44, laneTop(t) + 36 }; }
     juce::Point<int> instrumentAnchor(int t) const { return { 8, laneTop(t) + (laneHeight(t) >= 56 ? 36 : 24) }; }   // just under the instrument name
     void startRename(int t) { beginRename(t); }   // F2 / menu
@@ -300,6 +303,10 @@ private:
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + 4, 16, 16 }; }
 
     juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + 4, headerW - 128, 18 }; }
+    // Take lanes below the first have their own small button row in the header: Tone, ENV, Pan, FX (lit when the lane has its own).
+    juce::Rectangle<int> laneSoloRect(int t, int lane) const { return { headerW - 50, clipTop(t, lane) + 3, 18, 16 }; }
+    juce::Rectangle<int> laneMuteRect(int t, int lane) const { return { headerW - 30, clipTop(t, lane) + 3, 22, 16 }; }
+    juce::Rectangle<int> laneBtnRect(int t, int lane, int k) const { return { 10 + k * 34, clipTop(t, lane) + 22, 30, 14 }; }
     juce::Rectangle<int> arpRect(int t) const        { return { headerW - 122, laneTop(t) + 21, 24, 14 }; }   // arpeggiator on / off
     juce::Rectangle<int> arpMoreRect(int t) const    { return { headerW - 97, laneTop(t) + 21, 11, 14 }; }    // little arrow: opens the arpeggiator popup
     juce::Rectangle<int> autoRect(int t) const       { return { headerW - 70, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line

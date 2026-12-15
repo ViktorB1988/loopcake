@@ -35,8 +35,8 @@ void Core::trackKey(const MidiEvent& e)
 void Core::ensureLaneSets(const Song& s)
 {
     for (int t = 0; t < (int) s.tracks.size() && t < maxTracks; ++t)
-        for (int l = 0; l < (int) s.tracks[(size_t) t].laneAuto.size() && l < maxLaneSets; ++l)
-            if (!s.tracks[(size_t) t].laneAuto[(size_t) l].empty() && laneSets[t][l].load() == nullptr)
+        for (int l = 0; l < maxLaneSets; ++l)
+            if (laneHasOwnEngines(s.tracks[(size_t) t], l) && laneSets[t][l].load() == nullptr)
             {
                 auto set = std::make_unique<LaneSet>();
                 set->synth.prepare(sampleRate.load());
@@ -96,6 +96,44 @@ void Core::applyEffects(const Song& src)
             }
             else if (effectTypes[t][i] != EffectType::vst)
                 setEffect(t, i, EffectType::none, false, none);
+        }
+    applyLaneEffects(src);
+}
+
+// The own effects of take lanes (built-in ones only).
+void Core::applyLaneEffects(const Song& src)
+{
+    ensureLaneSets(src);
+    for (int t = 0; t < maxTracks; ++t)
+        for (int l = 0; l < maxLaneSets; ++l)
+        {
+            auto* ls = laneSets[t][l].load();
+            if (ls == nullptr)
+                continue;
+            const LaneSettings* cfg = t < (int) src.tracks.size() ? &laneSettingsOf(src.tracks[(size_t) t], l) : nullptr;
+            for (int i = 0; i < maxEffects; ++i)
+            {
+                const EffectSlot* slot = cfg != nullptr && cfg->ownFx && i < (int) cfg->effects.size() && cfg->effects[(size_t) i].type != EffectType::vst
+                                             ? &cfg->effects[(size_t) i] : nullptr;
+                const EffectType type = slot != nullptr ? slot->type : EffectType::none;
+                if (type != ls->fxType[i])
+                {
+                    auto fresh = makeEffect(type);
+                    if (fresh != nullptr)
+                        fresh->prepare(sampleRate.load());
+                    {
+                        SpinLock::Scoped sl(fxLock);
+                        ls->fx[i].swap(fresh);
+                    }
+                    ls->fxType[i] = type;
+                }
+                if (auto* e = ls->fx[i].get())
+                {
+                    for (int k = 0; k < 3; ++k)
+                        e->p[k] = slot->p[k];
+                    e->bypass = slot->bypass;
+                }
+            }
         }
 }
 
@@ -242,6 +280,36 @@ namespace
     }
 }
 
+namespace
+{
+    // Runs the notes of `ev` through the arpeggiator `ar`: all of them while `cfg.on`; otherwise only the notes of clips with ARP
+    // (channel 2) while such a clip is playing (`clipArp`); the arpeggiator lets go once it is off again.
+    void routeArp(std::vector<MidiEvent>& ev, Arpeggiator& ar, const Arp& cfg, bool clipArp, std::vector<MidiEvent>& tmpIn,
+                  std::vector<MidiEvent>& tmpRest, std::vector<MidiEvent>& tmpOut, int n, double clock, double samplesPerBeat, bool reset)
+    {
+        if (!cfg.on && !clipArp && !ar.wasOn)
+            return;
+        const double stepLen = samplesPerBeat * arpStepBeats(cfg.rate);
+        if (cfg.on || !clipArp)
+        {
+            ar.process(ev, tmpOut, n, cfg, clock, stepLen, reset);
+            ev.swap(tmpOut);
+            sortByPosition(ev);
+            return;
+        }
+        tmpIn.clear();
+        tmpRest.clear();
+        for (const auto& e : ev)
+            ((e.isNoteOn() || e.isNoteOff()) && (e.status & 0x0F) == 1 ? tmpIn : tmpRest).push_back(e);
+        Arp forced = cfg;
+        forced.on = true;
+        ar.process(tmpIn, tmpOut, n, forced, clock, stepLen, reset);
+        ev = tmpRest;
+        ev.insert(ev.end(), tmpOut.begin(), tmpOut.end());
+        sortByPosition(ev);
+    }
+}
+
 // Loop playback wraps inside the block: the part up to the loop end is rendered, the position jumps back, the rest follows.
 void Core::render(float* const* out, int numChannels, int n, const std::vector<MidiEvent>& live, InstrumentHost* host)
 {
@@ -365,10 +433,11 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
     for (int t = 0; t < numTracks; ++t)
     {
         const auto& tr = s->tracks[(size_t) t];
-        if (tr.laneAuto.empty() || tr.arp.on || arp[t].wasOn || (Instrument) instrument[t].load() == Instrument::vst)
+        if ((tr.laneAuto.empty() && tr.laneSet.empty()) || (Instrument) instrument[t].load() == Instrument::vst)
             continue;
-        for (int l = 0; l < (int) tr.laneAuto.size() && l < maxLaneSets; ++l)
-            if (!tr.laneAuto[(size_t) l].empty() && laneSets[t][l].load() != nullptr)
+        const bool trackArp = tr.arp.on || arp[t].wasOn;   // (the track's arpeggiator would not reach a lane's own engines)
+        for (int l = 0; l < maxLaneSets; ++l)
+            if (laneHasOwnEngines(tr, l) && laneSets[t][l].load() != nullptr && (!trackArp || laneSettingsOf(tr, l).ownArp))
                 laneMask[t] |= 1u << l;
     }
     if (armedTrack.load() >= 0)
@@ -428,12 +497,9 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         for (int t = 0; t < numTracks; ++t)
         {
             const auto& cfg = s->tracks[(size_t) t].arp;
-            if (cfg.on || arp[t].wasOn)
-            {
-                arp[t].process(trackEvents[t], eventsOut, n, cfg, clock, spbArp * arpStepBeats(cfg.rate), silence || vstOff);   // a stop also lets go of the arpeggiator's held notes
-                trackEvents[t].swap(eventsOut);
-                sortByPosition(trackEvents[t]);
-            }
+            const double a0 = (double) position.load() / spbArp, a1 = ((double) position.load() + n) / spbArp;
+            const bool clipArp = isPlaying && arpClipActive(s->tracks[(size_t) t], a0, a1, ~laneMask[t]);   // clips with ARP are playing
+            routeArp(trackEvents[t], arp[t], cfg, clipArp, arpIn, arpRest, eventsOut, n, clock, spbArp, silence || vstOff);   // a stop also lets go of the arpeggiator's held notes
         }
         if (!isPlaying)
             freeClock += n;
@@ -469,7 +535,12 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             tones[t].setKind(chosen);
         tones[t].render(engView, isToneInstrument(chosen) ? ev : noEvents, 0, n);
 
-        // Take lanes with their own volume line: own engines, own gain, then summed into the track (before the effects).
+        for (int c = 0; c < outChannels; ++c)
+        {
+            if ((int) postFx[c].size() < n) postFx[c].assign((size_t) n, 0.0f);
+            std::fill(postFx[c].begin(), postFx[c].begin() + n, 0.0f);
+        }
+        // Take lanes with their own volume line / settings: own engines, own gain, then summed into the track (before the effects).
         for (int l = 0; l < maxLaneSets; ++l)
         {
             auto* ls = laneSets[t][l].load();
@@ -481,9 +552,16 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 continue;   // nothing left that could still ring
             auto& src = synths[t].params;
             auto& dst = ls->synth.params;
+            const LaneSettings& cfg = t < numTracks ? laneSettingsOf(s->tracks[(size_t) t], l) : laneSettingsOf(Track(), l);
             dst.cutoff = src.cutoff.load(); dst.resonance = src.resonance.load(); dst.volume = src.volume.load(); dst.pan = src.pan.load();
             dst.mute = src.mute.load(); dst.envCustom = src.envCustom.load();
             dst.envA = src.envA.load(); dst.envD = src.envD.load(); dst.envS = src.envS.load(); dst.envR = src.envR.load();
+            if (cfg.ownSound)
+            {
+                dst.cutoff = cfg.cutoff; dst.resonance = cfg.resonance;
+                dst.envCustom = cfg.env.custom;
+                dst.envA = cfg.env.attack; dst.envD = cfg.env.decay; dst.envS = cfg.env.sustain; dst.envR = cfg.env.release;
+            }
 
             AudioView lv;
             lv.numChannels = outChannels;
@@ -493,6 +571,14 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 if ((int) laneScratch[c].size() < n) laneScratch[c].assign((size_t) n, 0.0f);
                 lv.channel[c] = laneScratch[c].data();
                 std::fill(lv.channel[c], lv.channel[c] + n, 0.0f);
+            }
+            {
+                // The lane's own arpeggiator (or the track's settings for clips with ARP).
+                Arp lc = cfg.ownArp ? cfg.arp : (t < numTracks ? s->tracks[(size_t) t].arp : Arp());
+                lc.on = cfg.ownArp && cfg.arp.on;
+                const double sbA = 60.0 / s->bpm * sr, p0 = (double) position.load();
+                const bool clipArp = isPlaying && t < numTracks && arpClipActive(s->tracks[(size_t) t], p0 / sbA, (p0 + n) / sbA, 1u << l);
+                routeArp(ls->events, ls->arp, lc, clipArp, arpIn, arpRest, laneArpOut, n, isPlaying ? p0 : freeClock, sbA, silence || vstOff);
             }
             const auto& lev = ls->events;
             ls->synth.render(lv, chosen == Instrument::synth ? lev : noEvents, 0, n);
@@ -513,13 +599,21 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                     g1 = isPlaying ? autoVolumeAt(line, ((double) position.load() + n) / sb) : g0;
                 }
             }
+            // Own effects: the lane runs through its own chain and joins after the track's effects (the track's do not touch it).
+            const bool ownFx = cfg.ownFx && fxGuard.isLocked();
+            if (ownFx)
+                for (auto& e : ls->fx)
+                    if (e != nullptr && !e->bypass.load())
+                        e->process(lv, s->bpm);
             for (int c = 0; c < outChannels; ++c)
             {
-                float gain = g0;
-                const float inc = (g1 - g0) / (float) n;
+                const float side = cfg.ownPan ? panSide(c, cfg.pan) : 1.0f;   // lane balance (before the track's pan)
+                float gain = g0 * side;
+                const float inc = (g1 * side - gain) / (float) n;
+                float* dstCh = cfg.ownFx ? postFx[c].data() : engView.channel[c];
                 for (int i = 0; i < n; ++i)
                 {
-                    engView.channel[c][i] += lv.channel[c][i] * gain;
+                    dstCh[i] += lv.channel[c][i] * gain;
                     gain += inc;
                 }
             }
@@ -534,6 +628,9 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             for (auto& e : effects[t])
                 if (e != nullptr && !e->bypass.load())
                     e->process(engView, s->bpm);
+        for (int c = 0; c < outChannels; ++c)   // lanes with their own effects join here
+            for (int i = 0; i < n; ++i)
+                engView.channel[c][i] += postFx[c][(size_t) i];
 
         const auto g = trackGain(t < numTracks ? &s->tracks[(size_t) t] : nullptr, synths[t].params.volume.load(), synths[t].params.mute.load(),
                                  (double) position.load(), n, isPlaying, sr, s->bpm);

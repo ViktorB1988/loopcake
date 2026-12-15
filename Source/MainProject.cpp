@@ -45,6 +45,7 @@ void MainComponent::applyProject(Song s)
     sequencer.setPositionBeats(0.0);
 
     bpmSlider.setValue(song.bpm, juce::dontSendNotification);
+    setKeyLock(song.keyLock);   // every project has its own key
     armedTrack = 0;
     trackActive = true;
     timeline.armedTrack = 0;
@@ -326,7 +327,6 @@ void MainComponent::loadSettings()
         refreshAutoColours();
         quantizeRec = xml->getBoolAttribute("quantizeRec", false);
         sequencer.setClickStep(xml->getDoubleAttribute("clickStep", 1.0));
-        setKeyLock(juce::jlimit(-1, 23, xml->getIntAttribute("keyLock", -1)));
         quantizeIndex = juce::jlimit(0, 3, xml->getIntAttribute("quantizeGrid", 2));
         pianoRoll.setSnapIndex(xml->getIntAttribute("pianoSnap", 2));
         pianoRoll.setCloseGap(xml->getBoolAttribute("closeGap", false));

@@ -2,15 +2,178 @@
 #include "MainComponent.h"
 #include "MainCommon.h"
 #include <map>
+#include "EnvPanel.h"
+#include "ArpPanel.h"
+#include "ToneBox.h"
+
+namespace
+{
+    // Popup with one balance slider for a take lane (double-click the slider: centre).
+    class LanePanBox : public juce::Component
+    {
+    public:
+        std::function<void(float)> onChange;
+        explicit LanePanBox(float pan)
+        {
+            setSize(240, 52);
+            label.setText("Pan", juce::dontSendNotification);
+            label.setColour(juce::Label::textColourId, Palette::text);
+            addAndMakeVisible(label);
+            slider.setSliderStyle(juce::Slider::LinearHorizontal);
+            slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+            slider.setRange(-1.0, 1.0, 0.01);
+            slider.setDoubleClickReturnValue(true, 0.0);
+            slider.setValue(pan, juce::dontSendNotification);
+            slider.setColour(juce::Slider::trackColourId, Palette::accent);
+            slider.onValueChange = [this] { if (onChange) onChange((float) slider.getValue()); };
+            addAndMakeVisible(slider);
+        }
+        void paint(juce::Graphics& g) override { g.fillAll(Palette::bg); }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced(12, 10);
+            label.setBounds(r.removeFromLeft(50));
+            slider.setBounds(r);
+        }
+    private:
+        juce::Label label;
+        juce::Slider slider;
+    };
+}
+
+// Sound settings of one take lane. Whatever a lane does not set follows its track.
+// what: 0 tone / decay, 1 envelope, 2 pan, 3 effects, 4 back to the track's settings.
+void MainComponent::laneSetting(int t, int lane, int what)
+{
+    if (t < 0 || t >= (int) song.tracks.size() || lane < 0 || lane >= 16)
+        return;
+    const auto mouse = juce::Desktop::getMousePosition();
+    const juce::Rectangle<int> area(mouse.x, mouse.y, 1, 1);
+    const juce::String key = "lane" + juce::String(t) + "_" + juce::String(lane) + "_";
+
+    auto ownSound = [this, t, lane]() -> LaneSettings&
+    {
+        auto& tr = song.tracks[(size_t) t];
+        auto& ls = laneSettingsFor(tr, lane);
+        if (!ls.ownSound)
+        {
+            ls.ownSound = true;   // starts from the track's tone and envelope
+            ls.cutoff = tr.cutoff;
+            ls.resonance = tr.resonance;
+            ls.env = tr.env;
+        }
+        return ls;
+    };
+
+    const auto& tr = song.tracks[(size_t) t];
+    const auto& cur = laneSettingsOf(tr, lane);
+    if (what == 0)
+    {
+        auto panel = std::make_unique<ToneBox>(tr.instrument == Instrument::synth, cur.ownSound ? cur.cutoff : tr.cutoff, cur.ownSound ? cur.resonance : tr.resonance);
+        panel->onChange = [this, t, ownSound, key](int which, float value)
+        {
+            if (t >= (int) song.tracks.size()) return;
+            auto& ls = ownSound();
+            (which == 0 ? ls.cutoff : ls.resonance) = value;
+            publishSong(key + "tone");
+            timeline.repaint();
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    }
+    else if (what == 1)
+    {
+        auto panel = std::make_unique<EnvPanel>(cur.ownSound ? cur.env : tr.env, instrumentDefaultEnv(tr.instrument, cur.ownSound ? cur.resonance : tr.resonance),
+                                                instrumentHasEnvelope(tr.instrument));
+        panel->onChange = [this, t, ownSound, key](const Env& e)
+        {
+            if (t >= (int) song.tracks.size()) return;
+            ownSound().env = e;
+            publishSong(key + "env");
+            timeline.repaint();
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    }
+    else if (what == 2)
+    {
+        auto panel = std::make_unique<LanePanBox>(cur.ownPan ? cur.pan : 0.0f);
+        panel->onChange = [this, t, lane, key](float pan)
+        {
+            if (t >= (int) song.tracks.size()) return;
+            auto& ls = laneSettingsFor(song.tracks[(size_t) t], lane);
+            ls.ownPan = pan != 0.0f;
+            ls.pan = pan;
+            publishSong(key + "pan");
+            timeline.repaint();
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    }
+    else if (what == 3)
+        showEffectsPopup(t, lane);
+    else if (what == 5)
+    {
+        auto panel = std::make_unique<ArpPanel>(cur.ownArp ? cur.arp : tr.arp);
+        panel->onChange = [this, t, lane, key](const Arp& a)
+        {
+            if (t >= (int) song.tracks.size()) return;
+            auto& ls = laneSettingsFor(song.tracks[(size_t) t], lane);
+            ls.ownArp = true;
+            ls.arp = a;
+            publishSong(key + "arp");
+            timeline.repaint();
+        };
+        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+    }
+    else if (what == 4)
+    {
+        auto& tk = song.tracks[(size_t) t];
+        if (lane < (int) tk.laneSet.size())
+        {
+            const bool wasMuted = tk.laneSet[(size_t) lane].muted;   // (a mute is not a sound setting: it stays)
+            tk.laneSet[(size_t) lane] = LaneSettings();
+            tk.laneSet[(size_t) lane].muted = wasMuted;
+            while (!tk.laneSet.empty() && tk.laneSet.back().isDefault())
+                tk.laneSet.pop_back();
+        }
+        if (fxOpen && fxPanel.track == t && fxPanel.lane == lane)
+            closeEffectsPopup();
+        publishSong();
+        syncEffects();
+        timeline.repaint();
+    }
+}
 
 // The effects of a track are edited in a popup under its header's FX button.
-void MainComponent::showEffectsPopup(int t)
+std::vector<EffectSlot>& MainComponent::fxList(int t, int lane)
+{
+    auto& tr = song.tracks[(size_t) t];
+    if (lane < 0)
+        return tr.effects;
+    auto& ls = laneSettingsFor(tr, lane);
+    if (!ls.ownFx)
+    {
+        ls.ownFx = true;   // starts as a copy of the track's built-in effects, so nothing changes in the sound
+        ls.effects.clear();
+        for (const auto& e : tr.effects)
+            if (e.type != EffectType::vst)
+                ls.effects.push_back(e);
+    }
+    return ls.effects;
+}
+
+void MainComponent::showEffectsPopup(int t, int lane)
 {
     if (t < 0 || t >= (int) song.tracks.size())
         return;
+    if (lane >= 0 && !laneSettingsOf(song.tracks[(size_t) t], lane).ownFx)
+    {
+        fxList(t, lane);   // switches the lane to its own effects
+        publishSong();
+        syncEffects();
+    }
     if (t != armedTrack)
         setArmedTrack(t);
     fxPanel.track = t;
+    fxPanel.lane = lane;
     fxOpen = true;
     layoutEffectsPopup();
     fxPanel.setVisible(true);
@@ -36,9 +199,16 @@ void MainComponent::layoutEffectsPopup()
         closeEffectsPopup();
         return;
     }
-    const int cards = juce::jmin((int) song.tracks[(size_t) fxPanel.track].effects.size() + 1, maxEffects);
-    const int w = juce::jmin(getWidth() - 16, 16 + (cards - 1) * 208 + (cards <= (int) song.tracks[(size_t) fxPanel.track].effects.size() ? 190 : 190));
+    const int cards = juce::jmin(fxPanel.numEffects() + 1, maxEffects);
+    const int w = juce::jmin(getWidth() - 16, 16 + (cards - 1) * 208 + 190);
     const int h = EffectsPanel::panelH;
+    if (fxPanel.lane >= 1)   // a lane's effects open right under that lane's FX button (left edges aligned)
+    {
+        const auto a = timeline.getPosition() + timeline.laneFxAnchor(fxPanel.track, fxPanel.lane);
+        fxPanel.setBounds(juce::jlimit(8, juce::jmax(8, getWidth() - w - 8), a.x),
+                          juce::jlimit(0, juce::jmax(0, getHeight() - h), a.y), w, h);
+        return;
+    }
     const auto a = timeline.getPosition() + timeline.effectAnchor(fxPanel.track);
     fxPanel.setBounds(juce::jlimit(8, juce::jmax(8, getWidth() - w - 8), a.x + 44 - w),
                       juce::jlimit(0, juce::jmax(0, getHeight() - h), a.y), w, h);
@@ -61,9 +231,9 @@ void MainComponent::toggleMixer()
     resized();
 }
 
-void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel)
+void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel, int lane)
 {
-    if (t < 0 || t >= (int) song.tracks.size() || (int) song.tracks[(size_t) t].effects.size() >= maxEffects)
+    if (t < 0 || t >= (int) song.tracks.size() || (int) fxList(t, lane).size() >= maxEffects)
         return;
 
     std::vector<InstrumentPicker::Item> items;
@@ -72,7 +242,7 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
         const auto& info = effectInfo(type);
         items.push_back({ info.name, info.detail, info.keywords, (int) type });
     }
-    const auto vsts = pluginHost.effects();
+    const auto vsts = lane >= 0 ? decltype(pluginHost.effects())() : pluginHost.effects();   // (a lane has built-in effects only)
     for (size_t k = 0; k < vsts.size(); ++k)
         items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
                           vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k });
@@ -87,17 +257,17 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
     }
     else
-        picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), fxPanel.getX() + 8 + (int) song.tracks[(size_t) t].effects.size() * 208),   // under the "+ Add effect" card
+        picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), fxPanel.getX() + 8 + fxPanel.numEffects() * 208),   // under the "+ Add effect" card
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), fxPanel.getBottom() + 2));
     picker.onHighlight = nullptr;
-    picker.open(std::move(items), -1, [this, t, vsts, thenShowPanel](int id)
+    picker.open(std::move(items), -1, [this, t, vsts, thenShowPanel, lane](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())
                         addVstEffect(t, vsts[(size_t) (id - 100)]);
                     else
-                        addEffect(t, (EffectType) id);
+                        addEffect(t, (EffectType) id, lane);
                     if (thenShowPanel)
-                        showEffectsPopup(t);
+                        showEffectsPopup(t, lane);
                     // The click that picked the effect also reaches the main window: it must not close the effects panel.
                     fxJustOpened = true;
                     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->fxJustOpened = false; });
@@ -106,11 +276,11 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
 }
 
-void MainComponent::addEffect(int t, EffectType type)
+void MainComponent::addEffect(int t, EffectType type, int lane)
 {
     if (t < 0 || t >= (int) song.tracks.size() || type == EffectType::none)
         return;
-    auto& fx = song.tracks[(size_t) t].effects;
+    auto& fx = fxList(t, lane);
     if ((int) fx.size() >= maxEffects)
         return;
 
@@ -183,6 +353,7 @@ void MainComponent::syncEffects()
                 sequencer.setEffect(t, i, EffectType::none, false, none);
             }
         }
+    sequencer.applyLaneEffects(song);   // take lanes with effects of their own
 }
 
 void MainComponent::syncInstrumentPlugins()

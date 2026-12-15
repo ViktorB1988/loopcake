@@ -455,6 +455,31 @@ void PianoRollComponent::transposeBy(int semitones)
     repaint();
 }
 
+// A muted note stays where it is but is not played. Several selected notes: if all are muted they come back, otherwise all get muted.
+void PianoRollComponent::toggleMute(int hit)
+{
+    auto* c = clip();
+    if (c == nullptr)
+        return;
+    std::vector<int> targets;
+    if (hit >= 0 && !selection.count(hit))
+        targets.push_back(hit);
+    else
+        for (int i : selection)
+            targets.push_back(i);
+    if (targets.empty() && hit >= 0)
+        targets.push_back(hit);
+    bool allMuted = !targets.empty();
+    for (int i : targets)
+        if (i >= 0 && i < (int) c->notes.size() && !c->notes[(size_t) i].muted)
+            allMuted = false;
+    for (int i : targets)
+        if (i >= 0 && i < (int) c->notes.size())
+            c->notes[(size_t) i].muted = !allMuted;
+    finishEdit();
+    repaint();
+}
+
 void PianoRollComponent::addChord(const std::vector<int>& intervals)
 {
     auto* c = clip();
@@ -568,6 +593,14 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
         m.addSubMenu("Create chord", chords, !selection.empty());
     }
     m.addSeparator();
+    {
+        bool allMuted = !selection.empty();
+        for (int i : selection)
+            if (i >= 0 && i < (int) c->notes.size() && !c->notes[(size_t) i].muted)
+                allMuted = false;
+        m.addItem(80, allMuted ? "Unmute note" : "Mute note", !selection.empty());
+    }
+    m.addSeparator();
     m.addItem(40, "Copy\tCtrl+C", !selection.empty());
     m.addItem(41, "Cut\tCtrl+X", !selection.empty());
     m.addItem(42, "Paste\tCtrl+V", !noteClipboard.empty());
@@ -595,6 +628,7 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
                                 }
                                 break;
                             case 4: safe->deleteSelected(); break;
+                            case 80: safe->toggleMute(-1); break;
                             case 10: safe->suitableChord(); break;
                             case 70: safe->splitNotes(2); break;
                             case 71: safe->splitNotes(3); break;
@@ -865,10 +899,20 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 g.setColour(juce::Colours::white.withAlpha(0.28f));
                 g.fillRoundedRectangle(r.expanded(3.0f), corner + 3.0f);
             }
-            g.setColour(sounding ? play : sel ? sprinkle : sprinkle.withAlpha(0.55f + 0.45f * note.velocity));
-            g.fillRoundedRectangle(r, corner);
-            g.setColour(sel ? juce::Colours::white : sprinkle.brighter(0.3f));
-            g.drawRoundedRectangle(r, corner, sel ? 2.0f : 1.0f);
+            if (note.muted)   // muted: only an outline, no fill
+            {
+                g.setColour(sprinkle.withAlpha(0.12f));
+                g.fillRoundedRectangle(r, corner);
+                g.setColour(sel ? juce::Colours::white : sprinkle.withAlpha(0.6f));
+                g.drawRoundedRectangle(r, corner, sel ? 2.0f : 1.0f);
+            }
+            else
+            {
+                g.setColour(sounding ? play : sel ? sprinkle : sprinkle.withAlpha(0.55f + 0.45f * note.velocity));
+                g.fillRoundedRectangle(r, corner);
+                g.setColour(sel ? juce::Colours::white : sprinkle.brighter(0.3f));
+                g.drawRoundedRectangle(r, corner, sel ? 2.0f : 1.0f);
+            }
         }
 
         if (drag == Drag::rubber)
@@ -1118,6 +1162,7 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
     {
         // Middle mouse button: grab the view and move it around (sideways and up / down), like in the timeline.
         panning = true;
+        middleNote = clip() != nullptr && e.x >= keyW() && e.y >= rulerH ? hitNote((float) e.x, (float) e.y) : -1;   // a click (no drag) on a note mutes it
         panViewStart = viewStart;
         panTopPitch = topPitch;
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
@@ -1470,6 +1515,9 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& e)
     {
         panning = false;
         setMouseCursor(juce::MouseCursor::NormalCursor);
+        if (middleNote >= 0 && e.getDistanceFromDragStart() < 4)
+            toggleMute(middleNote);
+        middleNote = -1;
         return;
     }
     if (onAudition && auditionPitch >= 0)

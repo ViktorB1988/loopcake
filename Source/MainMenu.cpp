@@ -18,7 +18,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
     switch (index)
     {
         case 0:
-            m.addItem(1, "New project\tCtrl+N");
+            m.addItem(1, "New project\tCtrl+N  /  Ctrl+P");
             m.addItem(2, "Open...\tCtrl+O");
             m.addItem(26, "Close project\tCtrl+W");
             m.addSeparator();
@@ -228,6 +228,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 191: o.combineSelectedClips(); break;
         case 195: o.createSectionFromSelection(); break;
         case 193: o.toggleMuteSelectedClips(); break;
+        case 196: o.toggleArpSelectedClips(); break;
         case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
         case 151: o.repeatSectionAtPlayhead(1); break;
         case 152: o.repeatSectionAtPlayhead(2); break;

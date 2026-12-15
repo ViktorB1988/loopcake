@@ -12,8 +12,10 @@ public:
     explicit EffectsPanel(const Song& s) : song(s) {}
 
     static constexpr int panelH = 112;
+    int numEffects() const { return effectCount(); }
 
     int track = 0;   // the track whose effects are shown
+    int lane = -1;   // >= 0: the own effects of that take lane of the track
 
     std::function<void(int track)> onAdd;
     std::function<void(int track, int slot)> onRemove;
@@ -51,7 +53,14 @@ private:
         return { c.getX() + 10 + labelW, c.getY() + 29 + param * rowH, c.getWidth() - 20 - labelW - valueW, 8 };   // label | bar | value on one row
     }
 
-    int effectCount() const { return track >= 0 && track < (int) song.tracks.size() ? (int) song.tracks[(size_t) track].effects.size() : 0; }
+    const std::vector<EffectSlot>& list() const
+    {
+        static const std::vector<EffectSlot> none;
+        if (track < 0 || track >= (int) song.tracks.size())
+            return none;
+        return lane >= 0 ? laneSettingsOf(song.tracks[(size_t) track], lane).effects : song.tracks[(size_t) track].effects;
+    }
+    int effectCount() const { return (int) list().size(); }
     Hit hitTest(juce::Point<int> p) const;
     void setParamFromX(int slot, int param, int x);
 

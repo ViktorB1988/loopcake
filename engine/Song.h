@@ -17,6 +17,7 @@ struct Note
     double length = 1.0;
     int pitch = 60;
     float velocity = 0.8f; // 0..1
+    bool muted = false;    // a muted note stays in the clip but is not played
     int src = -1;          // only while several clips are edited together (ClipGroup): which clip of the group the note belongs to; never saved
 };
 
@@ -26,6 +27,7 @@ struct Clip
     double length = 4.0;
     double patternLength = 0.0;   // > 0: the clip loops; its notes (one pattern of this length) repeat until the clip ends
     std::string name;      // optional title (empty: "Clip n" / "Take n")
+    bool arp = false;      // the clip's notes are arpeggiated (with the arpeggiator settings of its lane / track, even while that is switched off)
     bool muted = false;    // the clip is not played
     bool fresh = false;    // not saved: a take of the running loop recording (silent until the recording ends)
     int lane = 0;          // take lane: clips on different lanes may overlap in time (see tidyTakes)
@@ -289,6 +291,23 @@ struct Env
 Env instrumentDefaultEnv(Instrument i, float decay);
 inline bool instrumentHasEnvelope(Instrument i) { return i == Instrument::synth || isToneInstrument(i); }
 
+// A take lane can have sound settings of its own; whatever it does not override follows the track.
+struct LaneSettings
+{
+    bool ownSound = false;                      // own filter (cutoff / resonance) and envelope
+    float cutoff = 0.65f, resonance = 0.1f;
+    Env env;
+    bool ownPan = false;                        // own balance, applied to the lane before the track's effects and pan
+    float pan = 0.0f;
+    bool ownFx = false;                         // own insert effects (built-in ones) INSTEAD of the track's
+    std::vector<EffectSlot> effects;
+    bool ownArp = false;                        // own arpeggiator
+    Arp arp;
+    bool muted = false;                         // the whole lane is silent (its clips stay)
+    bool any() const { return ownSound || ownPan || ownFx || ownArp; }   // (own engines are needed for these; a mute is not one of them)
+    bool isDefault() const { return !any() && !muted; }
+};
+
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
 // synth and "tone / decay" for the drum machine and the piano.
 struct Track
@@ -304,6 +323,7 @@ struct Track
     std::vector<EffectSlot> effects;   // up to maxEffects
     std::vector<Clip> clips;
     std::vector<AutoPoint> volumeAuto;   // sorted by beat
+    std::vector<LaneSettings> laneSet;   // optional own sound / pan / effects per take lane (index = lane)
     std::vector<std::vector<AutoPoint>> laneAuto;   // optional volume line per take lane (index = lane); a lane with a line is mixed on its own
     Arp arp;
     bool collapsed = false;               // shown as a slim row in the timeline
@@ -318,11 +338,33 @@ struct Track
 
 inline int effectiveColour(const Track& t) { return t.colour >= 0 ? t.colour : t.autoColour; }   // -1: the default colour
 
+inline const LaneSettings& laneSettingsOf(const Track& t, int lane)
+{
+    static const LaneSettings none;
+    return lane >= 0 && lane < (int) t.laneSet.size() ? t.laneSet[(size_t) lane] : none;
+}
+inline bool clipSilent(const Track& t, const Clip& c) { return c.muted || laneSettingsOf(t, c.lane).muted; }   // a muted clip or a muted lane
+// Does a clip with ARP enabled overlap [a0, a1) on one of the lanes in `laneMask`? (Core: the arpeggiator must keep running for it.)
+inline bool arpClipActive(const Track& t, double a0, double a1, unsigned laneMask)
+{
+    for (const auto& c : t.clips)
+        if (c.arp && ((laneMask >> std::min(c.lane, 31)) & 1u) != 0 && c.start < a1 && c.start + c.length > a0 && !clipSilent(t, c))
+            return true;
+    return false;
+}
+inline LaneSettings& laneSettingsFor(Track& t, int lane)   // creates the entry
+{
+    if ((int) t.laneSet.size() <= lane)
+        t.laneSet.resize((size_t) lane + 1);
+    return t.laneSet[(size_t) lane];
+}
 inline const std::vector<AutoPoint>& laneAutoOf(const Track& t, int lane)
 {
     static const std::vector<AutoPoint> none;
     return lane >= 0 && lane < (int) t.laneAuto.size() ? t.laneAuto[(size_t) lane] : none;
 }
+// A lane that has a volume line or own settings is played by engines of its own (see Core).
+inline bool laneHasOwnEngines(const Track& t, int lane) { return !laneAutoOf(t, lane).empty() || laneSettingsOf(t, lane).any(); }
 
 // ---- Takes: clips of one track that overlap in time sit on separate lanes.
 inline bool clipsOverlap(const Clip& a, const Clip& b)
@@ -454,6 +496,7 @@ struct Song
     // Length of one bar in beats (quarter notes): 4/4 = 4, 3/4 = 3, 6/8 = 3, 7/8 = 3.5.
     double barBeats() const { return timeSigNum * 4.0 / timeSigDen; }
     float masterVolume = 1.0f;   // final output level, 0 .. 1
+    int keyLock = 0;             // the project's key: 0 .. 11 major (C = 0), 12 .. 23 minor, -1 = off; a new project is in C major
     std::vector<Track> tracks = std::vector<Track>(1);
     std::vector<Marker> markers;
     std::vector<Section> sections;

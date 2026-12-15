@@ -40,19 +40,40 @@ namespace
     };
 }
 
+// Things a beginner should be told about. Each notice goes away by itself once its cause is fixed.
+void MainComponent::updateNotices()
+{
+    if (deviceNames == "none")
+        notices.post("midi", "No MIDI input detected. Plug in your keyboard or controller (File > MIDI input devices lists what was found).", NoticeBar::Kind::warning);
+    else if (deviceNames.isNotEmpty())
+        notices.clear("midi");
+
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr || !dev->isPlaying())
+        notices.post("audio", "No audio output is running, so nothing can be heard. Check the sound card or open the audio settings (Ctrl+,).", NoticeBar::Kind::warning);
+    else
+        notices.clear("audio");
+}
+
 void MainComponent::rescanInputs()
 {
     auto available = juce::MidiInput::getAvailableDevices();
     bool changed = false;
 
+    juce::StringArray added, gone;   // for the short message in the status row
     for (auto it = inputs.begin(); it != inputs.end();)
     {
         const auto id = (*it)->getIdentifier();
-        const bool still = std::any_of(available.begin(), available.end(),
-                                       [&](const juce::MidiDeviceInfo& d) { return d.identifier == id; })
-                           && !disabledMidi.contains(id);
+        const bool plugged = std::any_of(available.begin(), available.end(),
+                                         [&](const juce::MidiDeviceInfo& d) { return d.identifier == id; });
+        const bool still = plugged && !disabledMidi.contains(id);
         if (still) { ++it; }
-        else       { (*it)->stop(); it = inputs.erase(it); changed = true; }
+        else
+        {
+            if (!plugged)
+                gone.add((*it)->getName());   // (switching a device off in the settings is not a disconnect)
+            (*it)->stop(); it = inputs.erase(it); changed = true;
+        }
     }
 
     for (auto& info : available)
@@ -63,11 +84,19 @@ void MainComponent::rescanInputs()
         if (auto in = juce::MidiInput::openDevice(info.identifier, this))
         {
             in->start();
+            added.add(in->getName());
             inputs.push_back(std::move(in));
             changed = true;
         }
     }
 
+    if (!added.isEmpty() || !gone.isEmpty())
+    {
+        statusMessage = !added.isEmpty() ? "MIDI controller found: " + added.joinIntoString(", ")
+                                         : "MIDI controller disconnected: " + gone.joinIntoString(", ");
+        statusMessageUntilMs = juce::Time::getMillisecondCounter() + 5000;
+        repaint();
+    }
     if (changed || deviceNames.isEmpty())
     {
         juce::StringArray names;
@@ -475,6 +504,8 @@ void MainComponent::showKeyLockMenu()
     {
         if (safe == nullptr || r == 0) return;
         safe->setKeyLock(r == 1 ? -1 : r - 100);
+        safe->song.keyLock = safe->keyLockIndex;   // (kept with the project)
+        safe->publishSong("key");
     });
 }
 

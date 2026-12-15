@@ -123,7 +123,8 @@ void MainComponent::syncEngines()
         armedTrack = (int) song.tracks.size() - 1;
     syncInstrumentPlugins();
     timeline.armedTrack = trackActive ? armedTrack : -1;
-    fxPanel.track = armedTrack;
+    if (fxPanel.lane < 0)
+        fxPanel.track = armedTrack;   // (a lane's effects stay on their track)
     fxPanel.repaint();
     mixer.armedTrack = trackActive ? armedTrack : -1;
     mixer.repaint();
@@ -449,8 +450,13 @@ void MainComponent::deleteTrack(int t)
         loadedInstrId[k].clear();   // tracks after the deleted one move up: reload their plugins from the captured state
     timeline.selectedClip = -1;
     timeline.selectedClipTrack = 0;
-    if (armedTrack > t || armedTrack >= (int) song.tracks.size())
-        --armedTrack;
+    if (armedTrack == t)
+    {
+        trackActive = false;   // the highlighted track is gone: no other track takes over the highlight
+        armedTrack = juce::jmin(armedTrack, (int) song.tracks.size() - 1);
+    }
+    else if (armedTrack > t)
+        --armedTrack;          // the highlighted track moved up: it stays the highlighted one
     publishSong();
     syncEngines();
 }

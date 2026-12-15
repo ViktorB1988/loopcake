@@ -28,7 +28,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(Palette::bg.darker(0.25f));
+        g.fillAll(Palette::rollBg);   // the same dark as the transport row below
         g.setFont(Palette::fs(13.0f));
         for (int i = 0; i < (int) tabs.size(); ++i)
         {

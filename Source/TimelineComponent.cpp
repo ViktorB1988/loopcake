@@ -525,7 +525,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                     continue;   // outside the part being redrawn
                 const bool selected = isSelected(t, i);
                 const bool beingMoved = dragMoving && t == dragTrack && i == dragClip;
-                const ClipStyle style(selected, song.tracks[(size_t) t].mute || clip.muted, lit(t), beingMoved, vividClips);
+                const ClipStyle style(selected, song.tracks[(size_t) t].mute || clipSilent(song.tracks[(size_t) t], clip), lit(t), beingMoved, vividClips);
 
                 const auto tc = Palette::trackColour(effectiveColour(song.tracks[(size_t) t]));
                 g.setColour(tc.withAlpha(style.fill));
@@ -563,9 +563,22 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                         g.setColour(text.withAlpha(style.titleText));
                         g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
                     }
-                    if (tx < bar.getRight() - 20.0f)
+                    float nameRight = bar.getRight();
+                    if (clip.arp && bar.getWidth() > 60.0f)   // ARP is enabled for this clip
+                    {
+                        const auto ab = juce::Rectangle<float>(bar.getRight() - 30.0f - (clipSolo.first == t && clipSolo.second == i ? 14.0f : 0.0f), bar.getY() + 1.5f, 27.0f, 10.0f);
+                        g.setColour(accent);
+                        g.fillRoundedRectangle(ab, 2.0f);
+                        g.setColour(bg);
+                        g.setFont(juce::Font(juce::FontOptions(Palette::fs(8.5f), juce::Font::bold)));
+                        g.drawText("ARP", ab.toNearestInt(), juce::Justification::centred);
+                        g.setColour(text.withAlpha(style.titleText));
+                        g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
+                        nameRight = ab.getX();
+                    }
+                    if (tx < nameRight - 20.0f)
                         g.drawText((!clip.name.empty() ? juce::String(clip.name) : laneCount(t) > 1 ? "Take " + juce::String(lane + 1) : "Clip " + juce::String(i + 1)),
-                                   (int) tx, (int) bar.getY(), juce::jmax(60, (int) (bar.getRight() - tx - 6.0f)), 13, juce::Justification::centredLeft);
+                                   (int) tx, (int) bar.getY(), juce::jmax(40, (int) (nameRight - tx - 6.0f)), 13, juce::Justification::centredLeft);
                 }
 
                 if (clip.patternLength > 0.0)
@@ -847,9 +860,10 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                    headerW, bottom + 10, w - headerW, 20, juce::Justification::centred);
     }
 
-    // Soloed take lanes carry a small S at their left edge.
+    // The first lane of a track is soloed with the track's own S (a soloed first lane shows a small S at its left edge);
+    // the lanes below have an S button in their header.
     for (int t = 0; t < n && t < maxTracks; ++t)
-        for (int l = 0; l < laneCount(t) && l < 32; ++l)
+        for (int l = 0; l < 1 && l < laneCount(t); ++l)
             if (((soloedLanes[t] >> l) & 1u) != 0 && !isCollapsed(t))
             {
                 const juce::Rectangle<float> sb((float) headerW + 4.0f, (float) clipTop(t, l) + 18.0f, 16.0f, 14.0f);
@@ -962,8 +976,16 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         {
             const auto pr = arpRect(t).toFloat();
             const bool aon = tr.arp.on;
+            bool clipArp = false;   // some clip of the track has ARP: the button is half filled
+            for (const auto& c : tr.clips)
+                clipArp = clipArp || c.arp;
             g.setColour(aon ? accent : Palette::control);
             g.fillRoundedRectangle(pr, 3.0f);
+            if (!aon && clipArp)
+            {
+                g.setColour(accent.withAlpha(0.5f));
+                g.fillRoundedRectangle(pr, 3.0f);
+            }
             g.setColour(aon ? bg : dim);
             g.setFont(Palette::fs(9.5f));
             g.drawText("ARP", pr, juce::Justification::centred);
@@ -1059,6 +1081,53 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             g.setFont(Palette::fs(10.5f));
             g.drawText(synth ? "Cutoff / Res" : "Tone / Decay", br, juce::Justification::centred);
         }
+
+        // Own sound settings of the take lanes below the first: a name and four small buttons per lane.
+        if (laneHeight(t) >= 56)
+            for (int l = 1; l < laneCount(t); ++l)
+            {
+                const auto& ls = laneSettingsOf(tr, l);
+                g.setColour(dim);
+                g.setFont(Palette::fs(11.0f));
+                g.drawText("Lane " + juce::String(l + 1), 10, clipTop(t, l) + 4, headerW - 50, 16, juce::Justification::left);
+                {
+                    const bool so = l < 32 && ((soloedLanes[t] >> l) & 1u) != 0;
+                    const auto sr = laneSoloRect(t, l).toFloat();
+                    g.setColour(so ? accent : track);
+                    g.fillRoundedRectangle(sr, 3.0f);
+                    g.setColour(so ? bg : dim);
+                    g.setFont(Palette::fs(12.0f));
+                    g.drawText("S", sr, juce::Justification::centred);
+                    const bool mu = ls.muted;
+                    const auto mr = laneMuteRect(t, l).toFloat();
+                    g.setColour(mu ? muted : track);
+                    g.fillRoundedRectangle(mr, 3.0f);
+                    g.setColour(mu ? bg : dim);
+                    g.drawText("M", mr, juce::Justification::centred);
+                }
+                static const char* names[5] = { "Tone", "ENV", "Pan", "FX", "ARP" };
+                const bool on[5] = { ls.ownSound, ls.ownSound && ls.env.custom, ls.ownPan, ls.ownFx, ls.ownArp && ls.arp.on };
+                for (int k = 0; k < 5; ++k)
+                {
+                    const auto br = laneBtnRect(t, l, k).toFloat();
+                    g.setColour(on[k] ? accent : track);
+                    g.fillRoundedRectangle(br, 3.0f);
+                    if (k == 4 && !on[k])
+                    {
+                        bool clipArp = false;   // a clip of this lane has ARP: half filled
+                        for (const auto& c : tr.clips)
+                            clipArp = clipArp || (c.arp && c.lane == l);
+                        if (clipArp)
+                        {
+                            g.setColour(accent.withAlpha(0.5f));
+                            g.fillRoundedRectangle(br, 3.0f);
+                        }
+                    }
+                    g.setColour(on[k] ? bg : dim);
+                    g.setFont(Palette::fs(10.5f));
+                    g.drawText(names[k], br, juce::Justification::centred);
+                }
+            }
 
         // level meter: thin bar along the bottom of the header
         {
@@ -1507,6 +1576,30 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             if (onAddTrack) onAddTrack();
             return;
         }
+        if (t >= 0 && t < numTracks() && !isCollapsed(t) && !e.mods.isPopupMenu() && laneHeight(t) >= 56 && e.y >= rulerH)
+        {
+            const int l = laneAtY(t, e.y);
+            if (l >= 1 && laneMuteRect(t, l).expanded(1).contains(e.getPosition()))
+            {
+                if (onSetLaneMute)
+                    onSetLaneMute(t, l, !laneSettingsOf(song.tracks[(size_t) t], l).muted);
+                return;
+            }
+            if (l >= 1 && l < 32 && laneSoloRect(t, l).expanded(1).contains(e.getPosition()))
+            {
+                if (onSetLaneSolo)
+                    onSetLaneSolo(t, l, ((soloedLanes[t] >> l) & 1u) == 0);   // solo this lane (like a track's S)
+                return;
+            }
+            if (l >= 1)
+                for (int k = 0; k < 5; ++k)
+                    if (laneBtnRect(t, l, k).expanded(1).contains(e.getPosition()))
+                    {
+                        if (onLaneSetting)
+                            onLaneSetting(t, l, k == 4 ? 5 : k);   // Tone, envelope, pan, effects of that lane
+                        return;
+                    }
+        }
         if (t < 0 || t >= numTracks())
         {
             if (e.y >= rulerH)
@@ -1615,6 +1708,24 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             menu.addSeparator();
             menu.addItem(4, "Add lane\tCtrl+L", !isCollapsed(t) && laneCountOf(tr) < 16);
             {
+                // Sound settings of one take lane: whatever is not changed follows the track.
+                juce::PopupMenu lanesMenu;
+                for (int l = 0; l < laneCountOf(tr) && l < 16; ++l)
+                {
+                    const auto& ls = laneSettingsOf(tr, l);
+                    juce::PopupMenu m;
+                    m.addItem(600 + l * 10 + 0, "Tone / decay...", true, ls.ownSound);
+                    m.addItem(600 + l * 10 + 1, "Envelope...", true, ls.ownSound && ls.env.custom);
+                    m.addItem(600 + l * 10 + 2, "Pan...", true, ls.ownPan);
+                    m.addItem(600 + l * 10 + 3, "Effects...", tr.instrument != Instrument::vst, ls.ownFx);
+                    m.addItem(600 + l * 10 + 5, "Arpeggiator...", true, ls.ownArp);
+                    m.addSeparator();
+                    m.addItem(600 + l * 10 + 4, "Follow the track again", ls.any());
+                    lanesMenu.addSubMenu("Lane " + juce::String(l + 1) + (ls.any() ? "  (own settings)" : ""), m);
+                }
+                menu.addSubMenu("Lane sound...", lanesMenu, !isCollapsed(t));
+            }
+            {
                 juce::PopupMenu lanes;
                 const int nl = laneCountOf(tr);
                 for (int l = 0; l < nl; ++l)
@@ -1632,6 +1743,12 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 {
                     if (onDeleteLane)
                         onDeleteLane(t, result - 500);
+                    return;
+                }
+                if (result >= 600 && result < 760)
+                {
+                    if (onLaneSetting)
+                        onLaneSetting(t, (result - 600) / 10, (result - 600) % 10);
                     return;
                 }
                 if (result >= 300 && result < 310)

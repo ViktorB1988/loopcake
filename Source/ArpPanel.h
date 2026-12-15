@@ -13,11 +13,12 @@ public:
 
     explicit ArpPanel(const Arp& a) : arp(a)
     {
-        setSize(260, 190);
+        setSize(286, 76);
 
-        onToggle.setButtonText("Arpeggiator on");
+        onToggle.setButtonText("On");
         onToggle.setToggleState(arp.on, juce::dontSendNotification);
         onToggle.onClick = [this] { arp.on = onToggle.getToggleState(); changed(); };
+        onToggle.setTooltip("Arpeggiator on / off");
         addAndMakeVisible(onToggle);
 
         pattern.setTextWhenNothingSelected("");
@@ -26,6 +27,7 @@ public:
         pattern.setSelectedId(arp.pattern + 1, juce::dontSendNotification);
         patternLabel.setText("Pattern", juce::dontSendNotification);
         addAndMakeVisible(patternLabel);
+        pattern.setTooltip("Pattern");
         pattern.onChange = [this] { arp.pattern = pattern.getSelectedId() - 1; changed(); };
         addAndMakeVisible(pattern);
         static const int order[arpNumRates] = { 4, 9, 0, 5, 8, 1, 6, 10, 2, 7, 3 };   // slow to fast
@@ -34,14 +36,15 @@ public:
         rate.setSelectedId(arp.rate + 1, juce::dontSendNotification);
         rateLabel.setText("Rate", juce::dontSendNotification);
         addAndMakeVisible(rateLabel);
+        rate.setTooltip("Rate (step length)");
         rate.onChange = [this] { arp.rate = rate.getSelectedId() - 1; changed(); };
         addAndMakeVisible(rate);
-        setup(octaves, octavesLabel, "Octaves", { "1", "2", "3" }, arp.octaves - 1, [this](int v) { arp.octaves = v + 1; });
+        setup(octaves, octavesLabel, "Octaves", { "1 oct", "2 oct", "3 oct" }, arp.octaves - 1, [this](int v) { arp.octaves = v + 1; });
 
         gateLabel.setText("Gate", juce::dontSendNotification);
         addAndMakeVisible(gateLabel);
         gate.setSliderStyle(juce::Slider::LinearHorizontal);
-        gate.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+        gate.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 20);
         gate.setRange(0.1, 1.0, 0.01);
         gate.setValue(arp.gate, juce::dontSendNotification);
         gate.setTooltip("How long each note sounds within its step");
@@ -73,20 +76,22 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced(12);
-        onToggle.setBounds(r.removeFromTop(26));
-        r.removeFromTop(8);
-        auto place = [&](juce::Label& l, juce::Component& c)
-        {
-            auto line = r.removeFromTop(28);
-            l.setBounds(line.removeFromLeft(64));
-            c.setBounds(line);
-            r.removeFromTop(4);
-        };
-        place(patternLabel, pattern);
-        place(rateLabel, rate);
-        place(octavesLabel, octaves);
-        place(gateLabel, gate);
+        // Two compact rows: [On] [Pattern] [Rate]  /  [Octaves] [Gate ----- value]   (the labels are tooltips)
+        auto r = getLocalBounds().reduced(8, 8);
+        auto row1 = r.removeFromTop(26);
+        r.removeFromTop(6);
+        auto row2 = r.removeFromTop(26);
+        onToggle.setBounds(row1.removeFromLeft(54));
+        row1.removeFromLeft(4);
+        pattern.setBounds(row1.removeFromLeft(112));
+        row1.removeFromLeft(6);
+        rate.setBounds(row1);
+        octaves.setBounds(row2.removeFromLeft(76));
+        row2.removeFromLeft(6);
+        gateLabel.setBounds(row2.removeFromLeft(32));
+        gate.setBounds(row2);
+        for (auto* l : { &patternLabel, &rateLabel, &octavesLabel })
+            l->setVisible(false);
     }
 
 private:
@@ -105,6 +110,7 @@ private:
         addAndMakeVisible(label);
         box.addItemList(items, 1);
         box.setSelectedItemIndex(selected, juce::dontSendNotification);
+        box.setTooltip(name);
         box.onChange = [this, &box, set] { set(box.getSelectedItemIndex()); changed(); };
         addAndMakeVisible(box);
     }

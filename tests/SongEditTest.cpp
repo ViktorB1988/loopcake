@@ -225,6 +225,14 @@ int main()
         ev.clear();
         engine::scheduleTrack(s, 0, all, 0.5, 1.5, spb, 1000, true, ev);     // restart inside note 60 (0..1): sounding at 0.5
         CHECK(ev.size() == 3 && ev[1].isNoteOn() && ev[1].note() == 60 && ev[1].pos == 0 && ev[2].note() == 62);   // restart on, then the next note
+        s.tracks[0].clips[0].notes[1].muted = true;                          // a muted note makes no sound (neither on nor off)
+        ev.clear(); engine::scheduleTrack(s, 0, all, 0.5, 1.5, spb, 1000, false, ev);
+        CHECK(ev.size() == 1 && ev[0].isNoteOff() && ev[0].note() == 60);
+        s.tracks[0].clips[0].notes[1].muted = false;
+        s.tracks[0].clips[0].arp = true;                                     // notes of a clip with ARP carry channel 2 (Core arpeggiates them)
+        ev.clear(); engine::scheduleTrack(s, 0, all, 0.5, 1.5, spb, 1000, false, ev);
+        CHECK(ev.size() == 2 && (ev[0].status & 0x0F) == 1 && (ev[1].status & 0x0F) == 1);
+        s.tracks[0].clips[0].arp = false;
         std::vector<std::pair<int, int>> solo { {1, 0} };
         engine::PlaybackFilter f1 { &solo, -1, false };
         ev.clear(); engine::scheduleTrack(s, 0, f1, 0.0, 1.0, spb, 1000, false, ev);
@@ -379,6 +387,47 @@ int main()
         };
         CHECK(peakWith(false, true, true) < 1.0e-6f);          // only the silenced lane plays: nothing is heard
         CHECK(peakWith(true, false, true) > 0.01f);            // lane 0 unaffected
+    }
+    // A take lane with its own pan / effects: heard on its own engines, the other lane follows the track.
+    {
+        auto peaks = [](bool lane0, bool lane1, bool ownPan, bool ownFxEmpty, float& pl, float& pr)
+        {
+            engine::Core core;
+            core.prepare(44100.0);
+            auto song = std::make_shared<Song>();
+            song->bpm = 120.0; song->tracks.resize(1);
+            Note note; note.start = 0; note.length = 2; note.pitch = 60; note.velocity = 0.8f;
+            for (int lane = 0; lane < 2; ++lane)
+            {
+                if ((lane == 0 && !lane0) || (lane == 1 && !lane1)) continue;
+                Clip c; c.start = 0; c.length = 4; c.lane = lane; c.notes.push_back(note);
+                song->tracks[0].clips.push_back(c);
+            }
+            if (ownPan) { auto& ls = laneSettingsFor(song->tracks[0], 1); ls.ownPan = true; ls.pan = -1.0f; }
+            if (ownFxEmpty) { auto& ls = laneSettingsFor(song->tracks[0], 1); ls.ownFx = true; }
+            core.setSong(song);
+            core.applyEffects(*song);
+            core.setInstrument(0, Instrument::synth);
+            core.setMetronome(false);
+            core.setPlaying(true);
+            std::vector<float> l(441), r(441);
+            float* ch[2] = { l.data(), r.data() };
+            std::vector<engine::MidiEvent> none;
+            pl = pr = 0.0f;
+            for (int b = 0; b < 40; ++b)
+            {
+                core.render(ch, 2, 441, none, nullptr);
+                for (float x : l) pl = std::max(pl, std::abs(x));
+                for (float x : r) pr = std::max(pr, std::abs(x));
+            }
+        };
+        float pl, pr;
+        peaks(false, true, true, false, pl, pr);
+        CHECK(pl > 0.01f && pr < 1.0e-6f);                 // lane 1 panned hard left: nothing on the right
+        peaks(true, false, true, false, pl, pr);
+        CHECK(pl > 0.01f && pr > 0.01f);                   // lane 0 follows the track (centre)
+        peaks(false, true, false, true, pl, pr);
+        CHECK(pl > 0.01f && pr > 0.01f);                   // own (empty) effects: the dry lane still plays
     }
     // Loop playback wraps sample-accurately inside a block; recorded events keep counting on over the passes.
     {

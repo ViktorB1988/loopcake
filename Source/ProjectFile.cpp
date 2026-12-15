@@ -11,6 +11,7 @@ namespace ProjectFile
         if (song.timeSigNum != 4 || song.timeSigDen != 4)
             root->setProperty("timeSig", juce::Array<juce::var> { song.timeSigNum, song.timeSigDen });   // omitted for 4/4 so older readers see the same file
         root->setProperty("master", (double) song.masterVolume);
+        root->setProperty("keyLock", song.keyLock);   // optional: the project's key (see Song::keyLock)
 
         juce::Array<juce::var> tracks;
         for (auto& track : song.tracks)
@@ -26,6 +27,8 @@ namespace ProjectFile
                     note.add(n.length);
                     note.add(n.pitch);
                     note.add((double) n.velocity);
+                    if (n.muted)
+                        note.add(1);   // optional fifth entry: muted
                     notes.add(juce::var(note));
                 }
                 auto* c = new juce::DynamicObject();
@@ -37,6 +40,8 @@ namespace ProjectFile
                     c->setProperty("loop", clip.patternLength);
                 if (clip.muted)
                     c->setProperty("muted", true);
+                if (clip.arp)
+                    c->setProperty("arp", true);
                 if (clip.lane > 0)
                     c->setProperty("lane", clip.lane);   // optional: the take lane (older files and the web port work it out from the overlaps)
                 c->setProperty("notes", juce::var(notes));
@@ -132,6 +137,58 @@ namespace ProjectFile
                 }
                 t->setProperty("laneAuto", juce::var(lines));
             }
+            if (!track.laneSet.empty())
+            {
+                juce::Array<juce::var> sets;   // optional: own sound / pan / effects per take lane (index = lane); {} = follows the track
+                for (auto& ls : track.laneSet)
+                {
+                    auto* lo = new juce::DynamicObject();
+                    if (ls.muted)
+                        lo->setProperty("muted", true);
+                    if (ls.ownSound)
+                    {
+                        lo->setProperty("cutoff", (double) ls.cutoff);
+                        lo->setProperty("resonance", (double) ls.resonance);
+                        if (ls.env.custom)
+                        {
+                            lo->setProperty("a", (double) ls.env.attack);
+                            lo->setProperty("d", (double) ls.env.decay);
+                            lo->setProperty("s", (double) ls.env.sustain);
+                            lo->setProperty("r", (double) ls.env.release);
+                        }
+                    }
+                    if (ls.ownPan)
+                        lo->setProperty("pan", (double) ls.pan);
+                    if (ls.ownArp)
+                    {
+                        auto* ao = new juce::DynamicObject();
+                        ao->setProperty("on", ls.arp.on);
+                        ao->setProperty("pattern", ls.arp.pattern);
+                        ao->setProperty("rate", ls.arp.rate);
+                        ao->setProperty("octaves", ls.arp.octaves);
+                        ao->setProperty("gate", (double) ls.arp.gate);
+                        lo->setProperty("arp", juce::var(ao));
+                    }
+                    if (ls.ownFx)
+                    {
+                        juce::Array<juce::var> fxs;
+                        for (auto& e : ls.effects)
+                        {
+                            juce::Array<juce::var> params;
+                            for (float v : e.p)
+                                params.add((double) v);
+                            auto* eo = new juce::DynamicObject();
+                            eo->setProperty("type", juce::String(effectInfo(e.type).name).toLowerCase());
+                            eo->setProperty("bypass", e.bypass);
+                            eo->setProperty("p", juce::var(params));
+                            fxs.add(juce::var(eo));
+                        }
+                        lo->setProperty("effects", juce::var(fxs));
+                    }
+                    sets.add(juce::var(lo));
+                }
+                t->setProperty("laneSet", juce::var(sets));
+            }
 
             juce::Array<juce::var> effects;
             for (auto& e : track.effects)
@@ -201,6 +258,7 @@ namespace ProjectFile
                 s.timeSigDen = den;
             }
         }
+        s.keyLock = root->hasProperty("keyLock") ? juce::jlimit(-1, 23, (int) root->getProperty("keyLock")) : -1;   // files without a key: off, as before
         if (root->hasProperty("master"))
             s.masterVolume = juce::jlimit(0.0f, 1.0f, (float) (double) root->getProperty("master"));
 
@@ -306,6 +364,65 @@ namespace ProjectFile
                         if (track.laneAuto.size() >= 16) break;
                     }
 
+                if (auto* sets = tv.getProperty("laneSet", {}).getArray())
+                    for (auto& lv : *sets)
+                    {
+                        LaneSettings ls;
+                        ls.muted = (bool) lv.getProperty("muted", false);
+                        if (lv.hasProperty("cutoff"))
+                        {
+                            ls.ownSound = true;
+                            ls.cutoff = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("cutoff", 0.65));
+                            ls.resonance = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("resonance", 0.1));
+                            if (lv.hasProperty("a"))
+                            {
+                                ls.env.custom = true;
+                                ls.env.attack = juce::jlimit(0.001f, 8.0f, (float) (double) lv.getProperty("a", 0.01));
+                                ls.env.decay = juce::jlimit(0.001f, 8.0f, (float) (double) lv.getProperty("d", 0.2));
+                                ls.env.sustain = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("s", 0.7));
+                                ls.env.release = juce::jlimit(0.001f, 8.0f, (float) (double) lv.getProperty("r", 0.3));
+                            }
+                        }
+                        if (const auto av = lv.getProperty("arp", {}); av.isObject())
+                        {
+                            ls.ownArp = true;
+                            ls.arp.on = (bool) av.getProperty("on", false);
+                            ls.arp.pattern = juce::jlimit(0, arpNumPatterns - 1, (int) av.getProperty("pattern", 0));
+                            ls.arp.rate = juce::jlimit(0, arpNumRates - 1, (int) av.getProperty("rate", 2));
+                            ls.arp.octaves = juce::jlimit(1, 3, (int) av.getProperty("octaves", 1));
+                            ls.arp.gate = juce::jlimit(0.1f, 1.0f, (float) (double) av.getProperty("gate", 0.6));
+                        }
+                        if (lv.hasProperty("pan"))
+                        {
+                            ls.ownPan = true;
+                            ls.pan = juce::jlimit(-1.0f, 1.0f, (float) (double) lv.getProperty("pan", 0.0));
+                        }
+                        if (auto* fxs = lv.getProperty("effects", {}).getArray())
+                        {
+                            ls.ownFx = true;
+                            for (auto& ev : *fxs)
+                            {
+                                if ((int) ls.effects.size() >= maxEffects)
+                                    break;
+                                const auto typeName = ev.getProperty("type", "").toString();
+                                EffectSlot slot;
+                                slot.type = EffectType::none;
+                                for (auto candidate : { EffectType::delay, EffectType::reverb, EffectType::chorus, EffectType::distortion, EffectType::compressor })
+                                    if (typeName == juce::String(effectInfo(candidate).name).toLowerCase())
+                                        slot.type = candidate;
+                                if (slot.type == EffectType::none)
+                                    continue;
+                                slot.bypass = (bool) ev.getProperty("bypass", false);
+                                if (auto* params = ev.getProperty("p", {}).getArray())
+                                    for (int k = 0; k < 3 && k < params->size(); ++k)
+                                        slot.p[k] = juce::jlimit(0.0f, 1.0f, (float) (double) (*params)[k]);
+                                ls.effects.push_back(slot);
+                            }
+                        }
+                        track.laneSet.push_back(std::move(ls));
+                        if (track.laneSet.size() >= 16) break;
+                    }
+
                 if (auto* effects = tv.getProperty("effects", {}).getArray())
                     for (auto& ev : *effects)
                     {
@@ -345,6 +462,7 @@ namespace ProjectFile
                         clip.patternLength = juce::jmax(0.0, (double) cv.getProperty("loop", 0.0));
                         clip.lane = juce::jlimit(0, 64, (int) cv.getProperty("lane", 0));
                         clip.muted = (bool) cv.getProperty("muted", false);
+                        clip.arp = (bool) cv.getProperty("arp", false);
                         if (auto* notes = cv.getProperty("notes", {}).getArray())
                             for (auto& nv : *notes)
                                 if (auto* a = nv.getArray(); a != nullptr && a->size() >= 4)
@@ -354,6 +472,7 @@ namespace ProjectFile
                                     n.length = juce::jmax(0.0625, (double) (*a)[1]);
                                     n.pitch = juce::jlimit(0, 127, (int) (*a)[2]);
                                     n.velocity = juce::jlimit(0.0f, 1.0f, (float) (double) (*a)[3]);
+                                    n.muted = a->size() >= 5 && (int) (*a)[4] != 0;
                                     clip.notes.push_back(n);
                                 }
                         track.clips.push_back(std::move(clip));

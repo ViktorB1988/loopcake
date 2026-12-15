@@ -84,6 +84,22 @@ void MainComponent::toggleMuteSelectedClips()
     timeline.repaint();
 }
 
+void MainComponent::toggleArpSelectedClips()
+{
+    const auto sel = timeline.allSelected();
+    if (tracksLocked() || sel.empty())
+        return;
+    bool allOn = true;
+    for (const auto& [t, i] : sel)
+        if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].arp)
+            allOn = false;
+    for (const auto& [t, i] : sel)
+        if (SongEdit::validClip(song, t, i))
+            song.tracks[(size_t) t].clips[(size_t) i].arp = !allOn;
+    publishSong();
+    timeline.repaint();
+}
+
 void MainComponent::showClipMenu()
 {
     const auto sel = timeline.allSelected();
@@ -103,6 +119,11 @@ void MainComponent::showClipMenu()
             if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].muted)
                 allMuted = false;
         m.addItem(193, allMuted ? "Unmute" : "Mute", true, allMuted);
+        bool allArp = true;
+        for (const auto& [t, i] : sel)
+            if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].arp)
+                allArp = false;
+        m.addItem(196, "Arpeggiate (ARP)", true, allArp);   // uses the ARP settings of the clip's lane / track
     }
     m.addItem(13, "Duplicate");
     m.addItem(14, "Split at playhead");

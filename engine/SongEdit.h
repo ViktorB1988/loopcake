@@ -340,6 +340,8 @@ namespace SongEdit
         tr.minLanes = std::max(1, std::min(tr.minLanes, n - 1));
         if (lane < (int) tr.laneAuto.size())
             tr.laneAuto.erase(tr.laneAuto.begin() + lane);   // the lanes below move up with their lines
+        if (lane < (int) tr.laneSet.size())
+            tr.laneSet.erase(tr.laneSet.begin() + lane);
         return true;
     }
 

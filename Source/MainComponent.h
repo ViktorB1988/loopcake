@@ -23,6 +23,7 @@
 #include "StepSequencer.h"
 #include "ProjectFile.h"
 #include "TimelineComponent.h"
+#include "NoticeBar.h"
 
 // Main view: transport bar (play, record, click, tempo, filter) above the timeline.
 //   Space = play/stop, R = record, M = metronome, Home = rewind, Delete = remove selected clip,
@@ -94,6 +95,7 @@ private:
     void stopAll();
     void finalizeRecording();
     void toggleMuteSelectedClips();
+    void toggleArpSelectedClips();   // ARP for the highlighted clips (their notes are arpeggiated)
     void createSectionFromSelection();
     void renameSection(int index);
     void commitLoopPasses();
@@ -123,15 +125,17 @@ private:
     void openInstrumentPicker(int t);
 
     // Effects
-    void showEffectsPopup(int track);
+    void showEffectsPopup(int track, int lane = -1);   // lane >= 0: that take lane's own effects
+    void laneSetting(int t, int lane, int what);
+    std::vector<EffectSlot>& fxList(int t, int lane);
     void closeEffectsPopup();
     void layoutEffectsPopup();
     void toggleMixer();
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
     void showNotesForTrack(int track);
-    void openEffectPicker(int t, bool belowHeader = false, bool thenShowPanel = false);
-    void addEffect(int t, EffectType type);
+    void openEffectPicker(int t, bool belowHeader = false, bool thenShowPanel = false, int lane = -1);
+    void addEffect(int t, EffectType type, int lane = -1);
     void syncEffects();   // push every track's effect chain to the audio engine
 
     // VST3 plugins
@@ -254,6 +258,10 @@ private:
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer player;
 
+    juce::String statusMessage;               // a short message in the status row (MIDI controller found / disconnected)
+    juce::uint32 statusMessageUntilMs = 0;    // ... shown for 5 seconds
+    NoticeBar notices;   // messages below the transport buttons
+    void updateNotices();   // checks what is worth telling the user (no MIDI input, no audio device ...)
     TimelineComponent timeline { song, sequencer };
     juce::TooltipWindow tooltipWindow { this, 600 };
     PianoRollComponent pianoRoll { song, sequencer };

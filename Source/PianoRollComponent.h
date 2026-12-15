@@ -132,7 +132,8 @@ private:
     void rampVelocity(bool crescendo);
     void splitNotes(int parts);   // parts > 0: that many equal pieces; 0: pieces of one grid step
     int velTarget = -1;
-    void transposeBy(int semitones);                 // selected notes (or all)
+    void transposeBy(int semitones);
+    void toggleMute(int hitNote);                    // mutes / unmutes the selected notes (or just the one that was hit)                 // selected notes (or all)
     void showContextMenu(const juce::MouseEvent& e);
     void addChord(const std::vector<int>& intervals);   // stack notes above every selected note
     void suitableChord();                                // diatonic triad in the key the clip's notes suggest
@@ -161,6 +162,7 @@ private:
     void updateCursor(int x, int y, bool ctrl);
     int reorderPad = -1, reorderDownY = 0;   // dragging a drum label in the gutter
     bool reordering = false;
+    int middleNote = -1;    // the note under the mouse when the middle button went down (a click without moving mutes it)
     bool panning = false;   // middle mouse button held: drag to move around
     double panViewStart = 0.0;
     int panTopPitch = 0;

@@ -36,12 +36,12 @@ public:
             // Filled in the play colour (blueberry glaze) with a dark icon, like a switched-on button; a little brighter while playing.
             // (the record button is the same, turning red while it records)
             const bool isRec = b.getComponentID() == "rec", on = b.getToggleState();
-            const auto base = Palette::playButton;
+            const auto base = Palette::toolButton;   // the pink of the switched-on tool buttons ("Show other clips")
             juce::Colour top, bottom;
             if (isRec && !on)   // plum button
                 top = bottom = Palette::control;
-            else if (on) { top = base.interpolatedWith(juce::Colours::white, 0.55f); bottom = base; }   // playing: light icing
-            else         { top = base.darker(0.1f); bottom = base.darker(0.4f); }                       // idle: berry gradient
+            else if (on) { top = base.interpolatedWith(juce::Colours::white, 0.4f); bottom = base; }   // playing: lighter
+            else         { top = bottom = base; }                                                        // idle: flat pink
             g.setGradientFill(juce::ColourGradient(top.brighter(lift), 0.0f, r.getY(), bottom.brighter(lift), 0.0f, r.getBottom(), false));
             g.fillRoundedRectangle(r, 10.0f);
             g.setColour(juce::Colours::white.withAlpha(isRec && !on ? 0.0f : 0.12f));
@@ -114,6 +114,22 @@ public:
             g.drawEllipse(area.withSizeKeepingCentre(21.0f, 21.0f), 1.6f);
             g.setColour(juce::Colour(0xffe5484d));
             g.fillEllipse(area.withSizeKeepingCentre(dotSize, dotSize));
+        }
+        else if (id == "metronome")
+        {
+            // A metronome: tapering body with a swinging arm and its weight.
+            const auto c = area.getCentre();
+            g.setColour(col);
+            juce::Path body;
+            body.startNewSubPath(c.x - 4.0f, c.y - 8.5f);
+            body.lineTo(c.x + 4.0f, c.y - 8.5f);
+            body.lineTo(c.x + 7.5f, c.y + 8.5f);
+            body.lineTo(c.x - 7.5f, c.y + 8.5f);
+            body.closeSubPath();
+            g.strokePath(body.createPathWithRoundedCorners(1.5f), juce::PathStrokeType(1.6f));
+            g.drawLine(c.x - 3.0f, c.y + 5.0f, c.x + 3.5f, c.y - 7.0f, 1.6f);   // the arm
+            g.fillRoundedRectangle(c.x + 0.6f - 2.5f, c.y - 2.0f - 1.5f, 5.0f, 3.5f, 1.0f);   // its weight
+            g.drawLine(c.x - 6.0f, c.y + 8.5f, c.x + 6.0f, c.y + 8.5f, 1.6f);
         }
         else
         {

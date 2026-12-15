@@ -49,7 +49,7 @@ namespace engine
         auto offsetOf = [&](double beat) { return std::clamp((int) ((beat - b0) * samplesPerBeat), 0, n - 1); };
         auto relevant = [&](int ci, const Clip& clip)
         {
-            return ((laneMask >> std::min(clip.lane, 31)) & 1u) != 0 && filter.allows(track, ci, clip.lane) && !clip.muted && !(filter.recording && clip.fresh) && !(clip.start + clip.length < b0 || clip.start >= b1);
+            return ((laneMask >> std::min(clip.lane, 31)) & 1u) != 0 && filter.allows(track, ci, clip.lane) && !clipSilent(song.tracks[(size_t) track], clip) && !(filter.recording && clip.fresh) && !(clip.start + clip.length < b0 || clip.start >= b1);
         };
 
         for (int ci = 0; ci < (int) clips.size(); ++ci)
@@ -59,9 +59,11 @@ namespace engine
                 continue;
             forEachClipNote(clip, [&](double start, double length, const Note& note)
             {
+                if (note.muted)
+                    return;
                 const double end = start + length;
                 if (end >= b0 && end < b1)
-                    out.push_back(MidiEvent::noteOff(1, note.pitch, offsetOf(end)));
+                    out.push_back(MidiEvent::noteOff(clip.arp ? 2 : 1, note.pitch, offsetOf(end)));   // (channel 2 marks the notes of clips with ARP, see Core)
             });
         }
 
@@ -74,7 +76,7 @@ namespace engine
                 continue;
             bool carriesOn = false;
             for (int cj = 0; cj < (int) clips.size() && !carriesOn; ++cj)
-                if (cj != ci && ((laneMask >> std::min(clips[(size_t) cj].lane, 31)) & 1u) != 0 && !clips[(size_t) cj].muted && filter.allows(track, cj, clips[(size_t) cj].lane) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
+                if (cj != ci && ((laneMask >> std::min(clips[(size_t) cj].lane, 31)) & 1u) != 0 && !clipSilent(song.tracks[(size_t) track], clips[(size_t) cj]) && filter.allows(track, cj, clips[(size_t) cj].lane) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
                     && clips[(size_t) cj].start + clips[(size_t) cj].length > clipEnd + 1.0e-6)
                     carriesOn = true;
             if (!carriesOn)
@@ -88,11 +90,13 @@ namespace engine
                 continue;
             forEachClipNote(clip, [&](double start, double length, const Note& note)
             {
+                if (note.muted)
+                    return;
                 const int velocity = std::clamp((int) std::lround(note.velocity * 127.0f), 0, 127);
                 if (start >= b0 && start < b1)
-                    out.push_back(MidiEvent::noteOn(1, note.pitch, velocity, offsetOf(start)));
+                    out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, offsetOf(start)));
                 else if (restartInside && start < b0 && start + length > b0)
-                    out.push_back(MidiEvent::noteOn(1, note.pitch, velocity, 0));   // playback starts inside this note
+                    out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, 0));   // playback starts inside this note
             });
         }
     }

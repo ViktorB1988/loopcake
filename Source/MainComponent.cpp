@@ -42,6 +42,7 @@ MainComponent::MainComponent()
 
     playButton.setComponentID("play");
     recButton.setComponentID("rec");
+    clickButton.setComponentID("metronome");   // drawn as an icon
     for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton })
     {
         b->setLookAndFeel(&flatLook);
@@ -399,6 +400,20 @@ MainComponent::MainComponent()
         timeline.repaint();
     };
     timeline.onPickInstrument = [this](int t) { openInstrumentPicker(t); };
+    timeline.onSetLaneMute = [this](int t, int lane, bool on)
+    {
+        if (t < 0 || t >= (int) song.tracks.size() || lane < 0 || lane >= 16 || tracksLocked())
+            return;
+        auto& tk = song.tracks[(size_t) t];
+        if (!on && lane >= (int) tk.laneSet.size())
+            return;
+        laneSettingsFor(tk, lane).muted = on;
+        while (!tk.laneSet.empty() && tk.laneSet.back().isDefault())
+            tk.laneSet.pop_back();
+        publishSong();
+        timeline.repaint();
+    };
+    timeline.onLaneSetting = [this](int t, int lane, int what) { laneSetting(t, lane, what); };
     timeline.onPickEffect = [this](int t) { showEffectsPopup(t); };
     timeline.onMoveClip = [this](int from, int clip, int to, double start, int lane) { moveClip(from, clip, to, start, lane); };
     timeline.onRenameClip = [this](int t, int i, const juce::String& name)
@@ -418,6 +433,8 @@ MainComponent::MainComponent()
             recordEdit();
         }
     };
+    notices.onLayoutChanged = [this] { resized(); };
+    addAndMakeVisible(notices);
     addAndMakeVisible(timeline);
 
     pianoRoll.onChanged = [this] { publishSong(); };
@@ -476,10 +493,10 @@ MainComponent::MainComponent()
     };
     addChildComponent(stepSeq);
 
-    fxPanel.onAdd = [this](int t) { openEffectPicker(t, false); };
+    fxPanel.onAdd = [this](int t) { openEffectPicker(t, false, false, fxPanel.lane); };
     fxPanel.onRemove = [this](int t, int slot)
     {
-        auto& fx = song.tracks[(size_t) t].effects;
+        auto& fx = fxList(t, fxPanel.lane);
         if (slot >= 0 && slot < (int) fx.size())
         {
             captureVstStates();   // slots after this one shift down and reload from their saved state
@@ -492,7 +509,7 @@ MainComponent::MainComponent()
     };
     fxPanel.onToggleBypass = [this](int t, int slot)
     {
-        auto& fx = song.tracks[(size_t) t].effects;
+        auto& fx = fxList(t, fxPanel.lane);
         if (slot >= 0 && slot < (int) fx.size())
         {
             fx[(size_t) slot].bypass = !fx[(size_t) slot].bypass;
@@ -503,7 +520,7 @@ MainComponent::MainComponent()
     };
     fxPanel.onParam = [this](int t, int slot, int param, float value)
     {
-        auto& fx = song.tracks[(size_t) t].effects;
+        auto& fx = fxList(t, fxPanel.lane);
         if (slot >= 0 && slot < (int) fx.size())
         {
             fx[(size_t) slot].p[param] = value;
@@ -735,7 +752,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
             if (!tracksLocked() && armedTrack >= 0 && armedTrack < (int) song.tracks.size() && laneCountOf(song.tracks[(size_t) armedTrack]) < 16)
                 timeline.onAddLane(armedTrack);
         }
-        else if (code == 'N')                    newProject();
+        else if (code == 'N' || code == 'P')        newProject();   // Ctrl+N or Ctrl+P: new project
         else if (code == 'W')                    closeProject(activeProject);
         else if (code == 'Z' && !shift)          undo();
         else if (k.getKeyCode() == juce::KeyPress::homeKey) { seek(0.0); timeline.scrollToPlayhead(); }   // Ctrl+Home: very start of the song
@@ -804,9 +821,15 @@ void MainComponent::timerCallback()
     if (exporting)
         return;   // the export drives the engine: nothing else may touch it meanwhile
     pollRecordHold();
+    if (statusMessage.isNotEmpty() && (juce::int32) (juce::Time::getMillisecondCounter() - statusMessageUntilMs) >= 0)
+    {
+        statusMessage = {};   // the 5 seconds are over
+        repaint();
+    }
     if (++tick % 30 == 0)
     {
         rescanInputs();
+        updateNotices();
         saveSettingsIfChanged();
     }
     if (pianoRollOpen && pianoRoll.inGroup() && editSerial != rollSerialSeen)
@@ -1009,15 +1032,20 @@ void MainComponent::resized()
     projectTabs.setBounds(r.removeFromTop(tabsH));
     r.removeFromBottom(statusH);
     auto bar = r.removeFromTop(topBarH).reduced(10, 10);
+    {
+        const auto noticeArea = r.removeFromTop(notices.heightNeeded());   // (below the transport buttons; the tracks move down)
+        notices.setBounds(noticeArea);
+        notices.setVisible(noticeArea.getHeight() > 0);
+    }
 
     dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
 
     // Transport in the middle, tempo and position on the right.
-    const int transportW = 44 + 8 + 44 + 16 + 92 + 8 + 62;
+    const int transportW = 44 + 8 + 44 + 16 + 44 + 8 + 62;
     auto transport = bar.withSizeKeepingCentre(transportW, bar.getHeight());
     playButton.setBounds(transport.removeFromLeft(44));  transport.removeFromLeft(8);
     recButton.setBounds(transport.removeFromLeft(44));   transport.removeFromLeft(16);
-    clickButton.setBounds(transport.removeFromLeft(92));  transport.removeFromLeft(8);
+    clickButton.setBounds(transport.removeFromLeft(44));  transport.removeFromLeft(8);
     loopButton.setBounds(transport.removeFromLeft(62));
     quantizeButton.setBounds(bar.removeFromRight(96));   // far right
     bar.removeFromRight(8);
@@ -1062,12 +1090,22 @@ void MainComponent::resized()
 void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(bg);
-    g.setColour(Palette::topBar);
+    g.setColour(Palette::rollBg);   // the transport row: the same dark colour as the piano roll's tool bar (and the notice strip below it)
     g.fillRect(0, menuH + tabsH, getWidth(), topBarH);
+    g.setColour(Palette::gridBar.withAlpha(0.45f));   // divider between the project tabs and the transport row
+    g.fillRect(0, menuH + tabsH, getWidth(), 1);
     g.setColour(dim);
     g.setFont(Palette::fs(12.0f));
     auto area = juce::Rectangle<int>(12, getHeight() - statusH, getWidth() - 24, statusH);
     g.drawText("MIDI: " + deviceNames.trim().replace("\n", ", "), area.removeFromLeft(220), juce::Justification::centredLeft);
+    if (statusMessage.isNotEmpty())
+    {
+        // Just text, in the pink the messages at the top are filled with.
+        g.setFont(Palette::fs(12.0f));
+        g.setColour(Palette::toolButton);
+        g.drawText(statusMessage, juce::Rectangle<int>(0, getHeight() - statusH, getWidth(), statusH), juce::Justification::centred);
+        g.setColour(dim);   // (back to the normal status colour for the text drawn below)
+    }
     g.drawText("Space play   R rec   T track   I instrument   E effects   J find line   Enter edit   D copy   S split   Del   Ctrl+Z undo   Ctrl+S save",
                area, juce::Justification::centredRight);
 }

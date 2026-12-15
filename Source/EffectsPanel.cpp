@@ -26,12 +26,12 @@ void EffectsPanel::paint(juce::Graphics& g)
 
     g.setColour(dim);
     g.setFont(Palette::fs(11.5f));
-    g.drawText("Effects on " + juce::String(tr.name), margin, 3, getWidth() - 2 * margin, 16,
+    g.drawText((lane >= 0 ? "Effects of lane " + juce::String(lane + 1) + " on " : juce::String("Effects on ")) + juce::String(tr.name), margin, 3, getWidth() - 2 * margin, 16,
                juce::Justification::left);
 
-    for (int i = 0; i < (int) tr.effects.size(); ++i)
+    for (int i = 0; i < (int) list().size(); ++i)
     {
-        const auto& slot = tr.effects[(size_t) i];
+        const auto& slot = list()[(size_t) i];
         const auto& info = effectInfo(slot.type);
         const auto c = cardRect(i);
 
@@ -100,7 +100,7 @@ void EffectsPanel::paint(juce::Graphics& g)
     }
 
     // Arrows between the effects: the sound runs through them from left to right.
-    for (int i = 0; i + 1 < (int) tr.effects.size(); ++i)
+    for (int i = 0; i + 1 < (int) list().size(); ++i)
     {
         const auto a = cardRect(i), b = cardRect(i + 1);
         const float cx = (float) (a.getRight() + b.getX()) * 0.5f, cy = (float) a.getCentreY();
@@ -114,14 +114,14 @@ void EffectsPanel::paint(juce::Graphics& g)
         g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    if ((int) tr.effects.size() < maxEffects && addVisible())   // the "+ Add effect" card returns once the new effect has faded in
+    if ((int) list().size() < maxEffects && addVisible())   // the "+ Add effect" card returns once the new effect has faded in
     {
         // It fades in right after the new effect has (a quarter of a second).
         const double since = flashIndex < 0 ? 1.0e9 : juce::Time::getMillisecondCounterHiRes() - flashStartMs - fadeInMs;
         const bool fading = since < 250.0;
         if (fading)
             g.beginTransparencyLayer(juce::jlimit(0.0f, 1.0f, (float) (since / 250.0)));
-        const auto c = cardRect((int) tr.effects.size());
+        const auto c = cardRect((int) list().size());
         g.setColour(edge);
         g.drawRoundedRectangle(c.toFloat(), 6.0f, 1.0f);
         g.setColour(dim);
@@ -137,7 +137,7 @@ EffectsPanel::Hit EffectsPanel::hitTest(juce::Point<int> p) const
     Hit h;
     if (track < 0 || track >= (int) song.tracks.size())
         return h;
-    const int count = (int) song.tracks[(size_t) track].effects.size();
+    const int count = (int) list().size();
 
     for (int i = 0; i < count; ++i)
     {
@@ -146,7 +146,7 @@ EffectsPanel::Hit EffectsPanel::hitTest(juce::Point<int> p) const
         h.slot = i;
         if (bypassRect(i).contains(p))      h.part = Part::bypass;
         else if (removeRect(i).contains(p)) h.part = Part::remove;
-        else if (song.tracks[(size_t) track].effects[(size_t) i].type == EffectType::vst)
+        else if (list()[(size_t) i].type == EffectType::vst)
         {
             if (openRect(i).contains(p)) h.part = Part::open;
         }
@@ -200,7 +200,7 @@ void EffectsPanel::mouseDoubleClick(const juce::MouseEvent& e)
     const auto h = hitTest(e.getPosition());
     if (h.part == Part::param && onParam && track < (int) song.tracks.size())
     {
-        const auto type = song.tracks[(size_t) track].effects[(size_t) h.slot].type;
+        const auto type = list()[(size_t) h.slot].type;
         onParam(track, h.slot, h.param, effectInfo(type).defaults[h.param]);   // back to the default value
     }
 }

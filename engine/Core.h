@@ -58,6 +58,9 @@ namespace engine
             PianoEngine piano;
             ToneEngine tone;
             std::vector<MidiEvent> events;
+            Arpeggiator arp;   // the lane's own arpeggiator
+            std::unique_ptr<Effect> fx[maxEffects];   // own insert effects (when the lane overrides the track's)
+            EffectType fxType[maxEffects] {};          // message thread only
             std::int64_t idle = 0;   // samples since it last had a line to follow (tails still ring for a while)
             LaneSet() { drum.setParams(&synth.params); piano.setParams(&synth.params); tone.setParams(&synth.params); }
         };
@@ -78,7 +81,8 @@ namespace engine
         // insert effects) as the desktop's syncEngines does. Hosted plugins (VST) are not touched.
         void applySettings(const Song& s);        // = applyTrackSettings + applyEffects
         void applyTrackSettings(const Song& s);   // per-track sound settings, instrument and master volume
-        void applyEffects(const Song& s);         // built-in insert effects (hosted plugins are left alone)
+        void applyLaneEffects(const Song& s);     // the own effects of take lanes
+        void applyEffects(const Song& s);         // built-in insert effects (hosted plugins are left alone); also the lanes' own ones
         void setEffect(int track, int slot, EffectType type, bool bypass, const float params[3]);
         void installEffect(int track, int slot, std::unique_ptr<Effect> fresh, EffectType type);   // e.g. a hosted plugin
         Effect* effectAt(int track, int slot) const;
@@ -178,10 +182,11 @@ namespace engine
         // audio-thread-only state
         std::vector<MidiEvent> trackEvents[maxTracks];   // each track's notes for the current block
         Arpeggiator arp[maxTracks];
-        std::vector<MidiEvent> eventsOut, songEvents, noEvents;
+        std::vector<MidiEvent> eventsOut, songEvents, noEvents, laneArpOut, arpIn, arpRest;
         double freeClock = 0.0;   // arp clock while the song is stopped
         std::vector<float> scratch[AudioView::maxChannels];
         std::vector<float> laneScratch[AudioView::maxChannels];
+        std::vector<float> postFx[AudioView::maxChannels];   // lanes with their own effects, added after the track's effects
         std::atomic<LaneSet*> laneSets[maxTracks][maxLaneSets] = {};
         std::unique_ptr<LaneSet> laneSetStore[maxTracks][maxLaneSets];
         void ensureLaneSets(const Song& s);
