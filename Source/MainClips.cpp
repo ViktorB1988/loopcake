@@ -37,6 +37,37 @@ void MainComponent::combineSelectedClips()
         pianoRoll.setClip(r.track, r.clip);
 }
 
+// Right-click on highlighted clips > Create Section: a named border around them (only when no clip in that area is left out).
+void MainComponent::createSectionFromSelection()
+{
+    const int index = tracksLocked() ? -1 : SongEdit::createSection(song, timeline.allSelected());
+    if (index < 0)
+        return;
+    publishSong();
+    timeline.repaint();
+    renameSection(index);   // ask for a name right away (the suggested letter can simply be kept)
+}
+
+void MainComponent::renameSection(int index)
+{
+    if (index < 0 || index >= (int) song.sections.size())
+        return;
+    auto* w = new juce::AlertWindow("Rename section", "Name of the section:", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor("name", song.sections[(size_t) index].name);
+    w->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    w->enterModalState(true, juce::ModalCallbackFunction::create([this, w, index](int r)
+    {
+        const auto name = w->getTextEditorContents("name").trim().substring(0, 12);
+        if (r == 1 && name.isNotEmpty() && index < (int) song.sections.size())
+        {
+            song.sections[(size_t) index].name = name.toStdString();
+            publishSong();
+            timeline.repaint();
+        }
+    }), true);
+}
+
 void MainComponent::toggleMuteSelectedClips()
 {
     const auto sel = timeline.allSelected();
@@ -59,6 +90,10 @@ void MainComponent::showClipMenu()
     if (sel.empty())
         return;
     juce::PopupMenu m;
+    {
+        Section area;
+        m.addItem(195, "Create Section", SongEdit::sectionArea(song, sel, area) && (int) song.sections.size() < maxSections);
+    }
     m.addItem(191, "Combine into one clip", SongEdit::canCombine(song, sel));
     m.addSeparator();
     m.addItem(12, "Edit notes");

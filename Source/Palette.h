@@ -95,12 +95,13 @@ namespace Palette
     constexpr int numSwatches = 8;
     inline juce::Colour swatch(int i)
     {
-        static const juce::uint32 layers[numSwatches] = { 0xffff85bd, 0xffffb877, 0xffffe08a, 0xff8fe3b8, 0xff7fdcd8, 0xff8fc8ff, 0xffc9a0ff, 0xffff9a8f };
+        // "Berry sunset": a gradient from pink through peach to violet and blue
+        static const juce::uint32 layers[numSwatches] = { 0xfff2799f, 0xfff594b8, 0xffffb08a, 0xffffcb8a, 0xffd79cf0, 0xffb49bf5, 0xff8f9df2, 0xff8cc4f2 };
         return juce::Colour(layers[((i % numSwatches) + numSwatches) % numSwatches]);
     }
     inline const char* swatchName(int i)
     {
-        static const char* names[numSwatches] = { "Pink", "Orange", "Yellow", "Mint", "Teal", "Blue", "Lavender", "Coral" };
+        static const char* names[numSwatches] = { "Cherry", "Rose", "Peach", "Apricot", "Orchid", "Wisteria", "Periwinkle", "Ice" };
         return names[((i % numSwatches) + numSwatches) % numSwatches];
     }
     inline juce::Colour trackColour(int colourIndex) { return swatch(colourIndex < 0 ? 0 : colourIndex); }

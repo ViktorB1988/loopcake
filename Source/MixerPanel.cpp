@@ -27,7 +27,7 @@ void MixerPanel::paint(juce::Graphics& g)
 
         g.setColour(t == armedTrack ? armed : card);
         g.fillRoundedRectangle(s.toFloat(), 6.0f);
-        const auto tc = Palette::trackColour(tr.colour);
+        const auto tc = Palette::trackColour(effectiveColour(tr));
         g.setColour(t == armedTrack ? tc : edge);
         g.drawRoundedRectangle(s.toFloat(), 6.0f, 1.0f);
 

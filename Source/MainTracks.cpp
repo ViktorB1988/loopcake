@@ -116,6 +116,7 @@ void MainComponent::closePianoRoll()
 
 void MainComponent::syncEngines()
 {
+    refreshAutoColours();
     sequencer.applyTrackSettings(song);
 
     if (armedTrack >= (int) song.tracks.size())

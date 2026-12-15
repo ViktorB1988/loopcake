@@ -20,8 +20,26 @@ public:
     std::function<void()> onOpenClip;                  // double-click on a clip
     std::function<void(int track, int clip)> onSelect; // a track was armed and/or a clip selected (clip -1 = none)
     std::function<void(int track, bool mute)> onSetMute;
+    bool vividClips = false;   // "different colour per track" is on: clips are drawn with more colour
+    std::function<void(int section)> onRenameSection;
+    std::function<void(int section)> onDeleteSection;
+    std::function<void(int section, double delta)> onMoveSection;   // a section dragged sideways (beats)
+    double secDownBeat = 0.0;   // grab point inside the section (pixels)
+    float secGhostX = 0.0f;
+    int secDrag = -1;           // section whose name tab is being dragged
+    double secDragDelta = 0.0;
+    std::function<void(int section)> onToggleSection;   // collapse / expand
+    bool inCollapsedSection(int t, const Clip& c) const
+    {
+        for (const auto& sc : song.sections)
+            if (sc.collapsed && t >= sc.firstTrack && t <= sc.lastTrack && c.start < sc.end - 1.0e-9 && c.start + c.length > sc.start + 1.0e-9)
+                return true;
+        return false;
+    }
     std::function<void(int track, bool solo)> onSetSolo;   // S button: only soloed tracks play
     bool soloed[maxTracks] = {};   // set by the owner
+    std::pair<int, int> clipSolo { -1, -1 };   // set by the owner: the clip that is temporarily the only one played (marked with an S)
+    std::function<void(int track, int clip)> onMiddleClickClip;   // middle click on a clip
     unsigned soloedLanes[maxTracks] = {};   // set by the owner: bit n = take lane n of the track is soloed
     std::function<void(int track, int lane, bool solo)> onSetLaneSolo;   // long press on an empty spot of a lane
     bool anySolo() const { for (int t = 0; t < numTracks(); ++t) if (soloed[t] || soloedLanes[t] != 0) return true; return false; }
@@ -43,8 +61,8 @@ public:
         return !anySolo() || soloed[t] || soloedLanes[t] != 0;
     }
     std::function<void(int track, float volume)> onSetVolume;
-    std::function<void(int track, std::vector<AutoPoint> points)> onSetAutomation;
-    std::function<void(std::vector<std::pair<int, int>> clips, double delta)> onMoveClips;   // several highlighted clips dragged sideways
+    std::function<void(int track, int lane, std::vector<AutoPoint> points)> onSetAutomation;   // lane -1: the track line, -2: clear every lane line
+    std::function<void(std::vector<std::pair<int, int>> clips, double delta, int dTrack, int dLane)> onMoveClips;   // several highlighted clips dragged
     std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
     std::function<void()> onClipMenu;   // right-click on a clip (the clip, or the group it belongs to, is highlighted)
     bool deselectingClip = false;   // true while onSelect reports "clip un-highlighted by clicking it again"
@@ -164,7 +182,7 @@ public:
     void zoomBy(double factor)
     {
         const double visible = (getWidth() - headerW) / ppb;
-        const double head = sequencer.getPositionBeats();
+        const double head = warp(sequencer.getPositionBeats());
         const double anchor = (head >= viewStart && head <= viewStart + visible) ? head : viewStart + visible * 0.5;
         const double frac = (anchor - viewStart) / visible;
         ppb = factor == 0.0 ? 40.0 : juce::jlimit(minPpb, 240.0, ppb * factor);
@@ -284,15 +302,22 @@ private:
     juce::Rectangle<int> arpRect(int t) const        { return { headerW - 122, laneTop(t) + 21, 24, 14 }; }   // arpeggiator on / off
     juce::Rectangle<int> arpMoreRect(int t) const    { return { headerW - 97, laneTop(t) + 21, 11, 14 }; }    // little arrow: opens the arpeggiator popup
     juce::Rectangle<int> autoRect(int t) const       { return { headerW - 70, laneTop(t) + 3, 18, 16 }; }   // toggle: edit the volume line
-    float autoY(int t, float v) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + blockH(t) - 14); return bot - v * (bot - top); }
-    float autoValueAt(int t, float y) const { const float top = (float) laneTop(t) + 9.0f, bot = (float) (laneTop(t) + blockH(t) - 14); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
+    // Volume lines: a track with one lane has one line over its whole height; with several lanes every lane has its own line (in its row).
+    bool perLane(int t) const { return laneCount(t) > 1; }
+    int autoLaneAt(int t, int y) const { return perLane(t) ? laneAtY(t, y) : -1; }
+    const std::vector<AutoPoint>& autoPts(int t, int lane) const { return lane < 0 ? song.tracks[(size_t) t].volumeAuto : laneAutoOf(song.tracks[(size_t) t], lane); }
+    float autoTop(int t, int lane) const { return (float) (lane < 0 ? laneTop(t) : clipTop(t, lane)) + 9.0f; }
+    float autoBot(int t, int lane) const { return (float) ((lane < 0 ? laneTop(t) + blockH(t) : clipTop(t, lane) + laneHeight(t)) - 14); }
+    float autoY(int t, int lane, float v) const { const float top = autoTop(t, lane), bot = autoBot(t, lane); return bot - v * (bot - top); }
+    float autoValueAt(int t, int lane, float y) const { const float top = autoTop(t, lane), bot = autoBot(t, lane); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
     bool toggleOnUp = false;
     bool dragGroup = false, groupMoving = false;   // several highlighted clips are being dragged
     double groupGrab = 0.0, groupDelta = 0.0;
+    int groupGrabTrack = 0, groupGrabLane = 0, groupDTrack = 0, groupDLane = 0;
     int collapseTrack = -1, collapseClip = -1;      // a click on one of several highlighted clips (no drag) keeps just that one   // the highlighted clip was clicked: a plain click removes the highlight
     int autoMode[maxTracks] = {};   // volume button: 0 = nothing shown, 1 = show the volume line, 2 = editable
     bool autoEdit(int t) const { return autoMode[t] == 2; }
-    int autoDragTrack = -1, autoDragIdx = -1;
+    int autoDragTrack = -1, autoDragLane = -1, autoDragIdx = -1;
     juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + 21, headerW - 138, 14 }; }
     juce::Rectangle<int> envRect(int t) const        { return { headerW - 84, laneTop(t) + 21, 36, 14 }; }   // opens the envelope popup
     juce::Rectangle<int> fxRect(int t) const         { return { headerW - 44, laneTop(t) + 21, 36, 14 }; }
@@ -307,8 +332,39 @@ private:
     juce::Rectangle<int> masterRect() const { return { headerW - 50, 9, 42, 10 }; }
     int filterDragTrack = -1, filterDragWhich = 0;
 
-    float beatToX(double beat) const { return (float) (headerW + (beat - viewStart) * ppb); }
-    double xToBeat(float x) const    { return viewStart + (x - headerW) / ppb; }
+    // Collapsed sections are squeezed to a fixed-width block: time is "warped" there (viewStart is in warped beats).
+    struct Squeezed { double s, e; };
+    std::vector<Squeezed> squeezed;   // merged time ranges of the collapsed sections, in order
+    double blockBeats() const { return juce::jmax(0.5, 70.0 / ppb); }   // what a squeezed range counts for (70 pixels wide)
+    double warp(double b) const
+    {
+        double out = b;
+        const double lc = blockBeats();
+        for (const auto& r : squeezed)
+        {
+            const double len = r.e - r.s;
+            if (b >= r.e) out -= len - lc;
+            else { if (b > r.s) out -= (b - r.s) * (1.0 - lc / len); break; }
+        }
+        return out;
+    }
+    double unwarp(double w) const
+    {
+        double removed = 0.0;
+        const double lc = blockBeats();
+        for (const auto& r : squeezed)
+        {
+            const double ws = r.s - removed, we = ws + lc;
+            if (w < ws) break;
+            if (w <= we) return r.s + (w - ws) / lc * (r.e - r.s);
+            removed += (r.e - r.s) - lc;
+        }
+        return w + removed;
+    }
+    float beatToX(double beat) const { return (float) (headerW + (warp(beat) - viewStart) * ppb); }
+    double xToBeat(float x) const    { return unwarp(viewStart + (x - headerW) / ppb); }
+    float wpx(double start, double len) const { return beatToX(start + len) - beatToX(start); }   // width of a time span on screen
+    void refreshSqueezed();   // rebuilds the squeezed ranges when sections were collapsed / expanded; the view stays where it is
     void seekTo(float x, double grid = 1.0);
     bool nearPlayhead(int x, int y) const;
     bool draggingHead = false;
@@ -325,6 +381,22 @@ private:
     const Song& song;
     Sequencer& sequencer;
     double viewStart = 0.0;
+    int middleClipT = -1, middleClipI = -1;   // the clip under the mouse when the middle button went down (a click without moving acts on it)
+    // Sections: a border around the area, a small name tab at its bottom left.
+    juce::Rectangle<float> sectionRect(const Section& sc) const
+    {
+        const int t0 = juce::jlimit(0, numTracks() - 1, sc.firstTrack), t1 = juce::jlimit(0, numTracks() - 1, sc.lastTrack);
+        const float x0 = beatToX(sc.start), x1 = beatToX(sc.end);
+        return { x0, (float) laneTop(t0), x1 - x0, (float) (laneTop(t1) + blockH(t1) - laneTop(t0)) - 2.0f };
+    }
+    juce::Rectangle<int> sectionLabelRect(const Section& sc) const
+    {
+        const auto r = sectionRect(sc);
+        return { (int) r.getX() + 3, (int) r.getBottom() - 19, 22 + 7 * (int) sc.name.size(), 16 };
+    }
+    bool marquee = false;                      // dragging a selection rectangle over the clips
+    juce::Rectangle<int> marqueeRect;
+    std::vector<std::pair<int, int>> marqueeBase;   // the clips that were highlighted before (kept with Shift)
     bool panning = false;   // middle mouse button held: drag to move around the timeline
     double panViewStart = 0.0;
     int panScrollY = 0;

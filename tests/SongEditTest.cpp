@@ -345,6 +345,41 @@ int main()
         core.render(ch, 2, 441, none, nullptr);   // stop: fades out, no crash
         CHECK(core.takeMasterPeak() > 0.0f);
     }
+    // A take lane with its own volume line is mixed on its own: a flat zero line silences that lane only.
+    {
+        auto peakWith = [](bool lane0, bool lane1, bool silenceLane1)
+        {
+            engine::Core core;
+            core.prepare(44100.0);
+            auto song = std::make_shared<Song>();
+            song->bpm = 120.0; song->tracks.resize(1);
+            Note note; note.start = 0; note.length = 2; note.pitch = 60; note.velocity = 0.8f;
+            for (int lane = 0; lane < 2; ++lane)
+            {
+                if ((lane == 0 && !lane0) || (lane == 1 && !lane1)) continue;
+                Clip c; c.start = 0; c.length = 4; c.lane = lane; c.notes.push_back(note);
+                song->tracks[0].clips.push_back(c);
+            }
+            if (silenceLane1)
+                song->tracks[0].laneAuto = { {}, { { 0.0, 0.0f } } };
+            core.setSong(song);
+            core.setInstrument(0, Instrument::synth);
+            core.setMetronome(false);
+            core.setPlaying(true);
+            std::vector<float> l(441), r(441);
+            float* ch[2] = { l.data(), r.data() };
+            std::vector<engine::MidiEvent> none;
+            float peak = 0.0f;
+            for (int b = 0; b < 40; ++b)
+            {
+                core.render(ch, 2, 441, none, nullptr);
+                for (float x : l) peak = std::max(peak, std::abs(x));
+            }
+            return peak;
+        };
+        CHECK(peakWith(false, true, true) < 1.0e-6f);          // only the silenced lane plays: nothing is heard
+        CHECK(peakWith(true, false, true) > 0.01f);            // lane 0 unaffected
+    }
     // Loop playback wraps sample-accurately inside a block; recorded events keep counting on over the passes.
     {
         engine::Core core;
@@ -495,6 +530,45 @@ int main()
         const auto placed = SongEdit::pasteClips(s, { { 0, a }, { 0, b } }, 4.0);   // wanted on top of the originals: lands right behind them
         CHECK(placed.size() == 2 && s.tracks[0].clips.size() == 4);
         CHECK(s.tracks[0].clips[2].start == 8.0 && s.tracks[0].clips[2].lane == 0 && s.tracks[0].clips[3].start == 8.0 && s.tracks[0].clips[3].lane == 1);
+    }
+
+    {
+        // moveClipsTo: several clips to another track / lane together
+        Song s;
+        s.tracks.resize(3);
+        Clip a, b;
+        a.start = 0.0; a.length = 4.0; b.start = 4.0; b.length = 4.0;
+        s.tracks[0].clips = { a, b };
+        auto placed = SongEdit::moveClipsTo(s, { { 0, 0 }, { 0, 1 } }, 0.0, 2, 0);
+        CHECK(placed.size() == 2 && s.tracks[0].clips.empty() && s.tracks[2].clips.size() == 2);
+        CHECK(placed[0].first == 2 && s.tracks[2].clips[(size_t) placed[0].second].start == 0.0 && s.tracks[2].clips[(size_t) placed[1].second].start == 4.0);
+        CHECK(SongEdit::moveClipsTo(s, { { 2, 0 }, { 2, 1 } }, 0.0, 1, 0).empty());      // would leave the tracks
+        CHECK(SongEdit::moveClipsTo(s, { { 2, 0 }, { 2, 1 } }, 0.0, 0, -1).empty());     // above the first lane
+        placed = SongEdit::moveClipsTo(s, { { 2, 0 }, { 2, 1 } }, -9.0, 0, 1);
+        CHECK(placed.size() == 2 && s.tracks[2].clips[0].lane == 1 && s.tracks[2].clips[1].lane == 1 && s.tracks[2].clips[0].start + s.tracks[2].clips[1].start == 4.0);
+    }
+
+    {
+        // sections: only when every clip in the area is highlighted
+        Song s;
+        s.tracks.resize(3);
+        Clip c; c.length = 4;
+        c.start = 0; s.tracks[0].clips.push_back(c);          // 0:0
+        c.start = 4; s.tracks[0].clips.push_back(c);          // 0:1
+        c.start = 0; s.tracks[1].clips.push_back(c);          // 1:0
+        c.start = 8; s.tracks[2].clips.push_back(c);          // 2:0 (outside)
+        Section area;
+        CHECK(SongEdit::sectionArea(s, { { 0, 0 }, { 0, 1 }, { 1, 0 } }, area) && area.start == 0.0 && area.end == 8.0 && area.firstTrack == 0 && area.lastTrack == 1);
+        CHECK(!SongEdit::sectionArea(s, { { 0, 1 }, { 1, 0 } }, area));      // 0:0 lies inside the area but is left out
+        CHECK(SongEdit::createSection(s, { { 0, 0 }, { 0, 1 }, { 1, 0 } }) == 0 && s.sections[0].name == "A");
+        CHECK(SongEdit::createSection(s, { { 2, 0 } }) == 1 && s.sections[1].name == "B");
+        CHECK((int) SongEdit::clipsInSection(s, s.sections[0]).size() == 3);
+        SongEdit::removeTrack(s, 0);                                           // the tracks below move up, the section shrinks
+        CHECK(s.sections.size() == 2 && s.sections[0].firstTrack == 0 && s.sections[0].lastTrack == 0 && s.sections[1].firstTrack == 1);
+        CHECK(SongEdit::moveSection(s, 0, 8.0) && s.sections[0].start == 8.0 && s.sections[0].end == 16.0);   // clips follow
+        CHECK(s.tracks[0].clips[0].start == 8.0 && s.tracks[1].clips[0].start == 8.0);   // (the second track's clip was already at 8 and not in it)
+        CHECK(SongEdit::moveSection(s, 0, -100.0) && s.sections[0].start == 0.0);                                   // stops at the song start
+        CHECK(SongEdit::deleteSection(s, 0) && s.sections.size() == 1);
     }
 
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);

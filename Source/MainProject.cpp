@@ -310,7 +310,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -322,6 +322,8 @@ void MainComponent::loadSettings()
     {
         sequencer.setMetronome(xml->getBoolAttribute("metronome", true));
         countIn = xml->getBoolAttribute("countIn", false);
+        colourPerTrack = xml->getBoolAttribute("colourPerTrack", false);
+        refreshAutoColours();
         quantizeRec = xml->getBoolAttribute("quantizeRec", false);
         sequencer.setClickStep(xml->getDoubleAttribute("clickStep", 1.0));
         setKeyLock(juce::jlimit(-1, 23, xml->getIntAttribute("keyLock", -1)));
@@ -365,6 +367,7 @@ void MainComponent::saveSettingsIfChanged()
     juce::XmlElement xml("Settings");
     xml.setAttribute("metronome", sequencer.isMetronomeOn());
     xml.setAttribute("countIn", countIn);
+    xml.setAttribute("colourPerTrack", colourPerTrack);
     xml.setAttribute("quantizeRec", quantizeRec);
     xml.setAttribute("clickStep", sequencer.getClickStep());
     xml.setAttribute("keyLock", keyLockIndex);

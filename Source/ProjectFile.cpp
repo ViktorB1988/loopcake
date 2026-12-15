@@ -70,6 +70,8 @@ namespace ProjectFile
                 t->setProperty("lanes", track.minLanes);
             if (track.colour >= 0)
                 t->setProperty("colour", track.colour);
+            if (track.autoSlot >= 0)
+                t->setProperty("autoSlot", track.autoSlot);
             if (track.env.custom)
             {
                 auto* eo = new juce::DynamicObject();
@@ -118,6 +120,18 @@ namespace ProjectFile
                 }
                 t->setProperty("volumeAuto", juce::var(pts));
             }
+            if (!track.laneAuto.empty())
+            {
+                juce::Array<juce::var> lines;   // optional: one volume line per take lane (index = lane), each a list of [beat, value]
+                for (auto& line : track.laneAuto)
+                {
+                    juce::Array<juce::var> pts;
+                    for (auto& p : line)
+                        pts.add(juce::var(juce::Array<juce::var> { juce::var(p.beat), juce::var((double) p.value) }));
+                    lines.add(juce::var(pts));
+                }
+                t->setProperty("laneAuto", juce::var(lines));
+            }
 
             juce::Array<juce::var> effects;
             for (auto& e : track.effects)
@@ -153,6 +167,17 @@ namespace ProjectFile
                 markers.add(juce::var(pair));
             }
             root->setProperty("markers", juce::var(markers));
+        }
+        if (!song.sections.empty())
+        {
+            juce::Array<juce::var> sections;   // optional: named rectangles [name, start, end, firstTrack, lastTrack]
+            for (auto& sc : song.sections)
+            {
+                juce::Array<juce::var> a;
+                a.add(juce::String(sc.name)); a.add(sc.start); a.add(sc.end); a.add(sc.firstTrack); a.add(sc.lastTrack); a.add(sc.collapsed);
+                sections.add(juce::var(a));
+            }
+            root->setProperty("sections", juce::var(sections));
         }
         return juce::JSON::toString(juce::var(root));
     }
@@ -223,6 +248,7 @@ namespace ProjectFile
                 }
                 track.minLanes = juce::jlimit(1, 16, (int) tv.getProperty("lanes", 1));
                 track.colour = juce::jlimit(-1, 7, (int) tv.getProperty("colour", -1));
+                track.autoSlot = juce::jlimit(-1, 7, (int) tv.getProperty("autoSlot", -1));
                 {
                     const auto av = tv.getProperty("arp", {});
                     if (av.isObject())
@@ -268,6 +294,17 @@ namespace ProjectFile
                     for (auto& pv : *pts)
                         if (auto* pair = pv.getArray(); pair != nullptr && pair->size() >= 2)
                             track.volumeAuto.push_back({ (double) (*pair)[0], juce::jlimit(0.0f, 1.0f, (float) (double) (*pair)[1]) });
+
+                if (auto* lines = tv.getProperty("laneAuto", {}).getArray())
+                    for (auto& lv : *lines)
+                    {
+                        track.laneAuto.emplace_back();
+                        if (auto* pts = lv.getArray())
+                            for (auto& pv : *pts)
+                                if (auto* pair = pv.getArray(); pair != nullptr && pair->size() >= 2)
+                                    track.laneAuto.back().push_back({ (double) (*pair)[0], juce::jlimit(0.0f, 1.0f, (float) (double) (*pair)[1]) });
+                        if (track.laneAuto.size() >= 16) break;
+                    }
 
                 if (auto* effects = tv.getProperty("effects", {}).getArray())
                     for (auto& ev : *effects)
@@ -333,6 +370,20 @@ namespace ProjectFile
                     if (auto* pair = mv.getArray(); pair != nullptr && pair->size() >= 2)
                         s.markers.push_back({ juce::jmax(0.0, (double) (*pair)[0]), (*pair)[1].toString().toStdString() });
         std::stable_sort(s.markers.begin(), s.markers.end(), [](const Marker& a, const Marker& b) { return a.beat < b.beat; });
+        if (auto* sections = root->getProperty("sections").getArray())
+            for (auto& sv : *sections)
+                if ((int) s.sections.size() < maxSections)
+                    if (auto* a = sv.getArray(); a != nullptr && a->size() >= 5)
+                    {
+                        Section sc;
+                        sc.name = (*a)[0].toString().toStdString();
+                        sc.start = juce::jmax(0.0, (double) (*a)[1]);
+                        sc.end = juce::jmax(sc.start + 1.0, (double) (*a)[2]);
+                        sc.firstTrack = juce::jlimit(0, (int) s.tracks.size() - 1, (int) (*a)[3]);
+                        sc.lastTrack = juce::jlimit(sc.firstTrack, (int) s.tracks.size() - 1, (int) (*a)[4]);
+                        sc.collapsed = a->size() >= 6 && (bool) (*a)[5];
+                        s.sections.push_back(sc);
+                    }
 
         song = std::move(s);
         return true;

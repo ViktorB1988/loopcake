@@ -823,7 +823,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             {
                 if (t == trackIndex)
                     continue;
-                const auto col = Palette::trackColour(song.tracks[(size_t) t].colour);
+                const auto col = Palette::trackColour(effectiveColour(song.tracks[(size_t) t]));
                 for (const auto& oc : song.tracks[(size_t) t].clips)
                     forEachClipNote(oc, [&](double ns, double nlen, const Note& note)
                     {

@@ -32,8 +32,25 @@ void Core::trackKey(const MidiEvent& e)
         held[(e.note() & 127) >> 6].fetch_and(~(1ull << (e.note() & 63)));
 }
 
+void Core::ensureLaneSets(const Song& s)
+{
+    for (int t = 0; t < (int) s.tracks.size() && t < maxTracks; ++t)
+        for (int l = 0; l < (int) s.tracks[(size_t) t].laneAuto.size() && l < maxLaneSets; ++l)
+            if (!s.tracks[(size_t) t].laneAuto[(size_t) l].empty() && laneSets[t][l].load() == nullptr)
+            {
+                auto set = std::make_unique<LaneSet>();
+                set->synth.prepare(sampleRate.load());
+                set->drum.prepare(sampleRate.load());
+                set->piano.prepare(sampleRate.load());
+                set->tone.prepare(sampleRate.load());
+                laneSets[t][l].store(set.get());
+                laneSetStore[t][l] = std::move(set);   // (never freed while running: the audio thread may be using it)
+            }
+}
+
 void Core::setSong(std::shared_ptr<const Song> s, bool keepVoices)
 {
+    ensureLaneSets(*s);
     bpm = s->bpm;
     {
         SpinLock::Scoped sl(songLock);
@@ -201,6 +218,8 @@ void Core::prepare(double sr)
                     e->prepare(sr);
     }
     for (auto& s : scratch) s.assign(4096, 0.0f);
+    for (auto& s : laneScratch) s.assign(4096, 0.0f);
+    eachLaneSet([sr](LaneSet& ls) { ls.synth.prepare(sr); ls.drum.prepare(sr); ls.piano.prepare(sr); ls.tone.prepare(sr); });
     for (auto& v : trackEvents) v.reserve(512);
     eventsOut.reserve(512); songEvents.reserve(4096);
     liveFirst.reserve(512); liveSecond.reserve(512);
@@ -212,6 +231,7 @@ void Core::killVoices()
     for (auto& d : drums) d.hardOff();
     for (auto& p : pianos) p.hardOff();
     for (auto& tn : tones) tn.hardOff();
+    eachLaneSet([](LaneSet& ls) { ls.synth.hardOff(); ls.drum.hardOff(); ls.piano.hardOff(); ls.tone.hardOff(); });
 }
 
 namespace
@@ -313,6 +333,7 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         for (auto& d : drums) d.allNotesOff();
         for (auto& p : pianos) p.allNotesOff();
         for (auto& tn : tones) tn.allNotesOff();
+        eachLaneSet([](LaneSet& ls) { ls.synth.allNotesOff(); ls.drum.allNotesOff(); ls.piano.allNotesOff(); ls.tone.allNotesOff(); });
     }
     else if (releaseMask != 0)
         for (int t = 0; t < maxTracks; ++t)
@@ -322,6 +343,8 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 drums[t].allNotesOff();
                 pianos[t].allNotesOff();
                 tones[t].allNotesOff();
+                for (auto& a : laneSets[t])
+                    if (auto* ls = a.load()) { ls->synth.allNotesOff(); ls->drum.allNotesOff(); ls->piano.allNotesOff(); ls->tone.allNotesOff(); }
             }
     wasPlaying = isPlaying;
 
@@ -334,7 +357,20 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
     // Live MIDI goes to the armed track; recorded notes go to their own tracks.
     for (auto& b : trackEvents)
         b.clear();
+    eachLaneSet([](LaneSet& ls) { ls.events.clear(); });
     const int numTracks = std::min((int) s->tracks.size(), maxTracks);
+
+    // Take lanes with a volume line of their own are played by their own engines (not with an arpeggiator or a hosted plugin).
+    unsigned laneMask[maxTracks] = {};
+    for (int t = 0; t < numTracks; ++t)
+    {
+        const auto& tr = s->tracks[(size_t) t];
+        if (tr.laneAuto.empty() || tr.arp.on || arp[t].wasOn || (Instrument) instrument[t].load() == Instrument::vst)
+            continue;
+        for (int l = 0; l < (int) tr.laneAuto.size() && l < maxLaneSets; ++l)
+            if (!tr.laneAuto[(size_t) l].empty() && laneSets[t][l].load() != nullptr)
+                laneMask[t] |= 1u << l;
+    }
     if (armedTrack.load() >= 0)
         for (const auto& e : live)
             if (e.pos >= 0 && e.pos < n)
@@ -368,8 +404,15 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         for (int t = 0; t < numTracks && !silentTake; ++t)
         {
             songEvents.clear();
-            scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, songEvents);
+            scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, songEvents, ~laneMask[t]);
             trackEvents[t].insert(trackEvents[t].end(), songEvents.begin(), songEvents.end());
+            for (int l = 0; l < maxLaneSets; ++l)
+                if ((laneMask[t] >> l) & 1u)
+                {
+                    auto& le = laneSets[t][l].load()->events;
+                    scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, le, 1u << l);
+                    sortByPosition(le);
+                }
         }
 
         if (computeClicks(b0, b1, spb, n, countInEnd.load(), metronome.load(), clickStep.load(), clicks, s->barBeats()))
@@ -425,6 +468,62 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         if (isToneInstrument(chosen))
             tones[t].setKind(chosen);
         tones[t].render(engView, isToneInstrument(chosen) ? ev : noEvents, 0, n);
+
+        // Take lanes with their own volume line: own engines, own gain, then summed into the track (before the effects).
+        for (int l = 0; l < maxLaneSets; ++l)
+        {
+            auto* ls = laneSets[t][l].load();
+            if (ls == nullptr)
+                continue;
+            const bool wanted = t < numTracks && ((laneMask[t] >> l) & 1u) != 0;
+            ls->idle = wanted ? 0 : ls->idle + n;
+            if (!wanted && ls->idle > (std::int64_t) (6.0 * sr))
+                continue;   // nothing left that could still ring
+            auto& src = synths[t].params;
+            auto& dst = ls->synth.params;
+            dst.cutoff = src.cutoff.load(); dst.resonance = src.resonance.load(); dst.volume = src.volume.load(); dst.pan = src.pan.load();
+            dst.mute = src.mute.load(); dst.envCustom = src.envCustom.load();
+            dst.envA = src.envA.load(); dst.envD = src.envD.load(); dst.envS = src.envS.load(); dst.envR = src.envR.load();
+
+            AudioView lv;
+            lv.numChannels = outChannels;
+            lv.numSamples = n;
+            for (int c = 0; c < outChannels; ++c)
+            {
+                if ((int) laneScratch[c].size() < n) laneScratch[c].assign((size_t) n, 0.0f);
+                lv.channel[c] = laneScratch[c].data();
+                std::fill(lv.channel[c], lv.channel[c] + n, 0.0f);
+            }
+            const auto& lev = ls->events;
+            ls->synth.render(lv, chosen == Instrument::synth ? lev : noEvents, 0, n);
+            ls->drum.render(lv, chosen == Instrument::drums ? lev : noEvents, 0, n);
+            ls->piano.render(lv, chosen == Instrument::piano ? lev : noEvents, 0, n);
+            if (isToneInstrument(chosen))
+                ls->tone.setKind(chosen);
+            ls->tone.render(lv, isToneInstrument(chosen) ? lev : noEvents, 0, n);
+
+            float g0 = 1.0f, g1 = 1.0f;
+            if (t < numTracks)
+            {
+                const auto& line = laneAutoOf(s->tracks[(size_t) t], l);
+                if (!line.empty())
+                {
+                    const double sb = 60.0 / s->bpm * sr, a0 = (double) position.load() / sb;
+                    g0 = autoVolumeAt(line, a0);
+                    g1 = isPlaying ? autoVolumeAt(line, ((double) position.load() + n) / sb) : g0;
+                }
+            }
+            for (int c = 0; c < outChannels; ++c)
+            {
+                float gain = g0;
+                const float inc = (g1 - g0) / (float) n;
+                for (int i = 0; i < n; ++i)
+                {
+                    engView.channel[c][i] += lv.channel[c][i] * gain;
+                    gain += inc;
+                }
+            }
+        }
 
         // Hosted instrument (VST3): the host mixes it into the track.
         if (host != nullptr && fxGuard.isLocked() && chosen == Instrument::vst)

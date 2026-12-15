@@ -49,6 +49,19 @@ namespace engine
         PianoEngine pianos[maxTracks]; // chosen by setInstrument
         ToneEngine tones[maxTracks];   // bass, organ, pluck, strings, bell, lead ...
 
+        // A take lane with its own volume line is mixed on its own: it has its own set of engines (created on the control side).
+        static constexpr int maxLaneSets = 16;
+        struct LaneSet
+        {
+            SynthEngine synth;
+            DrumEngine drum;
+            PianoEngine piano;
+            ToneEngine tone;
+            std::vector<MidiEvent> events;
+            std::int64_t idle = 0;   // samples since it last had a line to follow (tails still ring for a while)
+            LaneSet() { drum.setParams(&synth.params); piano.setParams(&synth.params); tone.setParams(&synth.params); }
+        };
+
         SpinLock fxLock;   // guards swapping effect objects and hosted instruments
 
         // --- control side (message thread)
@@ -168,6 +181,11 @@ namespace engine
         std::vector<MidiEvent> eventsOut, songEvents, noEvents;
         double freeClock = 0.0;   // arp clock while the song is stopped
         std::vector<float> scratch[AudioView::maxChannels];
+        std::vector<float> laneScratch[AudioView::maxChannels];
+        std::atomic<LaneSet*> laneSets[maxTracks][maxLaneSets] = {};
+        std::unique_ptr<LaneSet> laneSetStore[maxTracks][maxLaneSets];
+        void ensureLaneSets(const Song& s);
+        template <typename F> void eachLaneSet(F f) { for (auto& row : laneSets) for (auto& a : row) if (auto* ls = a.load()) f(*ls); }
         bool wasPlaying = false;
         StopFade stopFade;
         ClickGenerator click;

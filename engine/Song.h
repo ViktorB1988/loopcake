@@ -304,14 +304,25 @@ struct Track
     std::vector<EffectSlot> effects;   // up to maxEffects
     std::vector<Clip> clips;
     std::vector<AutoPoint> volumeAuto;   // sorted by beat
+    std::vector<std::vector<AutoPoint>> laneAuto;   // optional volume line per take lane (index = lane); a lane with a line is mixed on its own
     Arp arp;
     bool collapsed = false;               // shown as a slim row in the timeline
     std::vector<int> drumOrder;           // drum tracks: the pad shown on each row of the Notes / Steps view, lowest row first (empty = standard order)
     int minLanes = 1;                     // lanes added by hand stay, even without clips
+    int autoSlot = -1;                    // saved: the palette slot this track was given for "different colour per track" (stays with the track)
+    int autoColour = -1;                  // not saved: the colour a track gets by itself when "different colour per track" is on
     int colour = -1;                      // colour swatch (see Palette); -1 = the default colour, the same for every track
     Env env;                              // envelope of the current instrument
     std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
 };
+
+inline int effectiveColour(const Track& t) { return t.colour >= 0 ? t.colour : t.autoColour; }   // -1: the default colour
+
+inline const std::vector<AutoPoint>& laneAutoOf(const Track& t, int lane)
+{
+    static const std::vector<AutoPoint> none;
+    return lane >= 0 && lane < (int) t.laneAuto.size() ? t.laneAuto[(size_t) lane] : none;
+}
 
 // ---- Takes: clips of one track that overlap in time sit on separate lanes.
 inline bool clipsOverlap(const Clip& a, const Clip& b)
@@ -320,7 +331,7 @@ inline bool clipsOverlap(const Clip& a, const Clip& b)
 }
 
 // Keeps the lanes consistent: clips on the same lane never overlap (a clip that would is moved to the next lane that is free),
-// and lane numbers without any clip are closed up.
+// Lanes without any clip stay (they are empty lanes the user can fill or delete), so a clip can be moved down to a free lane.
 inline void tidyTakes(Track& track)
 {
     auto& clips = track.clips;
@@ -346,11 +357,6 @@ inline void tidyTakes(Track& track)
         placed[(size_t) lane].push_back(i);
         clips[(size_t) i].lane = lane;
     }
-    std::vector<int> remap(placed.size(), 0);   // close up empty lanes
-    int next = 0;
-    for (size_t l = 0; l < placed.size(); ++l)
-        if (!placed[l].empty()) remap[l] = next++;
-    for (auto& c : clips) c.lane = remap[(size_t) c.lane];
 }
 
 inline int laneCountOf(const Track& track)
@@ -431,6 +437,16 @@ struct Marker
     std::string name;
 };
 
+// A named part of the song (A, B, C ...): a rectangle over the timeline, from `start` to `end` (beats) and from `firstTrack` to `lastTrack`.
+struct Section
+{
+    std::string name;
+    double start = 0.0, end = 0.0;
+    int firstTrack = 0, lastTrack = 0;
+    bool collapsed = false;   // shown as one block instead of its clips (they still play)
+};
+constexpr int maxSections = 64;
+
 struct Song
 {
     double bpm = 120.0;
@@ -440,6 +456,7 @@ struct Song
     float masterVolume = 1.0f;   // final output level, 0 .. 1
     std::vector<Track> tracks = std::vector<Track>(1);
     std::vector<Marker> markers;
+    std::vector<Section> sections;
 };
 
 // Where the sound of a note that ends at `noteEnd` (inside clip `clip` of `track`) has faded out, in beats. Equals noteEnd for sounds without

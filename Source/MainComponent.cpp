@@ -116,12 +116,65 @@ MainComponent::MainComponent()
     addAndMakeVisible(positionLabel);
 
     timeline.onSeek = [this](double beat) { seek(beat); };
+    timeline.onMiddleClickClip = [this](int t, int clip)
+    {
+        if (!SongEdit::validClip(song, t, clip))
+            return;
+        if (clipSolo == std::make_pair(t, clip))
+        {
+            clearClipSolo();   // a second middle click on the soloed clip switches the solo off again
+            return;
+        }
+        timeline.extraSel.clear();
+        timeline.selectedClipTrack = t;
+        timeline.selectedClip = clip;
+        clipSolo = { t, clip };   // (set before onSelect so that it is not cleared as "another clip")
+        timeline.onSelect(t, clip);
+        sequencer.setSolo({ { t, clip } });
+        timeline.clipSolo = clipSolo;
+        seek(song.tracks[(size_t) t].clips[(size_t) clip].start);
+        timeline.repaint();
+    };
+    timeline.onRenameSection = [this](int i) { renameSection(i); };
+    timeline.onDeleteSection = [this](int i)
+    {
+        if (tracksLocked() || !SongEdit::deleteSection(song, i))
+            return;
+        publishSong();
+        timeline.repaint();
+    };
+    timeline.onToggleSection = [this](int i)
+    {
+        if (i < 0 || i >= (int) song.sections.size())
+            return;
+        song.sections[(size_t) i].collapsed = !song.sections[(size_t) i].collapsed;
+        publishSong();   // (kept in the project and in undo)
+        timeline.repaint();
+    };
+    timeline.onMoveSection = [this](int i, double delta)
+    {
+        if (tracksLocked() || !SongEdit::moveSection(song, i, delta))
+            return;
+        publishSong();   // (clip numbers stay; overlaps are resolved into take lanes)
+        timeline.repaint();
+    };
     timeline.onOpenClip = [this]
     {
+        // Only a double-click on a clip moves the position line to its beginning (a single click just highlights it),
+        // except while the music is playing inside that very clip.
+        if (SongEdit::validClip(song, timeline.selectedClipTrack, timeline.selectedClip))
+        {
+            const auto& c = song.tracks[(size_t) timeline.selectedClipTrack].clips[(size_t) timeline.selectedClip];
+            const double pos = sequencer.getPositionBeats();
+            if (!(sequencer.isPlaying() && pos >= c.start && pos < c.start + c.length))
+                seek(c.start);
+        }
         openPreferredPanel();   // the panel is closed only by Esc or its X button
     };
     timeline.onSelect = [this](int t, int clip)
     {
+        if (clipSolo.first >= 0 && (clipSolo.first != t || clipSolo.second != clip))
+            clearClipSolo();   // another clip (or a track) was picked: the temporary solo ends
         // Remember what the roll showed before this click (a double-click is two quick selects).
         const auto now = juce::Time::getMillisecondCounter();
         if (now - lastSelectMs > 600)
@@ -145,15 +198,6 @@ MainComponent::MainComponent()
                 syncEngines();
             }
             setArmedTrack(t);
-        }
-        if (clip >= 0 && SongEdit::validClip(song, t, clip))
-        {
-            // A highlighted clip: the position line jumps to its beginning, except while the music is playing inside that very clip
-            // (then playback just carries on).
-            const auto& c = song.tracks[(size_t) t].clips[(size_t) clip];
-            const double pos = sequencer.getPositionBeats();
-            if (!(sequencer.isPlaying() && pos >= c.start && pos < c.start + c.length))
-                seek(c.start);
         }
         if (pianoRollOpen && clip >= 0)
         {
@@ -183,10 +227,22 @@ MainComponent::MainComponent()
         syncEngines();
         recordEdit("vol" + juce::String(t));
     };
-    timeline.onSetAutomation = [this](int t, std::vector<AutoPoint> pts)
+    timeline.onSetAutomation = [this](int t, int lane, std::vector<AutoPoint> pts)
     {
-        song.tracks[(size_t) t].volumeAuto = std::move(pts);
-        publishSong("auto" + juce::String(t));   // the audio thread reads the line from the song
+        auto& tr = song.tracks[(size_t) t];
+        if (lane == -2)
+            tr.laneAuto.clear();   // all lane lines
+        else if (lane < 0)
+            tr.volumeAuto = std::move(pts);
+        else if (lane < 16)
+        {
+            if ((int) tr.laneAuto.size() <= lane)
+                tr.laneAuto.resize((size_t) lane + 1);
+            tr.laneAuto[(size_t) lane] = std::move(pts);
+            while (!tr.laneAuto.empty() && tr.laneAuto.back().empty())
+                tr.laneAuto.pop_back();
+        }
+        publishSong("auto" + juce::String(t) + "_" + juce::String(lane));   // the audio thread reads the line from the song
         timeline.repaint();
     };
     timeline.onOpenArp = [this](int t, juce::Rectangle<int> area)
@@ -240,11 +296,22 @@ MainComponent::MainComponent()
         };
         juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
     };
-    timeline.onMoveClips = [this](std::vector<std::pair<int, int>> sel, double delta)
+    timeline.onMoveClips = [this](std::vector<std::pair<int, int>> sel, double delta, int dTrack, int dLane)
     {
-        if (tracksLocked() || !SongEdit::moveClipsBy(song, sel, delta))
+        if (tracksLocked())
             return;
-        publishSong();   // clip numbers stay the same, so the highlight stays
+        if (pianoRollOpen && dTrack != 0)
+            closePianoRoll();   // clip numbers change when clips change track
+        const auto placed = SongEdit::moveClipsTo(song, sel, delta, dTrack, dLane);
+        if (placed.empty())
+            return;
+        if (dTrack != 0)
+        {
+            timeline.selectedClipTrack = placed.front().first;
+            timeline.selectedClip = placed.front().second;
+            timeline.extraSel.assign(placed.begin() + 1, placed.end());
+        }
+        publishSong();   // (lane tidying keeps the clip numbers)
         if (pianoRollOpen)
             pianoRoll.reload();
     };
@@ -475,7 +542,7 @@ MainComponent::MainComponent()
     };
     addChildComponent(mixer);
     dial.onSeek = [this](double beat) { seek(beat); };
-    addAndMakeVisible(dial);
+    addChildComponent(dial);   // (hidden: the song overview wheel is not shown)
     grip.onDragStart = [this] { bottomHAtDragStart = mixerOpen ? mixerH : bottomH; };
     grip.onDrag = [this](int dy)
     {
@@ -601,6 +668,7 @@ MainComponent::~MainComponent()
     saveSettingsIfChanged();
     deviceManager.removeChangeListener(&audioSaver);
     stopTimer();
+    exportJob.reset();
     closePluginWindows();
     for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton, &chordButton, &keyButton, &timeSigButton, &mixerButton })
         b->setLookAndFeel(nullptr);
@@ -726,6 +794,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
 
 void MainComponent::timerCallback()
 {
+    if (exporting)
+        return;   // the export drives the engine: nothing else may touch it meanwhile
     pollRecordHold();
     if (++tick % 30 == 0)
     {
@@ -925,6 +995,8 @@ void MainComponent::timerCallback()
 
 void MainComponent::resized()
 {
+    if (busyOverlay != nullptr)
+        busyOverlay->setBounds(getLocalBounds());
     auto r = getLocalBounds();
     menuBar.setBounds(r.removeFromTop(menuH));
     projectTabs.setBounds(r.removeFromTop(tabsH));

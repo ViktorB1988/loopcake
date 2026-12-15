@@ -94,6 +94,8 @@ private:
     void stopAll();
     void finalizeRecording();
     void toggleMuteSelectedClips();
+    void createSectionFromSelection();
+    void renameSection(int index);
     void commitLoopPasses();
     std::vector<Note> recordedPassNotes(int pass);
     std::vector<Note> collectRecordedNotes(double endBeat) const;
@@ -182,7 +184,7 @@ private:
     void deleteTrack(int t);
     void applyColours();   // widget colours from the current Palette theme
     void syncEngines();   // copy every track's settings into its synth and refresh the filter sliders
-    bool tracksLocked() const { return sequencer.isRecording() || finalizePending; }
+    bool tracksLocked() const { return sequencer.isRecording() || finalizePending || exporting; }
 
     // Projects
     static juce::File dataDir();
@@ -314,6 +316,8 @@ private:
     bool soloed[maxTracks] = {};                 // tracks the user soloed with the S buttons (not saved); only these play
     size_t soloTrackCount = 0;                   // track count when the solos were set (indices shift when it changes)
     void setTrackSolo(int t, bool on);
+    std::pair<int, int> clipSolo { -1, -1 };      // middle click on a clip: only that clip is played, until playback stops
+    void clearClipSolo();
     std::vector<std::pair<int, int>> lastSolo;   // the highlighted clips (the Loop button repeats them); they do not affect playback
     double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
     bool wasPlayingForStop = false;
@@ -333,6 +337,8 @@ private:
     bool quantizeRec = false;   // snap recorded notes to the grid when the take ends
     int quantizeIndex = 2;      // 0..3 = 1/4, 1/8, 1/16, 1/32
     void updateQuantizeButton();
+    bool colourPerTrack = false;   // setting: tracks without a colour of their own get the palette colours one after another
+    void refreshAutoColours();
     bool countIn = false;   // one-bar count-in before recording starts
     juce::Slider bpmSlider;
     juce::Label positionLabel;
@@ -348,6 +354,10 @@ private:
     bool dirty = false;
     juce::String shownTitle;
     std::unique_ptr<juce::FileChooser> chooser;
+    bool exporting = false;                       // a WAV / MIDI export is running in the background (the UI is blocked by the overlay)
+    std::unique_ptr<juce::Component> busyOverlay;
+    std::unique_ptr<juce::Thread> exportJob;
+    void runExport(const juce::String& title, std::function<bool()> work, std::function<void(bool)> done);
 
     // Recording state (message thread)
     std::vector<RecEvent> recBuffer;

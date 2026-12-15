@@ -43,13 +43,13 @@ namespace engine
     // then all note-ons, so that back-to-back notes retrigger cleanly. `samplesPerBeat` places them inside the block of `n` samples.
     // `restartInside`: playback just started or jumped, so notes already sounding at b0 are started right away.
     inline void scheduleTrack(const Song& song, int track, const PlaybackFilter& filter, double b0, double b1, double samplesPerBeat,
-                              int n, bool restartInside, std::vector<MidiEvent>& out)
+                              int n, bool restartInside, std::vector<MidiEvent>& out, unsigned laneMask = ~0u)
     {
         const auto& clips = song.tracks[(size_t) track].clips;
         auto offsetOf = [&](double beat) { return std::clamp((int) ((beat - b0) * samplesPerBeat), 0, n - 1); };
         auto relevant = [&](int ci, const Clip& clip)
         {
-            return filter.allows(track, ci, clip.lane) && !clip.muted && !(filter.recording && clip.fresh) && !(clip.start + clip.length < b0 || clip.start >= b1);
+            return ((laneMask >> std::min(clip.lane, 31)) & 1u) != 0 && filter.allows(track, ci, clip.lane) && !clip.muted && !(filter.recording && clip.fresh) && !(clip.start + clip.length < b0 || clip.start >= b1);
         };
 
         for (int ci = 0; ci < (int) clips.size(); ++ci)
@@ -74,7 +74,7 @@ namespace engine
                 continue;
             bool carriesOn = false;
             for (int cj = 0; cj < (int) clips.size() && !carriesOn; ++cj)
-                if (cj != ci && !clips[(size_t) cj].muted && filter.allows(track, cj, clips[(size_t) cj].lane) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
+                if (cj != ci && ((laneMask >> std::min(clips[(size_t) cj].lane, 31)) & 1u) != 0 && !clips[(size_t) cj].muted && filter.allows(track, cj, clips[(size_t) cj].lane) && clips[(size_t) cj].start <= clipEnd + 1.0e-6
                     && clips[(size_t) cj].start + clips[(size_t) cj].length > clipEnd + 1.0e-6)
                     carriesOn = true;
             if (!carriesOn)

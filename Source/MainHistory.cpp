@@ -22,8 +22,44 @@ void MainComponent::recordEdit(const juce::String& coalesceKey)
     ++editSerial;
 }
 
+void MainComponent::clearClipSolo()
+{
+    if (clipSolo.first < 0)
+        return;
+    clipSolo = { -1, -1 };
+    sequencer.setSolo({});
+    timeline.clipSolo = clipSolo;
+    timeline.repaint();
+}
+
+void MainComponent::refreshAutoColours()
+{
+    // Neighbouring tracks alternate between warm and cool colours so they are easy to tell apart.
+    static const int order[Palette::numSwatches] = { 0, 6, 3, 4, 2, 7, 1, 5 };   // Cherry, Periwinkle, Apricot, Orchid, Peach, Ice, Rose, Wisteria
+    // Every track gets a slot once (the least used one, the lowest first) and keeps it: deleting or moving tracks never recolours the others.
+    if (colourPerTrack)
+        for (auto& tr : song.tracks)
+            if (tr.autoSlot < 0)
+            {
+                int uses[Palette::numSwatches] = {};
+                for (const auto& other : song.tracks)
+                    if (other.autoSlot >= 0)
+                        ++uses[other.autoSlot];
+                int best = 0;
+                for (int k = 1; k < Palette::numSwatches; ++k)
+                    if (uses[k] < uses[best])
+                        best = k;
+                tr.autoSlot = best;
+            }
+    for (auto& tr : song.tracks)
+        tr.autoColour = colourPerTrack && tr.autoSlot >= 0 ? order[tr.autoSlot % Palette::numSwatches] : -1;
+    timeline.vividClips = colourPerTrack;
+}
+
 void MainComponent::publishSong(const juce::String& coalesceKey, bool keepVoices)
 {
+    clearClipSolo();   // clip numbers may change with an edit
+    refreshAutoColours();
     for (auto& tr : song.tracks)
         tidyTakes(tr);   // lanes follow the overlaps
     recordEdit(coalesceKey);

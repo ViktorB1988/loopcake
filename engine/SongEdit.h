@@ -38,6 +38,59 @@ namespace SongEdit
         return { true, to, (int) target.size() - 1 };
     }
 
+    // Moves several clips together: `delta` beats sideways, `dTrack` tracks down, `dLane` take lanes down (lanes count within the
+    // target track). Nothing moves if one clip would leave the tracks or go above the first lane. Returns where the clips are
+    // now (track, clip index), in the order given; empty if nothing moved. (tidyTakes later resolves overlaps by pushing clips to free lanes.)
+    inline std::vector<std::pair<int, int>> moveClipsTo(Song& s, const std::vector<std::pair<int, int>>& sel, double delta, int dTrack, int dLane)
+    {
+        std::vector<std::pair<int, int>> placed;
+        if (sel.empty())
+            return placed;
+        double minStart = 1.0e18;
+        for (const auto& p : sel)
+        {
+            if (!validClip(s, p.first, p.second) || !validTrack(s, p.first + dTrack))
+                return placed;
+            const auto& c = s.tracks[(size_t) p.first].clips[(size_t) p.second];
+            if (c.lane + dLane < 0)
+                return placed;
+            minStart = std::min(minStart, c.start);
+        }
+        delta = std::max(delta, -minStart);
+        if (dTrack == 0)
+        {
+            for (const auto& p : sel)
+            {
+                auto& c = s.tracks[(size_t) p.first].clips[(size_t) p.second];
+                c.start += delta;
+                c.lane += dLane;
+                placed.push_back(p);
+            }
+            return placed;
+        }
+        // Another track: take the clips out (highest index first so the numbers stay valid), then add them to their new tracks.
+        std::vector<std::pair<int, int>> order = sel;
+        std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; });
+        std::vector<std::pair<std::pair<int, int>, Clip>> taken;
+        for (const auto& p : order)
+        {
+            auto& src = s.tracks[(size_t) p.first].clips;
+            taken.emplace_back(p, std::move(src[(size_t) p.second]));
+            src.erase(src.begin() + p.second);
+        }
+        placed.assign(sel.size(), { -1, -1 });
+        for (auto& [from, clip] : taken)
+        {
+            clip.start += delta;
+            clip.lane += dLane;
+            auto& dst = s.tracks[(size_t) (from.first + dTrack)].clips;
+            dst.push_back(std::move(clip));
+            for (size_t k = 0; k < sel.size(); ++k)
+                if (sel[k] == from) placed[k] = { from.first + dTrack, (int) dst.size() - 1 };
+        }
+        return placed;
+    }
+
     // Moves several clips sideways by the same distance (never before the song start). Indices stay valid.
     inline bool moveClipsBy(Song& s, const std::vector<std::pair<int, int>>& sel, double delta)
     {
@@ -285,6 +338,8 @@ namespace SongEdit
             if (c.lane > lane)
                 --c.lane;
         tr.minLanes = std::max(1, std::min(tr.minLanes, n - 1));
+        if (lane < (int) tr.laneAuto.size())
+            tr.laneAuto.erase(tr.laneAuto.begin() + lane);   // the lanes below move up with their lines
         return true;
     }
 
@@ -343,6 +398,14 @@ namespace SongEdit
         if (s.tracks.size() <= 1 || !validTrack(s, t))
             return false;
         s.tracks.erase(s.tracks.begin() + t);
+        // Sections lose the track (and vanish when it was their only one); those below move up.
+        for (auto& sec : s.sections)
+        {
+            if (sec.firstTrack > t) --sec.firstTrack;
+            if (sec.lastTrack >= t) --sec.lastTrack;
+            if (sec.firstTrack > sec.lastTrack) sec.name.clear();   // marks it for removal
+        }
+        s.sections.erase(std::remove_if(s.sections.begin(), s.sections.end(), [](const Section& x) { return x.name.empty(); }), s.sections.end());
         return true;
     }
 
@@ -354,6 +417,104 @@ namespace SongEdit
         Track tr = std::move(s.tracks[(size_t) from]);
         s.tracks.erase(s.tracks.begin() + from);
         s.tracks.insert(s.tracks.begin() + to, std::move(tr));
+        auto newIndex = [&](int i) { return i == from ? to : (from < to ? (i > from && i <= to ? i - 1 : i) : (i >= to && i < from ? i + 1 : i)); };
+        for (auto& sec : s.sections)   // a section follows its tracks (it covers the range they now span)
+        {
+            int lo = 1 << 20, hi = -1;
+            for (int i = sec.firstTrack; i <= sec.lastTrack; ++i) { lo = std::min(lo, newIndex(i)); hi = std::max(hi, newIndex(i)); }
+            sec.firstTrack = lo;
+            sec.lastTrack = hi;
+        }
+        return true;
+    }
+
+    // ---- sections (named rectangles over the timeline) ------------------------------------------------------------
+
+    // The rectangle around the highlighted clips (their time span and track span). It may only become a section when every clip inside
+    // that rectangle is highlighted: no gaps with clips that are left out.
+    inline bool sectionArea(const Song& s, const std::vector<std::pair<int, int>>& sel, Section& out)
+    {
+        if (sel.empty())
+            return false;
+        double s0 = 1.0e18, e0 = -1.0;
+        int t0 = 1 << 20, t1 = -1;
+        for (const auto& p : sel)
+        {
+            if (!validClip(s, p.first, p.second))
+                return false;
+            const auto& c = s.tracks[(size_t) p.first].clips[(size_t) p.second];
+            s0 = std::min(s0, c.start);
+            e0 = std::max(e0, c.start + c.length);
+            t0 = std::min(t0, p.first);
+            t1 = std::max(t1, p.first);
+        }
+        for (int t = t0; t <= t1; ++t)
+            for (int i = 0; i < (int) s.tracks[(size_t) t].clips.size(); ++i)
+            {
+                const auto& c = s.tracks[(size_t) t].clips[(size_t) i];
+                if (c.start < e0 - 1.0e-9 && c.start + c.length > s0 + 1.0e-9 && std::find(sel.begin(), sel.end(), std::make_pair(t, i)) == sel.end())
+                    return false;
+            }
+        out.start = s0; out.end = e0; out.firstTrack = t0; out.lastTrack = t1;
+        return true;
+    }
+
+    // Makes a section of the highlighted clips. The name is the first free letter (A, B, C ...). Returns its index, or -1.
+    inline int createSection(Song& s, const std::vector<std::pair<int, int>>& sel)
+    {
+        Section sec;
+        if ((int) s.sections.size() >= maxSections || !sectionArea(s, sel, sec))
+            return -1;
+        for (int n = 0;; ++n)
+        {
+            std::string name(1, (char) ('A' + n % 26));
+            if (n >= 26) name += std::to_string(n / 26 + 1);
+            bool used = false;
+            for (const auto& o : s.sections) used = used || o.name == name;
+            if (!used) { sec.name = name; break; }
+        }
+        s.sections.push_back(sec);
+        return (int) s.sections.size() - 1;
+    }
+
+    inline bool deleteSection(Song& s, int i)
+    {
+        if (i < 0 || i >= (int) s.sections.size())
+            return false;
+        s.sections.erase(s.sections.begin() + i);
+        return true;
+    }
+
+    // The clips inside a section's rectangle (all that overlap it in time, on its tracks).
+    inline std::vector<std::pair<int, int>> clipsInSection(const Song& s, const Section& sec)
+    {
+        std::vector<std::pair<int, int>> out;
+        for (int t = std::max(0, sec.firstTrack); t <= sec.lastTrack && t < (int) s.tracks.size(); ++t)
+            for (int i = 0; i < (int) s.tracks[(size_t) t].clips.size(); ++i)
+            {
+                const auto& c = s.tracks[(size_t) t].clips[(size_t) i];
+                if (c.start < sec.end - 1.0e-9 && c.start + c.length > sec.start + 1.0e-9)
+                    out.emplace_back(t, i);
+            }
+        return out;
+    }
+
+    // Moves a section and all its clips sideways (never before the song start). Clips landing on others become take lanes later.
+    inline bool moveSection(Song& s, int k, double delta)
+    {
+        if (k < 0 || k >= (int) s.sections.size())
+            return false;
+        auto& sec = s.sections[(size_t) k];
+        const auto sel = clipsInSection(s, sec);
+        double minStart = sec.start;
+        for (const auto& p : sel)
+            minStart = std::min(minStart, s.tracks[(size_t) p.first].clips[(size_t) p.second].start);
+        delta = std::max(delta, -minStart);
+        if (delta == 0.0)
+            return false;
+        moveClipsBy(s, sel, delta);
+        sec.start += delta;
+        sec.end += delta;
         return true;
     }
 
@@ -486,24 +647,30 @@ namespace SongEdit
             for (auto& c : copies)
                 tr.clips.push_back(std::move(c));
 
-            std::vector<AutoPoint> pts;
-            for (auto p : tr.volumeAuto)
+            auto repeatLine = [&](const std::vector<AutoPoint>& line)
             {
-                if (p.beat >= end)
+                std::vector<AutoPoint> pts;
+                for (auto p : line)
                 {
-                    p.beat += len * times;
-                    pts.push_back(p);
+                    if (p.beat >= end)
+                    {
+                        p.beat += len * times;
+                        pts.push_back(p);
+                    }
+                    else
+                    {
+                        pts.push_back(p);
+                        if (p.beat >= start)
+                            for (int k = 1; k <= times; ++k)
+                                pts.push_back({ p.beat + len * k, p.value });
+                    }
                 }
-                else
-                {
-                    pts.push_back(p);
-                    if (p.beat >= start)
-                        for (int k = 1; k <= times; ++k)
-                            pts.push_back({ p.beat + len * k, p.value });
-                }
-            }
-            std::stable_sort(pts.begin(), pts.end(), [](const AutoPoint& a, const AutoPoint& b) { return a.beat < b.beat; });
-            tr.volumeAuto = std::move(pts);
+                std::stable_sort(pts.begin(), pts.end(), [](const AutoPoint& a, const AutoPoint& b) { return a.beat < b.beat; });
+                return pts;
+            };
+            tr.volumeAuto = repeatLine(tr.volumeAuto);
+            for (auto& line : tr.laneAuto)
+                line = repeatLine(line);
             tidyTakes(tr);
         }
 

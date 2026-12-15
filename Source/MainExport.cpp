@@ -126,8 +126,11 @@ void MainComponent::exportMidi()
                              if (f == juce::File())
                                  return;
                              f = f.withFileExtension("mid");
-                             if (!writeMidiFile(f))
-                                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export MIDI", "Could not write " + f.getFullPathName());
+                             runExport("Exporting MIDI...", [this, f] { return writeMidiFile(f); }, [f](bool ok)
+                             {
+                                 if (!ok)
+                                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export MIDI", "Could not write " + f.getFullPathName());
+                             });
                          });
 }
 
@@ -149,10 +152,98 @@ void MainComponent::exportWav()
                              if (f == juce::File())
                                  return;
                              f = f.withFileExtension("wav");
-                             juce::MouseCursor::showWaitCursor();
-                             const bool ok = renderWavFile(f);
-                             juce::MouseCursor::hideWaitCursor();
-                             juce::AlertWindow::showMessageBoxAsync(ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
-                                                                    "Export WAV", ok ? "Exported to " + f.getFullPathName() : "Could not write " + f.getFullPathName());
+                             runExport("Exporting WAV...", [this, f] { return renderWavFile(f); }, [f](bool ok)
+                             {
+                                 juce::AlertWindow::showMessageBoxAsync(ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+                                                                        "Export WAV", ok ? "Exported to " + f.getFullPathName() : "Could not write " + f.getFullPathName());
+                             });
                          });
+}
+
+// ---- Background export with a waiting popup ----------------------------------------------------------------
+
+namespace
+{
+    // Dims the window, swallows input and shows a small box with a turning spinner and a text.
+    struct BusyOverlay : public juce::Component, private juce::Timer
+    {
+        explicit BusyOverlay(const juce::String& t) : title(t)
+        {
+            setWantsKeyboardFocus(true);
+            startTimerHz(30);
+        }
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colours::black.withAlpha(0.45f));
+            const auto box = juce::Rectangle<float>(280.0f, 140.0f).withCentre(getLocalBounds().toFloat().getCentre());
+            g.setColour(Palette::bg.brighter(0.08f));
+            g.fillRoundedRectangle(box, 10.0f);
+            g.setColour(Palette::dim);
+            g.drawRoundedRectangle(box, 10.0f, 1.0f);
+
+            const auto c = juce::Point<float>(box.getCentreX(), box.getY() + 56.0f);
+            const float r = 20.0f;
+            const float a0 = (float) (juce::Time::getMillisecondCounterHiRes() * 0.006);
+            g.setColour(Palette::dim.withAlpha(0.35f));
+            g.drawEllipse(c.x - r, c.y - r, r * 2.0f, r * 2.0f, 4.0f);
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y, r, r, 0.0f, a0, a0 + 1.7f, true);
+            g.setColour(Palette::accent);
+            g.strokePath(arc, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            g.setColour(Palette::text);
+            g.setFont(Palette::fs(14.0f));
+            g.drawText(title, box.withTrimmedTop(92.0f).toNearestInt(), juce::Justification::centredTop);
+        }
+        bool keyPressed(const juce::KeyPress&) override { return true; }
+        bool keyStateChanged(bool) override { return true; }
+        void timerCallback() override { repaint(); }
+        juce::String title;
+    };
+
+    struct ExportJob : public juce::Thread
+    {
+        ExportJob(std::function<bool()> w, std::function<void(bool)> d) : juce::Thread("Export"), work(std::move(w)), done(std::move(d)) {}
+        ~ExportJob() override { stopThread(120000); }
+        void run() override
+        {
+            const auto t0 = juce::Time::getMillisecondCounter();
+            const bool ok = work();
+            while (juce::Time::getMillisecondCounter() - t0 < 600 && !threadShouldExit())
+                juce::Thread::sleep(20);   // a fast export (MIDI) still shows the popup briefly instead of flashing
+            juce::MessageManager::callAsync([this, ok] { if (onFinished) onFinished(ok); });
+        }
+        std::function<bool()> work;
+        std::function<void(bool)> done;
+        std::function<void(bool)> onFinished;
+    };
+}
+
+void MainComponent::runExport(const juce::String& title, std::function<bool()> work, std::function<void(bool)> done)
+{
+    if (exporting)
+        return;
+    exporting = true;
+    auto overlay = std::make_unique<BusyOverlay>(title);
+    addAndMakeVisible(*overlay);
+    overlay->setBounds(getLocalBounds());
+    overlay->toFront(true);
+    overlay->grabKeyboardFocus();
+    busyOverlay = std::move(overlay);
+
+    auto job = std::make_unique<ExportJob>(std::move(work), std::move(done));
+    auto* raw = job.get();
+    raw->onFinished = [this, raw](bool ok)
+    {
+        auto doneFn = raw->done;
+        exporting = false;
+        busyOverlay.reset();
+        juce::MessageManager::callAsync([this, doneFn, ok]
+        {
+            exportJob.reset();   // (the thread has finished by now)
+            if (doneFn) doneFn(ok);
+        });
+    };
+    exportJob = std::move(job);
+    raw->startThread();
 }

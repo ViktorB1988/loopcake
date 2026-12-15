@@ -284,7 +284,7 @@
 <nav>
   <a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
   <a href="#layout">Layout</a><a href="#components">Components</a><a href="#keys">Shortcuts</a>
-  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#pianoroll-split">Piano roll vs timeline</a><a href="#identity">Identity ideas</a><a href="#cakelook">More cake</a><a href="#cakebuttons">Play button</a><a href="#appicon">App icon</a><a href="#btncolours">Button colours</a><a href="#schemes">Colour schemes</a>
+  <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#pianoroll-split">Piano roll vs timeline</a><a href="#identity">Identity ideas</a><a href="#cakelook">More cake</a><a href="#cakebuttons">Play button</a><a href="#appicon">App icon</a><a href="#btncolours">Button colours</a><a href="#trackcolours">Track colours</a><a href="#schemes">Colour schemes</a>
 </nav>
 
 <main>
@@ -924,6 +924,53 @@
     }
     [sh,ss,sl].forEach(function(el){el.addEventListener('input',apply);});
     apply();
+  })();
+  </script>
+</section>
+<section id="trackcolours">
+  <h2>Track colours: "different colour per track"</h2>
+  <p class="lead">Idea for a setting: with it on, every new track automatically gets the next colour of the chosen palette (8 colours, then it starts over); a colour picked by hand still wins. With it off, all tracks keep the one default colour as today. Three palettes to choose from; each shows a mock timeline with eight tracks on the plum background.</p>
+  <div class="tcs" id="tcs"></div>
+  <style>
+    .tcs{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+    .tc{background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:14px}
+    .tc h3{margin:0 0 4px}
+    .tc .why{color:var(--dim);font-size:13px;margin:8px 0 0}
+    .tc .tl{background:#2a1f3a;border-radius:8px;padding:6px}
+    .tc .ln{display:flex;align-items:center;gap:8px;height:24px;margin:3px 0;position:relative}
+    .tc .ln .nm{width:74px;font-size:11px;color:#d8cde8;white-space:nowrap;overflow:hidden}
+    .tc .ln .lane{flex:1;position:relative;height:20px;background:#33264a;border-radius:4px}
+    .tc .ln .clip{position:absolute;top:1px;height:18px;border-radius:4px;opacity:.9}
+    .tc .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+    .tc .chips span{font-size:11px;padding:2px 7px;border-radius:10px;color:#1c1326}
+  </style>
+  <script>
+  (function(){
+    var P=[
+      {n:'A · Cake flavours (today\'s swatches)',
+       c:[['Pink','#FF85BD'],['Orange','#FFB877'],['Yellow','#FFE08A'],['Mint','#8FE3B8'],['Teal','#7FDCD8'],['Blue','#8FC8FF'],['Lavender','#C9A0FF'],['Coral','#FF9A8F']],
+       w:'The eight colours the colour picker already offers: soft, icing-like pastels that match the notes and the rest of the app. Nothing new to learn; neighbouring tracks (Mint/Teal, Pink/Coral) can look alike.'},
+      {n:'B · Jelly beans (strong contrast)',
+       c:[['Raspberry','#F2538F'],['Tangerine','#FF8A3D'],['Lemon','#F5D547'],['Lime','#9BDB4D'],['Aqua','#3FD2C0'],['Sky','#4DA6FF'],['Grape','#9066F0'],['Bubblegum','#FF8FD8']],
+       w:'More saturated and clearly different from each other, even for colour-blind eyes (alternating warm and cool). Easiest to tell tracks apart in big projects; a little louder than the plum look.'},
+      {n:'C · Berry sunset (harmonious gradient)',
+       c:[['Cherry','#F2799F'],['Rose','#F594B8'],['Peach','#FFB08A'],['Apricot','#FFCB8A'],['Orchid','#D79CF0'],['Wisteria','#B49BF5'],['Periwinkle','#8F9DF2'],['Ice','#8CC4F2']],
+       w:'Colours flow from pink through peach to violet and blue, so a song looks like one calm gradient and stays close to the Loopcake mood. Neighbours are related, so tracks are less quick to tell apart.'}
+    ];
+    var clips=[[0,28],[34,22],[60,30]], alt=[[8,20],[40,26],[72,24]];
+    var h='';
+    P.forEach(function(p){
+      h+='<div class="tc"><h3>'+p.n+'</h3><div class="tl">';
+      p.c.forEach(function(c,i){
+        h+='<div class="ln"><span class="nm">Track '+(i+1)+'</span><span class="lane">';
+        (i%2?alt:clips).forEach(function(k){h+='<i class="clip" style="left:'+k[0]+'%;width:'+k[1]+'%;background:'+c[1]+'"></i>';});
+        h+='</span></div>';
+      });
+      h+='</div><div class="chips">';
+      p.c.forEach(function(c){h+='<span style="background:'+c[1]+'">'+c[0]+' '+c[1]+'</span>';});
+      h+='</div><div class="why">'+p.w+'</div></div>';
+    });
+    document.getElementById('tcs').innerHTML=h;
   })();
   </script>
 </section>

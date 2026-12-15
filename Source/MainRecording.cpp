@@ -7,6 +7,11 @@
 double MainComponent::playbackEnd() const
 {
     double end = -1.0;
+    if (SongEdit::validClip(song, clipSolo.first, clipSolo.second))
+    {
+        const auto& c = song.tracks[(size_t) clipSolo.first].clips[(size_t) clipSolo.second];
+        return c.start + c.length;   // a clip played alone ends where it ends
+    }
     bool anySolo = false;
     for (int t = 0; t < (int) song.tracks.size() && t < maxTracks; ++t)
         anySolo = anySolo || soloed[t] || soloedLanes[t] != 0;
@@ -344,6 +349,7 @@ void MainComponent::stopAll()
     sequencer.setRecording(false);
     sequencer.setSongSilent(false);
     sequencer.setCountInEnd(-1.0e9);
+    clearClipSolo();   // the temporary clip solo lasts for one playback
 
     if (wasRecording)
     {

@@ -31,6 +31,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(52, "Full rescan of VST3 plugins");
             m.addItem(50, "MIDI learn...");
             m.addItem(34, "Count-in before recording", true, o.countIn);
+            m.addItem(194, "Different colour per track", true, o.colourPerTrack);
             m.addSeparator();
             m.addItem(6, "Export MIDI file...");
             m.addItem(7, "Export WAV (audio)...");
@@ -225,6 +226,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 15: o.deleteSelectedClip(); break;
         case 190: o.keepOnlySelectedTake(); break;
         case 191: o.combineSelectedClips(); break;
+        case 195: o.createSectionFromSelection(); break;
         case 193: o.toggleMuteSelectedClips(); break;
         case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
         case 151: o.repeatSectionAtPlayhead(1); break;
@@ -252,6 +254,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 36: o.timeline.scrollToPlayhead(); break;
         case 33: o.sequencer.setMetronome(!o.sequencer.isMetronomeOn()); break;
         case 34: o.countIn = !o.countIn; break;
+        case 194: o.colourPerTrack = !o.colourPerTrack; o.refreshAutoColours(); o.timeline.repaint(); o.mixer.repaint(); o.repaint(); break;
         case 38: o.toggleLoop(); break;
         case 37: o.quantizeRec = !o.quantizeRec; o.updateQuantizeButton(); break;
         case 80: case 81: case 82: case 83:
