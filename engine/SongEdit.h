@@ -460,19 +460,50 @@ namespace SongEdit
     }
 
     // Makes a section of the highlighted clips. The name is the first free letter (A, B, C ...). Returns its index, or -1.
-    inline int createSection(Song& s, const std::vector<std::pair<int, int>>& sel)
+    inline std::vector<std::pair<int, int>> clipsInSection(const Song& s, const Section& sec);
+
+    inline std::string freeSectionName(const Song& s)
     {
-        Section sec;
-        if ((int) s.sections.size() >= maxSections || !sectionArea(s, sel, sec))
-            return -1;
         for (int n = 0;; ++n)
         {
             std::string name(1, (char) ('A' + n % 26));
             if (n >= 26) name += std::to_string(n / 26 + 1);
             bool used = false;
             for (const auto& o : s.sections) used = used || o.name == name;
-            if (!used) { sec.name = name; break; }
+            if (!used) return name;
         }
+    }
+
+    inline int createSection(Song& s, const std::vector<std::pair<int, int>>& sel)
+    {
+        Section sec;
+        if ((int) s.sections.size() >= maxSections || !sectionArea(s, sel, sec))
+            return -1;
+        sec.name = freeSectionName(s);
+        s.sections.push_back(sec);
+        return (int) s.sections.size() - 1;
+    }
+
+    // Copies a section and its clips right behind it, as a new section with the next free name (an independent copy).
+    // Returns the new section's index, or -1.
+    inline int duplicateSection(Song& s, int k)
+    {
+        if (k < 0 || k >= (int) s.sections.size() || (int) s.sections.size() >= maxSections)
+            return -1;
+        Section sec = s.sections[(size_t) k];
+        const double len = sec.end - sec.start;
+        std::vector<std::pair<int, Clip>> copies;
+        for (const auto& p : clipsInSection(s, sec))
+            copies.emplace_back(p.first, s.tracks[(size_t) p.first].clips[(size_t) p.second]);
+        for (auto& [t, c] : copies)
+        {
+            c.start += len;
+            s.tracks[(size_t) t].clips.push_back(std::move(c));
+        }
+        sec.start += len;
+        sec.end += len;
+        sec.collapsed = false;
+        sec.name = freeSectionName(s);
         s.sections.push_back(sec);
         return (int) s.sections.size() - 1;
     }

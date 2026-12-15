@@ -1357,6 +1357,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                     juce::PopupMenu menu;
                     menu.addItem(3, song.sections[(size_t) k].collapsed ? "Expand section" : "Collapse section");
                     menu.addItem(1, "Rename section...");
+                    menu.addItem(4, "Duplicate section");
                     menu.addItem(2, "Delete section (the clips stay)");
                     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
                         [this, k](int r)
@@ -1364,6 +1365,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                             if (r == 1 && onRenameSection) onRenameSection(k);
                             if (r == 2 && onDeleteSection) onDeleteSection(k);
                             if (r == 3 && onToggleSection) onToggleSection(k);
+                            if (r == 4 && onDuplicateSection) onDuplicateSection(k);
                         });
                 }
                 else if (sectionLabelRect(song.sections[(size_t) k]).contains(e.getPosition())

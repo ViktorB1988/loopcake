@@ -23,6 +23,7 @@ public:
     bool vividClips = false;   // "different colour per track" is on: clips are drawn with more colour
     std::function<void(int section)> onRenameSection;
     std::function<void(int section)> onDeleteSection;
+    std::function<void(int section)> onDuplicateSection;
     std::function<void(int section, double delta)> onMoveSection;   // a section dragged sideways (beats)
     double secDownBeat = 0.0;   // grab point inside the section (pixels)
     float secGhostX = 0.0f;

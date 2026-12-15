@@ -567,6 +567,12 @@ int main()
         CHECK(s.sections.size() == 2 && s.sections[0].firstTrack == 0 && s.sections[0].lastTrack == 0 && s.sections[1].firstTrack == 1);
         CHECK(SongEdit::moveSection(s, 0, 8.0) && s.sections[0].start == 8.0 && s.sections[0].end == 16.0);   // clips follow
         CHECK(s.tracks[0].clips[0].start == 8.0 && s.tracks[1].clips[0].start == 8.0);   // (the second track's clip was already at 8 and not in it)
+        {
+            Song d = s;
+            const int n = SongEdit::duplicateSection(d, 0);
+            CHECK(n == 2 && d.sections[2].name == "C" && d.sections[2].start == d.sections[0].end);
+            CHECK(d.tracks[0].clips.size() == s.tracks[0].clips.size() + 1);
+        }
         CHECK(SongEdit::moveSection(s, 0, -100.0) && s.sections[0].start == 0.0);                                   // stops at the song start
         CHECK(SongEdit::deleteSection(s, 0) && s.sections.size() == 1);
     }

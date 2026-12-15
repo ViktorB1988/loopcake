@@ -151,6 +151,13 @@ MainComponent::MainComponent()
         publishSong();   // (kept in the project and in undo)
         timeline.repaint();
     };
+    timeline.onDuplicateSection = [this](int i)
+    {
+        if (tracksLocked() || SongEdit::duplicateSection(song, i) < 0)
+            return;
+        publishSong();   // (the copy sits right behind the original; overlaps become take lanes)
+        timeline.repaint();
+    };
     timeline.onMoveSection = [this](int i, double delta)
     {
         if (tracksLocked() || !SongEdit::moveSection(song, i, delta))
