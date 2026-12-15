@@ -50,7 +50,7 @@ MainComponent::MainComponent()
         addAndMakeVisible(b);
     }
     playButton.onClick  = [this] { togglePlay(); };
-    recButton.onClick   = [this] { toggleRecord(); };
+    recButton.onClick   = [this] { if (recLongFired) { recLongFired = false; return; } toggleRecord(); };
     clickButton.onClick = [this] { sequencer.setMetronome(!sequencer.isMetronomeOn()); };
     quantizeButton.onClick = [this] { quantizeRec = !quantizeRec; updateQuantizeButton(); };
     loopButton.onClick = [this] { toggleLoop(); };
@@ -85,7 +85,7 @@ MainComponent::MainComponent()
     clickButton.setTooltip("Metronome  [M]  (speed: Transport menu)");
     loopButton.setTooltip("Loop: repeat the highlighted clip(s), or the whole song. While recording, every pass becomes its own take");
     playButton.setTooltip("Play / stop  [Space]");
-    recButton.setTooltip("Record  [R]");
+    recButton.setTooltip("Record  [R]   (hold it for a moment: record without playing the other tracks)");
 
     auto styleSlider = [this](juce::Slider& s, juce::Slider::SliderStyle style)
     {
@@ -134,17 +134,8 @@ MainComponent::MainComponent()
         tabs.repaint();
         if (clip >= 0 || timeline.deselectingClip)
         {
-            // Clicking a clip selects the clip only: its track is not highlighted (nothing is armed for recording).
-            if (!tracksLocked() && t >= 0 && t < (int) song.tracks.size() && (t != armedTrack || trackActive))
-            {
-                const bool changed = t != armedTrack;
-                armedTrack = t;
-                trackActive = false;
-                syncEngines();
-                timeline.ensureTrackVisible(t);
-                if (changed)
-                    showNotesForTrack(t);
-            }
+            // Clicking a clip selects the clip only: the highlighted track (the one recording and live notes go to) stays as it is,
+            // even if it is another track than the clip's.
         }
         else
         {
@@ -172,8 +163,8 @@ MainComponent::MainComponent()
             else
                 pianoRoll.setClip(t, clip);
         }
-        else if (pianoRollOpen)
-            showNotesForTrack(t);   // a track was selected: its notes fill the Notes area right away
+        else if (pianoRollOpen && timeline.selectedClip < 0)
+            showNotesForTrack(t);   // a track was selected: its notes fill the Notes area right away (a highlighted clip keeps its place there)
     };
     timeline.onToggleTrack = [this](int)
     {
@@ -258,6 +249,20 @@ MainComponent::MainComponent()
             pianoRoll.reload();
     };
     timeline.onClipMenu = [this] { showClipMenu(); };
+    timeline.onMoveTrack = [this](int from, int to) { moveTrack(from, to); };
+    timeline.onDeleteLane = [this](int t, int lane)
+    {
+        if (tracksLocked())
+            return;
+        if (pianoRollOpen)
+            closePianoRoll();   // the open clip may be on that lane
+        if (!SongEdit::deleteLane(song, t, lane))
+            return;
+        timeline.selectedClip = -1;
+        timeline.extraSel.clear();
+        publishSong();
+        timeline.repaint();
+    };
     timeline.onAddLane = [this](int t)
     {
         if (t >= 0 && t < (int) song.tracks.size())
@@ -640,6 +645,12 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
         else if (k.getKeyCode() == ',')           openAudioSettings();
         else if (code == 'X')                    cutSelectedClip();
         else if (code == 'V')                    pasteClip();
+        else if (code == 'T')                    addTrack();                                              // Ctrl+T: new track
+        else if (code == 'L')                                                                             // Ctrl+L: new lane on the active track
+        {
+            if (!tracksLocked() && armedTrack >= 0 && armedTrack < (int) song.tracks.size() && laneCountOf(song.tracks[(size_t) armedTrack]) < 16)
+                timeline.onAddLane(armedTrack);
+        }
         else if (code == 'N')                    newProject();
         else if (code == 'W')                    closeProject(activeProject);
         else if (code == 'Z' && !shift)          undo();
@@ -660,7 +671,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     if (k == juce::KeyPress::escapeKey && (pianoRollOpen || stepsOpen || mixerOpen || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (pianoRollOpen) closePianoRoll(); else if (stepsOpen) closeSteps(); else toggleMixer(); }
     else if (k == juce::KeyPress::returnKey)                                   openPreferredPanel();
     else if (k == juce::KeyPress::spaceKey)                                    togglePlay();
-    else if (c == 'r' || c == 'R')                                             toggleRecord();
+    else if (c == 'r' || c == 'R')                                             handleRecordKey();
     else if (c == 'm' || c == 'M')                                             sequencer.setMetronome(!sequencer.isMetronomeOn());
     else if (k == juce::KeyPress::tabKey)                                      cycleArmedTrack();
     else if (c == 't' || c == 'T')                                             addTrack();
@@ -706,6 +717,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
 
 void MainComponent::timerCallback()
 {
+    pollRecordHold();
     if (++tick % 30 == 0)
     {
         rescanInputs();
@@ -756,7 +768,7 @@ void MainComponent::timerCallback()
     sequencer.setSoloMask(soloMask);
     sequencer.setSoloTrack(-1);   // highlighting a track or opening the piano roll never isolates it: only S buttons and highlighted clips do
 
-    // Highlighted clips play alone; with nothing highlighted everything plays.
+    // Which clips are highlighted does not change what is played (the position line decides); it only sets the range the Loop button repeats.
     {
         auto sel = timeline.allSelected();
         sel.erase(std::remove_if(sel.begin(), sel.end(), [&](const std::pair<int, int>& p)
@@ -766,7 +778,6 @@ void MainComponent::timerCallback()
         if (sel != lastSolo)
         {
             lastSolo = sel;
-            sequencer.setSolo(sel);
         }
     }
 

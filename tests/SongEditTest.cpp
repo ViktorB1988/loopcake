@@ -485,6 +485,18 @@ int main()
         CHECK(j.start == 0.0 && j.length == 12.0 && j.notes.size() == 2 && j.notes[0].start == 1.0 && j.notes[1].start == 10.0);
     }
 
+    {
+        Song s;
+        s.tracks.resize(1);
+        Clip a, b;
+        a.start = 4.0; a.length = 4.0; a.lane = 0;
+        b.start = 4.0; b.length = 4.0; b.lane = 1;
+        s.tracks[0].clips = { a, b };
+        const auto placed = SongEdit::pasteClips(s, { { 0, a }, { 0, b } }, 4.0);   // wanted on top of the originals: lands right behind them
+        CHECK(placed.size() == 2 && s.tracks[0].clips.size() == 4);
+        CHECK(s.tracks[0].clips[2].start == 8.0 && s.tracks[0].clips[2].lane == 0 && s.tracks[0].clips[3].start == 8.0 && s.tracks[0].clips[3].lane == 1);
+    }
+
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;
 }

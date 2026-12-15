@@ -70,12 +70,12 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     };
     addAndMakeVisible(arpMoreButton);
 
-    othersButton.setClickingTogglesState(true);
     othersButton.setWantsKeyboardFocus(false);
     othersButton.setMouseClickGrabsKeyboardFocus(false);
-    othersButton.setTooltip("Show the notes of the other tracks faintly behind these, to line things up");
-    othersButton.onClick = [this] { repaint(); };
+    othersButton.setTooltip("What is shown faintly behind the notes to line things up: nothing, the track's other clips, or other clips and other tracks");
+    othersButton.onClick = [this] { setContextMode((contextMode + 1) % 3); };
     addAndMakeVisible(othersButton);
+    updateContextButton();
 
     closeGapToggle.setWantsKeyboardFocus(false);
     closeGapToggle.setMouseClickGrabsKeyboardFocus(false);
@@ -87,6 +87,13 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     hScroll.addListener(this);
     hScroll.setAutoHide(false);
     addAndMakeVisible(hScroll);
+}
+
+void PianoRollComponent::updateContextButton()
+{
+    static const char* names[] = { "Show others: off", "Show other clips", "Show clips + tracks" };
+    othersButton.setButtonText(names[contextMode]);
+    othersButton.setToggleState(contextMode > 0, juce::dontSendNotification);   // filled while something is shown
 }
 
 void PianoRollComponent::applyColours()
@@ -688,7 +695,7 @@ void PianoRollComponent::centreOnNotes()
     if (auto* c = clip(); c != nullptr && !c->notes.empty())
     {
         int lo = 127, hi = 0;
-        for (auto& n : c->notes) { lo = juce::jmin(lo, n.pitch); hi = juce::jmax(hi, n.pitch); }
+        for (auto& n : c->notes) { lo = juce::jmin(lo, dispOf(n.pitch)); hi = juce::jmax(hi, dispOf(n.pitch)); }
         centre = (lo + hi) / 2;
         // Make every note fit: shrink the rows if the notes span more than the panel shows.
         const int avail = juce::jmax(40, getHeight() - rulerH - sbH - velH);
@@ -734,9 +741,10 @@ void PianoRollComponent::paint(juce::Graphics& g)
         g.reduceClipRegion(keyW(), rulerH, w - keyW(), h - rulerH);
 
         // Rows
-        for (int p = topPitch; p >= 0; --p)
+        for (int d = topPitch; d >= 0; --d)
         {
-            const float y = yOf(p);
+            const int p = pitchOfDisp(d);
+            const float y = (float) (rulerH + (topPitch - d) * rowH);
             if (y > h) break;
             g.setColour(isBlackKey(p) ? rowBlack : rowWhite);
             g.fillRect((float) keyW(), y, (float) (w - keyW()), (float) rowH);
@@ -787,7 +795,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             g.drawVerticalLine((int) xOf(B - c->start), (float) rulerH, (float) h);
 
         // Notes of the track's other clips, dimmed: they are outside this clip but give the context.
-        if (trackIndex >= 0 && trackIndex < (int) song.tracks.size())
+        if (contextMode >= 1 && trackIndex >= 0 && trackIndex < (int) song.tracks.size())
         {
             const auto& others = song.tracks[(size_t) trackIndex].clips;
             for (int oi = 0; oi < (int) others.size(); ++oi)
@@ -810,7 +818,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         }
 
         // Notes of the other tracks (optional): faint, in their own track colour, behind everything else.
-        if (othersButton.getToggleState())
+        if (contextMode >= 2)
             for (int t = 0; t < (int) song.tracks.size(); ++t)
             {
                 if (t == trackIndex)
@@ -874,7 +882,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
         // Playhead
         const double head = sequencer.getPositionBeats() - c->start;
-        if (head >= 0.0 && head <= c->length)
+        if (xOf(head) >= (float) keyW() && xOf(head) <= (float) w)   // also over the dimmed neighbours
         {
             g.setColour(play);
             g.drawVerticalLine((int) xOf(head), (float) rulerH, (float) h);
@@ -966,9 +974,10 @@ void PianoRollComponent::paint(juce::Graphics& g)
     g.saveState();
     g.reduceClipRegion(0, rulerH, keyW() - 1, velTop() - rulerH);   // nothing in the gutter under the velocity lane
     const bool drumTrack = trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums;
-    for (int p = topPitch; p >= 0; --p)
+    for (int d = topPitch; d >= 0; --d)
     {
-        const float y = yOf(p);
+        const int p = pitchOfDisp(d);
+        const float y = (float) (rulerH + (topPitch - d) * rowH);
         if (y > h) break;
         if (sequencer.isNoteHeld(p))
         {
@@ -1001,6 +1010,13 @@ void PianoRollComponent::paint(juce::Graphics& g)
     paintVelocity(g);
 }
 
+bool PianoRollComponent::onNoteStart(const Note& n, float x) const
+{
+    const auto r = noteRect(n);
+    const float grab = juce::jlimit(3.0f, 8.0f, r.getWidth() * 0.25f);
+    return !onNoteEnd(n, x) && x <= r.getX() + grab;
+}
+
 bool PianoRollComponent::onNoteEnd(const Note& n, float x) const
 {
     const auto r = noteRect(n);
@@ -1008,13 +1024,28 @@ bool PianoRollComponent::onNoteEnd(const Note& n, float x) const
     return x >= r.getRight() - grab;
 }
 
-void PianoRollComponent::mouseMove(const juce::MouseEvent& e)
+void PianoRollComponent::updateCursor(int x, int y, bool ctrl)
 {
-    const int hit = e.x >= keyW() && e.y >= rulerH && e.y < velTop() ? hitNote((float) e.x, (float) e.y) : -1;
-    if (hit >= 0 && onNoteEnd(clip()->notes[(size_t) hit], (float) e.x))
+    if (panning)
+        return;
+    const int hit = x >= keyW() && y >= rulerH && y < velTop() ? hitNote((float) x, (float) y) : -1;
+    if (hit >= 0 && ctrl && selection.size() >= 2 && selection.count(hit))
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);   // Ctrl + drag stretches the selected notes in time
+    else if (hit >= 0 && (onNoteEnd(clip()->notes[(size_t) hit], (float) x) || onNoteStart(clip()->notes[(size_t) hit], (float) x)))
         setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);   // drag to change the note's length
     else
         setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
+void PianoRollComponent::mouseMove(const juce::MouseEvent& e)
+{
+    updateCursor(e.x, e.y, e.mods.isCtrlDown());
+}
+
+void PianoRollComponent::modifierKeysChanged(const juce::ModifierKeys& mods)
+{
+    const auto p = getMouseXYRelative();
+    updateCursor(p.x, p.y, mods.isCtrlDown());
 }
 
 void PianoRollComponent::nudgeLengths(int direction)
@@ -1083,6 +1114,15 @@ void PianoRollComponent::audition(int pitch)
 
 void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.mods.isMiddleButtonDown())
+    {
+        // Middle mouse button: grab the view and move it around (sideways and up / down), like in the timeline.
+        panning = true;
+        panViewStart = viewStart;
+        panTopPitch = topPitch;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
     auto* c = clip();
     if (c == nullptr)
         return;
@@ -1190,7 +1230,11 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
     if (e.x < keyW())
     {
         drag = Drag::key;
-        audition(juce::jlimit(0, 127, pitchAt((float) e.y)));
+        const int kp = juce::jlimit(0, 127, pitchAt((float) e.y));
+        audition(kp);
+        reorderPad = isDrumTrack() && kp >= drumFirstNote && kp < drumFirstNote + drumPads ? kp - drumFirstNote : -1;   // dragging a drum label up / down reorders the pads
+        reorderDownY = e.y;
+        reordering = false;
         return;
     }
 
@@ -1219,9 +1263,11 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
             if (!selection.count(i) && !outsideClip(c->notes[(size_t) i], *c))
                 others.emplace_back(i, c->notes[(size_t) i]);
 
-        drag = onNoteEnd(c->notes[(size_t) hit], (float) e.x) ? Drag::resize : Drag::move;
+        drag = onNoteEnd(c->notes[(size_t) hit], (float) e.x) ? Drag::resize : onNoteStart(c->notes[(size_t) hit], (float) e.x) ? Drag::resizeStart : Drag::move;
         if (e.mods.isCtrlDown() && selection.size() >= 2)
-            drag = Drag::stretch;   // Ctrl + drag: all selected notes move apart / together, their relative gaps stay the same
+            drag = Drag::stretch;
+        if (drag == Drag::stretch)
+            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);   // Ctrl + drag: all selected notes move apart / together, their relative gaps stay the same
         downBeat = beatAt((float) e.x);
         anchorStart = c->notes[(size_t) hit].start;
         downPitch = lastPitch = pitchAt((float) e.y);
@@ -1240,6 +1286,14 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
 
 void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
 {
+    if (panning)
+    {
+        viewStart = panViewStart - e.getDistanceFromDragStartX() / ppb();
+        topPitch = panTopPitch + (int) std::lround((double) e.getDistanceFromDragStartY() / rowH);
+        clampView();
+        repaint();
+        return;
+    }
     auto* c = clip();
     if (c == nullptr)
         return;
@@ -1256,18 +1310,32 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
     }
     if (drag == Drag::stretch)
     {
-        // The earliest selected note stays; the grabbed one follows the mouse (on the grid) and every other
-        // start is scaled by the same factor, so the relative gaps are kept. Lengths do not change.
-        double pivot = 1e9, lastStart = 0.0;
-        for (auto& [i, n] : original) { pivot = juce::jmin(pivot, n.start); lastStart = juce::jmax(lastStart, n.start); }
+        // The grabbed note follows the mouse (on the grid) and every start is scaled around a fixed note: the earliest one
+        // when you grab a note in the later half (squeeze towards the start), the latest one when you grab one in the
+        // earlier half (squeeze towards the end). The relative gaps are kept; lengths do not change.
+        double first = 1e9, last = -1e9;
+        for (auto& [i, n] : original) { first = juce::jmin(first, n.start); last = juce::jmax(last, n.start); }
+        const bool fromEnd = anchorStart < (first + last) * 0.5 - 1.0e-9;
+        const double pivot = fromEnd ? last : first;
         const double ref = anchorStart - pivot;
-        if (ref > 1.0e-6)
+        if (std::abs(ref) > 1.0e-6)
         {
-            double target = snapAbs(anchorStart + (beatAt((float) e.x) - downBeat)) - pivot;
+            const double target = snapAbs(anchorStart + (beatAt((float) e.x) - downBeat)) - pivot;
             double factor = juce::jmax(0.05, target / ref);
-            const double span = lastStart - pivot;
-            if (span > 1.0e-6)
-                factor = juce::jmin(factor, juce::jmax(0.05, (c->length - 0.05 - pivot) / span));   // stay inside the clip
+            // The notes can come closer, but never collapse onto each other (they could not be pulled apart again).
+            std::vector<double> starts;
+            for (auto& [i, n] : original) starts.push_back(n.start);
+            std::sort(starts.begin(), starts.end());
+            double minGap = 1e9;
+            for (size_t k = 1; k < starts.size(); ++k)
+                if (starts[k] - starts[k - 1] > 1.0e-6)
+                    minGap = juce::jmin(minGap, starts[k] - starts[k - 1]);
+            if (minGap < 1e8)
+                factor = juce::jmax(factor, juce::jmin(1.0, snap() / minGap));
+            if (fromEnd && last - first > 1.0e-6)
+                factor = juce::jmin(factor, pivot / (last - first));          // the first note must stay inside the clip (not before 0)
+            else if (!fromEnd && last - first > 1.0e-6)
+                factor = juce::jmin(factor, juce::jmax(0.05, (c->length - 0.05 - pivot) / (last - first)));   // and the last one inside
             for (auto& [i, n] : original)
             {
                 auto& t = c->notes[(size_t) i];
@@ -1279,11 +1347,45 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
         repaint();
         return;
     }
+    if (drag == Drag::key && reorderPad >= 0)
+    {
+        if (reordering || std::abs(e.y - reorderDownY) > 6)
+        {
+            reordering = true;
+            if (onAudition && auditionPitch >= 0) { onAudition(auditionPitch, false); auditionPitch = -1; }
+            const int d = topPitch - (int) std::floor((e.y - rulerH) / (float) rowH);
+            const int to = juce::jlimit(0, drumPads - 1, d - drumFirstNote);
+            if (moveDrumSlot(song.tracks[(size_t) trackIndex], drumSlotOfPad(song.tracks[(size_t) trackIndex], reorderPad), to))
+                repaint();
+        }
+        return;
+    }
+    if (drag == Drag::resizeStart)
+    {
+        // The front of the selected notes moves (on the grid); their ends stay where they are.
+        const double s = snap();
+        double dBeat = snapAbs(anchorStart + (beatAt((float) e.x) - downBeat)) - anchorStart;
+        for (auto& [i, n] : original)
+        {
+            dBeat = juce::jmin(dBeat, n.length - s);   // a note keeps at least one grid step
+            dBeat = juce::jmax(dBeat, -n.start);       // and does not start before the clip
+        }
+        for (auto& [i, n] : original)
+        {
+            auto& t = c->notes[(size_t) i];
+            t = n;
+            t.start = n.start + dBeat;
+            t.length = n.length - dBeat;
+        }
+        dirty = true;
+        repaint();
+        return;
+    }
     if (drag == Drag::move || drag == Drag::resize)
     {
         const double s = snap();
         double dBeat = std::round((beatAt((float) e.x) - downBeat) / s) * s;
-        int dPitch = pitchAt((float) e.y) - downPitch;
+        int dPitch = dispOf(pitchAt((float) e.y)) - dispOf(downPitch);   // in rows (= semitones, except for reordered drum pads)
 
         if (drag == Drag::move)
         {
@@ -1292,8 +1394,8 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
             for (auto& [i, n] : original)
             {
                 minStart = juce::jmin(minStart, n.start);
-                minPitch = juce::jmin(minPitch, n.pitch);
-                maxPitch = juce::jmax(maxPitch, n.pitch);
+                minPitch = juce::jmin(minPitch, dispOf(n.pitch));
+                maxPitch = juce::jmax(maxPitch, dispOf(n.pitch));
             }
             dBeat = snapAbs(anchorStart + (beatAt((float) e.x) - downBeat)) - anchorStart;   // the grabbed note lands on a grid line
             dBeat = juce::jmax(dBeat, -minStart);
@@ -1319,11 +1421,11 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
                 auto& target = c->notes[(size_t) i];
                 target = n;
                 target.start = n.start + dBeat;
-                target.pitch = n.pitch + dPitch;
+                target.pitch = pitchOfDisp(dispOf(n.pitch) + dPitch);
             }
-            if (!original.empty() && original.front().second.pitch + dPitch != lastPitch)
+            if (!original.empty() && pitchOfDisp(dispOf(original.front().second.pitch) + dPitch) != lastPitch)
             {
-                lastPitch = original.front().second.pitch + dPitch;
+                lastPitch = pitchOfDisp(dispOf(original.front().second.pitch) + dPitch);
                 audition(lastPitch);
             }
         }
@@ -1362,16 +1464,27 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
     repaint();
 }
 
-void PianoRollComponent::mouseUp(const juce::MouseEvent&)
+void PianoRollComponent::mouseUp(const juce::MouseEvent& e)
 {
+    if (panning)
+    {
+        panning = false;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
     if (onAudition && auditionPitch >= 0)
         onAudition(auditionPitch, false);
     auditionPitch = -1;
 
+    if (reordering)
+        finishEdit();   // publishes the new pad order (one undo step)
+    reordering = false;
+    reorderPad = -1;
     if (dirty)
         finishEdit();
     dirty = false;
     drag = Drag::none;
+    updateCursor(e.x, e.y, e.mods.isCtrlDown());
     repaint();
 }
 

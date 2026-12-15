@@ -179,8 +179,11 @@ void StepSequencer::buildRows()
     rows.clear();
     if (isDrums())
     {
-        for (int i = drumPads - 1; i >= 0; --i)   // same order as the piano roll: the highest pad on top
+        for (int k = drumPads - 1; k >= 0; --k)   // same order as the piano roll: the highest row on top (the pads can be reordered)
+        {
+            const int i = drumPadAtSlot(song.tracks[(size_t) trackIndex], k);
             rows.push_back({ drumFirstNote + i, drumName(i), true });
+        }
         return;
     }
     const int mask = keyMask ? keyMask() : 0;
@@ -616,6 +619,14 @@ void StepSequencer::paint(juce::Graphics& g)
 
 void StepSequencer::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.mods.isMiddleButtonDown())
+    {
+        panning = true;   // middle mouse button: grab the view and move it around
+        panStep = scrollStep;
+        panY = scrollY;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
     buildRows();
     const float x = (float) e.x, y = (float) e.y;
     if (y >= (float) toolH && y < (float) (toolH + rulerH) && x >= (float) labelW)
@@ -631,7 +642,16 @@ void StepSequencer::mouseDown(const juce::MouseEvent& e)
     if (x < (float) labelW)
     {
         if (row >= 0)
+        {
             audition(rows[(size_t) row].pitch);   // click a label: hear that pitch / pad
+            if (isDrums())
+            {
+                drag = Drag::reorder;             // ... and drag it up / down to put the pad on another row
+                reorderPad = drumIndex(rows[(size_t) row].pitch);
+                reorderDownY = (int) y;
+                reordering = false;
+            }
+        }
         return;
     }
     const int step = stepAt(x);
@@ -679,6 +699,26 @@ void StepSequencer::mouseDown(const juce::MouseEvent& e)
 
 void StepSequencer::mouseDrag(const juce::MouseEvent& e)
 {
+    if (panning)
+    {
+        scrollStep = panStep - (double) e.getDistanceFromDragStartX() / cellW;
+        scrollY = panY - (float) e.getDistanceFromDragStartY();
+        updateScrollBar();
+        repaint();
+        return;
+    }
+    if (drag == Drag::reorder)
+    {
+        if (reordering || std::abs(e.y - reorderDownY) > 6)
+        {
+            reordering = true;
+            const int row = juce::jlimit(0, drumPads - 1, rowAt((float) e.y) < 0 ? (e.y < toolH + rulerH ? 0 : drumPads - 1) : rowAt((float) e.y));
+            auto& tr = song.tracks[(size_t) trackIndex];
+            if (moveDrumSlot(tr, drumSlotOfPad(tr, reorderPad), drumPads - 1 - row))
+                repaint();
+        }
+        return;
+    }
     if (drag == Drag::seek)
     {
         seekFromX((float) e.x);
@@ -800,6 +840,14 @@ void StepSequencer::mouseDoubleClick(const juce::MouseEvent& e)
 
 void StepSequencer::mouseUp(const juce::MouseEvent&)
 {
+    if (panning)
+    {
+        panning = false;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
+    if (drag == Drag::reorder && reordering)
+        changed();   // publishes the new pad order
     if (drag != Drag::none && dirtyDuringDrag)
         changed();
     drag = Drag::none;

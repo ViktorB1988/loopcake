@@ -3,22 +3,13 @@
 #include "MainCommon.h"
 #include "../engine/SongEdit.h"
 
-// Where the audible material ends: the highlighted clips, else the clips of the unmuted (and soloed) tracks. -1 = there is none.
+// Where the audible material ends: the end of the last clip of an unmuted (and soloed) track. -1 = there is none.
 double MainComponent::playbackEnd() const
 {
     double end = -1.0;
     bool anySolo = false;
     for (int t = 0; t < (int) song.tracks.size() && t < maxTracks; ++t)
         anySolo = anySolo || soloed[t];
-    if (!lastSolo.empty())
-    {
-        for (const auto& p : lastSolo)
-        {
-            const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
-            end = juce::jmax(end, c.start + c.length);
-        }
-    }
-    else
     {
         for (int ti = 0; ti < (int) song.tracks.size(); ++ti)
             if (!song.tracks[(size_t) ti].mute && (!anySolo || soloed[ti]))
@@ -49,19 +40,9 @@ void MainComponent::togglePlay()
             const double end = playbackEnd();
             if (end >= 0.0 && pos >= end - 1.0e-6)
             {
-                // Highlighted clips play alone: start again at the first of them, otherwise at the very beginning.
-                double from = 0.0;
-                if (!lastSolo.empty())
-                {
-                    from = 1.0e18;
-                    for (const auto& p : lastSolo)
-                        from = juce::jmin(from, song.tracks[(size_t) p.first].clips[(size_t) p.second].start);
-                }
-                sequencer.setPositionBeats(from);
+                sequencer.setPositionBeats(0.0);   // at the end: start again from the beginning
             }
         }
-        if (!lastSolo.empty() && !sequencer.isRecording())
-            sequencer.setPositionBeats(clampToHighlighted(sequencer.getPositionBeats()));   // starts inside the highlighted clip(s)
         sequencer.setPlaying(true);
     }
 }
@@ -235,6 +216,55 @@ void MainComponent::stepRecordEvent(int pitch, float velocity, bool on)
     stepSeq.repaint();
 }
 
+// R: a short press records as usual (when the key is let go); holding it records "silently": the existing clips are not played.
+void MainComponent::handleRecordKey()
+{
+    if (recLongFired)
+        return;                      // still held after the long press fired
+    if (sequencer.isRecording() || stepsOpen)
+    {
+        toggleRecord();              // stopping (or step entry) happens at once
+        return;
+    }
+    if (rKeyDownMs == 0)
+        rKeyDownMs = juce::jmax<juce::uint32>(1, juce::Time::getMillisecondCounter());
+}
+
+void MainComponent::pollRecordHold()
+{
+    constexpr juce::uint32 holdMs = 500;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (rKeyDownMs != 0)
+    {
+        if (!juce::KeyPress::isKeyCurrentlyDown('R'))
+        {
+            rKeyDownMs = 0;
+            toggleRecord();          // let go before the long press: a normal recording
+        }
+        else if (now - rKeyDownMs >= holdMs && !sequencer.isRecording())
+        {
+            rKeyDownMs = 0;
+            recLongFired = true;
+            startRecording(true);
+        }
+    }
+    else if (recLongFired && !recButton.isDown() && !juce::KeyPress::isKeyCurrentlyDown('R'))
+        recLongFired = false;
+
+    if (recButton.isDown() && !sequencer.isRecording() && !stepsOpen)
+    {
+        if (recBtnDownMs == 0)
+            recBtnDownMs = juce::jmax<juce::uint32>(1, now);
+        else if (now - recBtnDownMs >= holdMs && !recLongFired)
+        {
+            recLongFired = true;     // the click that follows the release is then ignored
+            startRecording(true);
+        }
+    }
+    else
+        recBtnDownMs = 0;
+}
+
 void MainComponent::toggleRecord()
 {
     if (stepsOpen)
@@ -248,7 +278,7 @@ void MainComponent::toggleRecord()
         startRecording();
 }
 
-void MainComponent::startRecording()
+void MainComponent::startRecording(bool silent)
 {
     if (finalizePending)
         return;
@@ -298,6 +328,7 @@ void MainComponent::startRecording()
         sequencer.setPositionBeats(recStartBeat - countInBeats);
     }
 
+    sequencer.setSongSilent(silent);   // a long press on Record: nothing else is played while recording
     sequencer.setRecording(true);
     sequencer.setPlaying(true);
 }
@@ -310,6 +341,7 @@ void MainComponent::stopAll()
         recPasses = recLooping ? sequencer.getLoopPasses() : 0;
     sequencer.setPlaying(false);
     sequencer.setRecording(false);
+    sequencer.setSongSilent(false);
     sequencer.setCountInEnd(-1.0e9);
 
     if (wasRecording)
@@ -458,28 +490,9 @@ std::vector<std::vector<Note>> MainComponent::splitIntoPasses(const std::vector<
     return result;
 }
 
-// Highlighted clips play alone, so the play bar is kept between the start of the first and the end of the last of them.
-double MainComponent::clampToHighlighted(double beat) const
-{
-    if (lastSolo.empty())
-        return beat;
-    double lo = 1.0e18, hi = -1.0;
-    for (const auto& p : lastSolo)
-    {
-        if (!SongEdit::validClip(song, p.first, p.second))
-            continue;
-        const auto& c = song.tracks[(size_t) p.first].clips[(size_t) p.second];
-        lo = juce::jmin(lo, c.start);
-        hi = juce::jmax(hi, c.start + c.length);
-    }
-    return hi < 0.0 ? beat : juce::jlimit(lo, hi, beat);
-}
-
 void MainComponent::seek(double beat)
 {
     if (sequencer.isRecording() || finalizePending)
         return;
-    if (std::abs(clampToHighlighted(beat) - beat) > 1.0e-9)
-        return;   // outside the highlighted clip(s): nothing happens
     sequencer.setPositionBeats(beat);
 }

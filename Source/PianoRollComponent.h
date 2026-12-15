@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ClipGroup.h"
+#include "../engine/DrumKit.h"
 #include <functional>
 #include <set>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -63,6 +64,8 @@ public:
     double getZoomX() const { return zoomX; }
     int getRowZoom() const { return userRowH ? rowH : 0; }
     void setZoom(double zx, int rowZoom) { zoomX = juce::jlimit(0.3, 32.0, zx); keepZoomX = true; userRowH = rowZoom > 0; if (userRowH) rowH = juce::jlimit(8, 36, rowZoom); repaint(); }
+    int getContextMode() const { return contextMode; }
+    void setContextMode(int m) { contextMode = juce::jlimit(0, 2, m); updateContextButton(); repaint(); }
     double getViewStart() const { return viewStart; }
     int getTopPitch() const { return topPitch; }
     void setScroll(double start, int top) { viewStart = start; topPitch = top; needsCentre = false; clampView(); repaint(); }   // restores the saved view
@@ -76,12 +79,13 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseMove(const juce::MouseEvent&) override;
+    void modifierKeysChanged(const juce::ModifierKeys&) override;
     void mouseUp(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class Drag { none, move, resize, rubber, key, playhead, velocity, stretch };
+    enum class Drag { none, move, resize, resizeStart, rubber, key, playhead, velocity, stretch };
 
     static constexpr int toolH = 22, rulerH = 44, sbH = 12, velH = 56;   // velH: velocity lane at the bottom   // keyW(): slim label gutter (no keyboard drawing)
 
@@ -92,8 +96,21 @@ private:
     int keyW() const { return isDrumTrack() ? 112 : 44; }   // label gutter; drum names (with a colour swatch) need more room
     float xOf(double beat) const { return (float) (keyW() + (beat - viewStart) * ppb()); }
     double beatAt(float x) const { return viewStart + (x - keyW()) / ppb(); }
-    int pitchAt(float y) const   { return topPitch - (int) std::floor((y - rulerH) / (float) rowH); }
-    float yOf(int pitch) const   { return (float) (rulerH + (topPitch - pitch) * rowH); }
+    // Rows: on drum tracks the 16 pads (keys 36..51) can be put in any order, so a row is a "display pitch" (= the key itself otherwise).
+    int dispOf(int pitch) const
+    {
+        if (isDrumTrack() && pitch >= drumFirstNote && pitch < drumFirstNote + drumPads)
+            return drumFirstNote + drumSlotOfPad(song.tracks[(size_t) trackIndex], pitch - drumFirstNote);
+        return pitch;
+    }
+    int pitchOfDisp(int d) const
+    {
+        if (isDrumTrack() && d >= drumFirstNote && d < drumFirstNote + drumPads)
+            return drumFirstNote + drumPadAtSlot(song.tracks[(size_t) trackIndex], d - drumFirstNote);
+        return d;
+    }
+    int pitchAt(float y) const   { return pitchOfDisp(topPitch - (int) std::floor((y - rulerH) / (float) rowH)); }
+    float yOf(int pitch) const   { return (float) (rulerH + (topPitch - dispOf(pitch)) * rowH); }
     int visibleRows() const      { return juce::jmax(1, (getHeight() - rulerH - sbH - velH) / rowH); }
     double snap() const          { return snaps[(size_t) snapIndex]; }
     int hitNote(float x, float y) const;
@@ -129,6 +146,7 @@ private:
     void finishEdit();
     void audition(int pitch);
     void seekToX(float x);
+    bool onNoteStart(const Note& n, float x) const;   // is x on the left-edge handle (shortens / lengthens from the front)?
     bool onNoteEnd(const Note& n, float x) const;   // is x on the right-edge (length) handle of the note?
     void nudgeLengths(int direction);              // [ and ] : shorter / longer by one snap step
     void zoomXAt(double factor, float anchorX);
@@ -140,13 +158,21 @@ private:
     Sequencer& sequencer;
     int trackIndex = 0, clipIndex = -1;
     ClipGroup group;
+    void updateCursor(int x, int y, bool ctrl);
+    int reorderPad = -1, reorderDownY = 0;   // dragging a drum label in the gutter
+    bool reordering = false;
+    bool panning = false;   // middle mouse button held: drag to move around
+    double panViewStart = 0.0;
+    int panTopPitch = 0;
     bool ownEdit = false;
     std::set<int> selection;
 
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
-    juce::TextButton snapButton, quantizeNotesButton { "Quantize" }, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, arpMoreButton { juce::String::fromUTF8("\xE2\x96\xBE") }, othersButton { "Show other tracks" };
+    juce::TextButton snapButton, quantizeNotesButton { "Quantize" }, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, arpMoreButton { juce::String::fromUTF8("\xE2\x96\xBE") }, othersButton { "Show other clips" };
+    int contextMode = 1;   // 0 = nothing faint behind the notes, 1 = the track's other clips, 2 = other clips and the other tracks
+    void updateContextButton();
     RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back
     void removeNotes(std::vector<int> indices);
     void closeGapsAfter(std::vector<Note> removed);

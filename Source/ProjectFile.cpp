@@ -58,6 +58,12 @@ namespace ProjectFile
             t->setProperty("mute", track.mute);
             if (track.collapsed)
                 t->setProperty("collapsed", true);
+            if (track.drumOrder.size() == 16)
+            {
+                juce::Array<juce::var> order;
+                for (int p : track.drumOrder) order.add(p);
+                t->setProperty("drumOrder", order);
+            }
             if (track.minLanes > 1)
                 t->setProperty("lanes", track.minLanes);
             if (track.colour >= 0)
@@ -205,6 +211,14 @@ namespace ProjectFile
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
                 track.collapsed = (bool) tv.getProperty("collapsed", false);
+                if (const auto* order = tv.getProperty("drumOrder", {}).getArray(); order != nullptr && order->size() == 16)
+                {
+                    std::vector<int> o;
+                    std::set<int> seen;
+                    for (const auto& v : *order) { o.push_back((int) v); seen.insert((int) v); }
+                    if (seen.size() == 16 && *seen.begin() == 0 && *seen.rbegin() == 15)
+                        track.drumOrder = o;
+                }
                 track.minLanes = juce::jlimit(1, 16, (int) tv.getProperty("lanes", 1));
                 track.colour = juce::jlimit(-1, 7, (int) tv.getProperty("colour", -1));
                 {

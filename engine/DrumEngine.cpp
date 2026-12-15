@@ -7,6 +7,13 @@ namespace { constexpr float twoPiF = 6.28318530717958647692f; }
 
 void DrumEngine::allNotesOff()
 {
+    for (auto& v : voices)   // fade out over a few ms instead of cutting (a cut while a drum rings is a click)
+        if (v.active)
+            v.dying = true;
+}
+
+void DrumEngine::hardOff()
+{
     for (auto& v : voices)
         v.active = false;
 }

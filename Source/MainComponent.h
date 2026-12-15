@@ -86,12 +86,15 @@ private:
     std::atomic<bool> stepRecording { false };
     std::set<int> stepHeld;
     bool stepPending = false;
-    void startRecording();
+    void startRecording(bool silent = false);
+    void handleRecordKey();
+    void pollRecordHold();
+    juce::uint32 rKeyDownMs = 0, recBtnDownMs = 0;
+    bool recLongFired = false;
     void stopAll();
     void finalizeRecording();
     std::vector<Note> collectRecordedNotes(double endBeat) const;
     void seek(double beat);
-    double clampToHighlighted(double beat) const;   // with highlighted clips the play bar stays inside them
     void deleteSelectedClip();
     void openPianoRoll();
     void openSteps();
@@ -148,10 +151,12 @@ private:
     void copySelectedClip();
     void cutSelectedClip();
     void pasteClip();
+    void moveTrack(int from, int to);
     void combineSelectedClips();
     void showClipMenu();   // right-click on a clip
     void trimClip(int t, int clip, double newStart, double newEnd);
     Clip clipboardClip;
+    std::vector<std::pair<int, Clip>> clipboardGroup;   // several clips copied together (track, clip); empty = just clipboardClip
     bool haveClipboardClip = false;
     int clipboardTrack = -1;   // the track the clipboard clip was copied from
     void splitSelectedClip();
@@ -305,7 +310,7 @@ private:
     bool soloed[maxTracks] = {};                 // tracks the user soloed with the S buttons (not saved); only these play
     size_t soloTrackCount = 0;                   // track count when the solos were set (indices shift when it changes)
     void setTrackSolo(int t, bool on);
-    std::vector<std::pair<int, int>> lastSolo;   // clips that currently play alone
+    std::vector<std::pair<int, int>> lastSolo;   // the highlighted clips (the Loop button repeats them); they do not affect playback
     double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
     bool wasPlayingForStop = false;
     FlatLook flatLook;   // must outlive the controls that use it

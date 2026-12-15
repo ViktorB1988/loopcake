@@ -208,7 +208,7 @@ void Core::prepare(double sr)
 void Core::killVoices()
 {
     for (auto& syn : synths) syn.hardOff();
-    for (auto& d : drums) d.allNotesOff();
+    for (auto& d : drums) d.hardOff();
     for (auto& p : pianos) p.hardOff();
     for (auto& tn : tones) tn.hardOff();
 }
@@ -350,7 +350,8 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         const PlaybackFilter filter { solo.get(), soloTrackIdx.load(), isRecording, soloMaskBits.load() };   // highlighted clips / track play alone
 
         // Song playback: note-offs first so that back-to-back notes retrigger cleanly.
-        for (int t = 0; t < numTracks; ++t)
+        const bool silentTake = songSilent.load() && isRecording;
+        for (int t = 0; t < numTracks && !silentTake; ++t)
         {
             songEvents.clear();
             scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, songEvents);

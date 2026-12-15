@@ -77,7 +77,8 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             }
             break;
         case 2:
-            m.addItem(20, "Add track\tT");
+            m.addItem(20, "Add track\tT  /  Ctrl+T");
+            m.addItem(192, "Add lane to the active track\tCtrl+L");
             m.addItem(21, "Change instrument...\tI");
             m.addItem(22, "Add effect...");
             m.addItem(24, "Rename track\tF2");
@@ -230,6 +231,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 153: o.repeatSectionAtPlayhead(3); break;
         case 154: o.repeatSectionAtPlayhead(7); break;
         case 20: o.addTrack(); break;
+        case 192: if (o.armedTrack >= 0 && o.armedTrack < (int) o.song.tracks.size() && laneCountOf(o.song.tracks[(size_t) o.armedTrack]) < 16) o.timeline.onAddLane(o.armedTrack); break;
         case 21: o.openInstrumentPicker(o.armedTrack); return;   // picker takes focus itself
         case 22: o.openEffectPicker(o.armedTrack); return;
         case 24: o.timeline.startRename(o.armedTrack); return;

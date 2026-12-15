@@ -304,6 +304,7 @@ struct Track
     std::vector<AutoPoint> volumeAuto;   // sorted by beat
     Arp arp;
     bool collapsed = false;               // shown as a slim row in the timeline
+    std::vector<int> drumOrder;           // drum tracks: the pad shown on each row of the Notes / Steps view, lowest row first (empty = standard order)
     int minLanes = 1;                     // lanes added by hand stay, even without clips
     int colour = -1;                      // colour swatch (see Palette); -1 = the default colour, the same for every track
     Env env;                              // envelope of the current instrument
@@ -368,6 +369,35 @@ inline int newTakeLane(const Track& track)
         if (!used) return l;
     }
     return n;
+}
+
+// ---- Drum pad order: only the display order of the 16 pads (the sounds and MIDI notes stay as they are).
+inline int drumPadAtSlot(const Track& t, int slot)
+{
+    return t.drumOrder.size() == 16 ? t.drumOrder[(size_t) slot] : slot;
+}
+inline int drumSlotOfPad(const Track& t, int pad)
+{
+    if (t.drumOrder.size() == 16)
+        for (int k = 0; k < 16; ++k)
+            if (t.drumOrder[(size_t) k] == pad)
+                return k;
+    return pad;
+}
+// Moves the pad on row `from` to row `to` (the rows in between shift by one).
+inline bool moveDrumSlot(Track& t, int from, int to)
+{
+    if (from < 0 || from > 15 || to < 0 || to > 15 || from == to)
+        return false;
+    if (t.drumOrder.size() != 16)
+    {
+        t.drumOrder.resize(16);
+        for (int k = 0; k < 16; ++k) t.drumOrder[(size_t) k] = k;
+    }
+    const int pad = t.drumOrder[(size_t) from];
+    t.drumOrder.erase(t.drumOrder.begin() + from);
+    t.drumOrder.insert(t.drumOrder.begin() + to, pad);
+    return true;
 }
 
 // The major or minor key that holds the most note time of a track (tonic weight breaks ties).

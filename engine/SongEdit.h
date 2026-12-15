@@ -111,6 +111,53 @@ namespace SongEdit
         return { true, track, (int) clips.size() - 1 };
     }
 
+    // Puts copies of several clips (each with the track it came from) back with the same distances between them and on their own
+    // lanes, starting at `beat`; when that would run into clips on the same lane, the whole group moves on to just behind them.
+    // Returns where the copies are (track, clip index), in the order given.
+    inline std::vector<std::pair<int, int>> pasteClips(Song& s, const std::vector<std::pair<int, Clip>>& group, double beat)
+    {
+        std::vector<std::pair<int, int>> placed;
+        double lo = 1.0e18;
+        for (const auto& g : group)
+            if (validTrack(s, g.first))
+                lo = std::min(lo, g.second.start);
+        if (lo > 1.0e17)
+            return placed;
+        double shift = std::max(0.0, std::round(beat * 4.0) / 4.0);
+        for (int pass = 0; pass < 400; ++pass)
+        {
+            bool moved = false;
+            for (const auto& g : group)
+            {
+                if (!validTrack(s, g.first))
+                    continue;
+                const double st = g.second.start - lo + shift;
+                for (const auto& c : s.tracks[(size_t) g.first].clips)
+                    if (c.lane == g.second.lane && st < c.start + c.length - 1.0e-9 && st + g.second.length > c.start + 1.0e-9)
+                    {
+                        shift = c.start + c.length - (g.second.start - lo);
+                        moved = true;
+                        break;
+                    }
+                if (moved)
+                    break;
+            }
+            if (!moved)
+                break;
+        }
+        for (const auto& g : group)
+        {
+            if (!validTrack(s, g.first))
+                continue;
+            Clip copy = g.second;
+            copy.start = g.second.start - lo + shift;
+            auto& clips = s.tracks[(size_t) g.first].clips;
+            clips.push_back(std::move(copy));
+            placed.emplace_back(g.first, (int) clips.size() - 1);
+        }
+        return placed;
+    }
+
     // The clip of a track under `beat` (the one on the lowest lane if several overlap), or -1.
     inline int clipAt(const Song& s, int t, double beat)
     {
@@ -224,6 +271,23 @@ namespace SongEdit
         return { true, t, newIndex };
     }
 
+    // Removes a take lane together with its clips; the lanes below move up. Returns false for the only lane.
+    inline bool deleteLane(Song& s, int t, int lane)
+    {
+        if (!validTrack(s, t))
+            return false;
+        auto& tr = s.tracks[(size_t) t];
+        const int n = laneCountOf(tr);
+        if (n <= 1 || lane < 0 || lane >= n)
+            return false;
+        tr.clips.erase(std::remove_if(tr.clips.begin(), tr.clips.end(), [&](const Clip& c) { return c.lane == lane; }), tr.clips.end());
+        for (auto& c : tr.clips)
+            if (c.lane > lane)
+                --c.lane;
+        tr.minLanes = std::max(1, std::min(tr.minLanes, n - 1));
+        return true;
+    }
+
     // Deletes several clips at once. Returns false if none existed.
     inline bool deleteClips(Song& s, std::vector<std::pair<int, int>> sel)
     {
@@ -279,6 +343,17 @@ namespace SongEdit
         if (s.tracks.size() <= 1 || !validTrack(s, t))
             return false;
         s.tracks.erase(s.tracks.begin() + t);
+        return true;
+    }
+
+    // Moves a track to another position in the list (the tracks in between shift by one).
+    inline bool moveTrack(Song& s, int from, int to)
+    {
+        if (!validTrack(s, from) || !validTrack(s, to) || from == to)
+            return false;
+        Track tr = std::move(s.tracks[(size_t) from]);
+        s.tracks.erase(s.tracks.begin() + from);
+        s.tracks.insert(s.tracks.begin() + to, std::move(tr));
         return true;
     }
 

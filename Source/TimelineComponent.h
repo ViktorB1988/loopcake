@@ -26,12 +26,11 @@ public:
     // Does this clip sound? Highlighted clips play alone; else soloed tracks; else everything.
     bool clipSounds(int t, int i) const
     {
-        if (selectedClip >= 0) return isSelected(t, i);
+        (void) i;   // highlighting a clip does not change what is played: the position line decides
         return trackSounds(t);
     }
     bool trackSounds(int t) const
     {
-        if (selectedClip >= 0) { for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size(); ++i) if (isSelected(t, i)) return true; return false; }
         return !anySolo() || soloed[t];
     }
     std::function<void(int track, float volume)> onSetVolume;
@@ -40,7 +39,23 @@ public:
     std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
     std::function<void()> onClipMenu;   // right-click on a clip (the clip, or the group it belongs to, is highlighted)
     bool deselectingClip = false;   // true while onSelect reports "clip un-highlighted by clicking it again"
+    // A track changed place in the list: the view settings kept per track number follow it.
+    void trackMoved(int from, int to)
+    {
+        auto follow = [&](auto* arr)
+        {
+            const auto keep = arr[from];
+            if (from < to) for (int k = from; k < to; ++k) arr[k] = arr[k + 1];
+            else           for (int k = from; k > to; --k) arr[k] = arr[k - 1];
+            arr[to] = keep;
+        };
+        follow(autoMode);
+        for (int k = std::min(from, to); k <= std::max(from, to); ++k)
+            for (auto& v : pulse[k]) v = 0.0f;   // the waves start fresh
+    }
+    std::function<void(int from, int to)> onMoveTrack;   // a track header was dragged to another place in the list
     std::function<void(int track)> onAddLane;
+    std::function<void(int track, int lane)> onDeleteLane;
     std::function<void(int track, int colour)> onSetTrackColour;   // -1 = default colour
     std::function<void(int track, bool collapsed)> onSetCollapsed;   // fold / unfold a track
     std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
@@ -195,7 +210,12 @@ private:
     PlayheadOverlay overlay { *this };
     juce::VBlankAttachment vblank { &overlay, [this] { tickPlayhead(); } };
     int shownX = -1000, shownBottom = 0;
-    float pulse[maxTracks] = {};     // 0 .. 1: how strongly a track's background wave shows while it is audible (smoothed; drawn in the overlay)
+    static constexpr int maxLanesShown = 16;
+    int headerDownT = -1, headerDownY = 0, headerDropIdx = -1;   // pressing a track header: a click, or a drag to reorder the tracks
+    bool headerDragging = false, headerLongFired = false, downOnEmpty = false, holdCancelled = false;   // downOnEmpty: pressed on an empty part of the track (not its header)
+    int emptyPrevClip = -1;
+    juce::uint32 headerDownMs = 0;
+    float pulse[maxTracks][maxLanesShown] = {};     // 0 .. 1: how strongly a track's background wave shows while it is audible (smoothed; drawn in the overlay)
     bool shownRec = false;
     juce::uint64 clipSoloSig = 0;   // highlighted clips + playing: when it changes the dimming / hint is redrawn
     juce::uint64 trackSoundSig[maxTracks] = {};

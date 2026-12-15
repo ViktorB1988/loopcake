@@ -395,6 +395,44 @@ void MainComponent::confirmDeleteTrack(int t)
         }));
 }
 
+// Puts a track at another position (dragged by its header). Everything that belongs to a track by number moves with it.
+void MainComponent::moveTrack(int from, int to)
+{
+    if (tracksLocked() || from == to || from < 0 || to < 0 || from >= (int) song.tracks.size() || to >= (int) song.tracks.size())
+        return;
+    if (pianoRollOpen)
+        closePianoRoll();
+    if (stepsOpen)
+        closeSteps();
+
+    captureVstStates();
+    closePluginWindows();
+    SongEdit::moveTrack(song, from, to);
+
+    // The per-track settings that are not part of the song follow the track.
+    auto follow = [&](auto* arr)
+    {
+        const auto keep = arr[from];
+        if (from < to) for (int k = from; k < to; ++k) arr[k] = arr[k + 1];
+        else           for (int k = from; k > to; --k) arr[k] = arr[k - 1];
+        arr[to] = keep;
+    };
+    follow(soloed);
+    follow(timeline.soloed);
+    follow(mixer.soloed);
+    follow(panelPref);
+    timeline.trackMoved(from, to);
+    for (int k = juce::jmin(from, to); k <= juce::jmax(from, to); ++k)
+        loadedInstrId[k].clear();   // plugins are reloaded from the captured state for their new track number
+    auto newIndex = [&](int i) { return i == from ? to : (from < to ? (i > from && i <= to ? i - 1 : i) : (i >= to && i < from ? i + 1 : i)); };
+    armedTrack = newIndex(armedTrack);
+    timeline.selectedClip = -1;
+    timeline.extraSel.clear();
+    timeline.selectedClipTrack = newIndex(juce::jlimit(0, (int) song.tracks.size() - 1, timeline.selectedClipTrack));
+    publishSong();
+    syncEngines();
+}
+
 void MainComponent::deleteTrack(int t)
 {
     if (tracksLocked() || song.tracks.size() <= 1 || t < 0 || t >= (int) song.tracks.size())

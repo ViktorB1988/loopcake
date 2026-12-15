@@ -156,78 +156,80 @@ void TimelineComponent::paintPlayhead(juce::Graphics& g)
         const float x0 = (float) headerW, x1 = (float) getWidth();
         for (int t = 0; t < numTracks() && t < maxTracks; ++t)
         {
-            if (pulse[t] < 0.004f || isCollapsed(t))
+            if (isCollapsed(t))
                 continue;
             const auto c = Palette::trackColour(song.tracks[(size_t) t].colour);
-            const float top = (float) laneTop(t), h = (float) blockH(t), mid = top + h * 0.5f;
-            for (int layer = 0; layer < 2; ++layer)
+            for (int lane = 0; lane < laneCount(t) && lane < maxLanesShown; ++lane)
             {
-                const float amp = h * (layer == 0 ? 0.26f : 0.16f) * pulse[t];
-                const float length = layer == 0 ? 190.0f : 110.0f;
-                const double speed = layer == 0 ? 0.35 : -0.55;
-                juce::Path wave;
-                for (float x = x0; x <= x1 + 14.0f; x += 14.0f)
+                const float pl = pulse[t][lane];
+                if (pl < 0.004f)
+                    continue;
+                const float top = (float) clipTop(t, lane), h = (float) laneHeight(t), mid = top + h * 0.5f;
+                for (int layer = 0; layer < 2; ++layer)
                 {
-                    const float y = mid + amp * std::sin((x / length + (float) (now * speed)) * juce::MathConstants<float>::twoPi);
-                    if (x == x0) wave.startNewSubPath(x, y); else wave.lineTo(x, y);
+                    const float amp = h * (layer == 0 ? 0.22f : 0.13f) * pl;
+                    const float length = layer == 0 ? 190.0f : 110.0f;
+                    const double speed = layer == 0 ? 0.35 : -0.55;
+                    juce::Path wave;
+                    for (float x = x0; x <= x1 + 14.0f; x += 14.0f)
+                    {
+                        const float y = mid + amp * std::sin((x / length + (float) (now * speed)) * juce::MathConstants<float>::twoPi);
+                        if (x == x0) wave.startNewSubPath(x, y); else wave.lineTo(x, y);
+                    }
+                    juce::Path filled(wave);
+                    filled.lineTo(x1 + 14.0f, top + h);
+                    filled.lineTo(x0, top + h);
+                    filled.closeSubPath();
+                    g.setColour(c.withAlpha(0.04f * pl));
+                    g.fillPath(filled);
                 }
-                juce::Path filled(wave);
-                filled.lineTo(x1 + 14.0f, top + h);
-                filled.lineTo(x0, top + h);
-                filled.closeSubPath();
-                g.setColour(c.withAlpha(0.075f * pulse[t]));
-                g.fillPath(filled);
             }
         }
     }
-    // While playing, the other clips of a track whose clip is highlighted are dimmed: they are not heard (the highlighted clip plays alone).
-    if (selectedClip >= 0 && sequencer.isPlaying())
-        for (int t = 0; t < numTracks(); ++t)
-        {
-            bool hasSel = false;
-            for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size() && !hasSel; ++i)
-                hasSel = isSelected(t, i);
-            if (!hasSel || isCollapsed(t))
-                continue;
-            for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size(); ++i)
-            {
-                if (isSelected(t, i))
-                    continue;
-                const auto& cl = song.tracks[(size_t) t].clips[(size_t) i];
-                g.setColour(bg.withAlpha(0.6f));
-                g.fillRoundedRectangle(beatToX(cl.start), (float) clipTop(t, cl.lane), (float) (cl.length * ppb), (float) clipRowH(t, cl.lane) - 3.0f, 4.0f);
-            }
-        }
     if (shownX < headerW)
         return;
     g.setColour(shownRec ? rec : play);
-    g.fillRect(shownX - 1, 0, 2, shownBottom);
+    g.fillRect(juce::jmax(shownX - 1, headerW), 0, 2, shownBottom);   // at the very start the line sits fully inside the timeline, not half under the header
 }
 
 // Called on every screen refresh: moves the position line by repainting only the old and the new strip.
 void TimelineComponent::tickPlayhead()
 {
+    // Holding the mouse button on a track header (without moving) switches the track's solo.
+    if (headerDownT >= 0 && !headerDragging && !headerLongFired && !holdCancelled && juce::Time::getMillisecondCounter() - headerDownMs >= 500)
+    {
+        headerLongFired = true;
+        if (headerDownT < numTracks() && onSetSolo)
+            onSetSolo(headerDownT, !soloed[headerDownT]);
+        repaint();
+    }
+
     for (int t = 0; t < numTracks() && t < maxTracks; ++t)
     {
-        // The wave only shows where music is being played: the playhead is inside a clip that is heard and still has notes to come.
-        bool audible = false;
-        if (sequencer.isPlaying() && !song.tracks[(size_t) t].mute && trackSounds(t))
-        {
-            const double head = sequencer.getPositionBeats();
-            const auto& clips = song.tracks[(size_t) t].clips;
-            for (int ci = 0; ci < (int) clips.size() && !audible; ++ci)
+        // Every lane has its own wave, shown while the lane still has notes to play (also in clips further ahead).
+        const double head = sequencer.getPositionBeats();
+        const auto& clips = song.tracks[(size_t) t].clips;
+        bool laneAudible[maxLanesShown] = {};
+        if (sequencer.isPlaying() && !song.tracks[(size_t) t].mute && trackSounds(t) && !isCollapsed(t))
+            for (int ci = 0; ci < (int) clips.size(); ++ci)
             {
                 const auto& clip = clips[(size_t) ci];
-                if (head < clip.start || head >= clip.start + clip.length || !clipSounds(t, ci))
+                const int lane = juce::jlimit(0, maxLanesShown - 1, clip.lane);
+                if (laneAudible[lane] || head >= clip.start + clip.length || !clipSounds(t, ci))
                     continue;
-                forEachClipNote(clip, [&](double ns, double nlen, const Note&) { if (ns + nlen > head) audible = true; });
+                forEachClipNote(clip, [&](double ns, double nlen, const Note&) { if (ns + nlen > head) laneAudible[lane] = true; });
             }
+        bool any = false;
+        for (int lane = 0; lane < maxLanesShown; ++lane)
+        {
+            const float target = laneAudible[lane] ? 0.45f + 0.55f * juce::jmin(1.0f, meterLevels[t] * 1.6f) : 0.0f;
+            float& p = pulse[t][lane];
+            p += (target - p) * (target > p ? 0.16f : 0.10f);   // quick but still smooth rise and fall
+            if (p < 0.004f && target == 0.0f)
+                p = 0.0f;
+            any = any || p > 0.0f;
         }
-        const float target = audible ? 0.45f + 0.55f * juce::jmin(1.0f, meterLevels[t] * 1.6f) : 0.0f;
-        pulse[t] += (target - pulse[t]) * (target > pulse[t] ? 0.16f : 0.10f);   // quick but still smooth rise and fall
-        if (pulse[t] < 0.004f && target == 0.0f)
-            pulse[t] = 0.0f;
-        if (pulse[t] > 0.0f)
+        if (any)
             overlay.repaint(headerW, laneTop(t), getWidth() - headerW, blockH(t));
     }
 
@@ -315,6 +317,15 @@ void TimelineComponent::paint(juce::Graphics& g)
         paintContent(cg);
     }
     g.drawImage(cache, 0, 0, getWidth(), getHeight(), 0, 0, pw, ph);
+    if (headerDragging && headerDownT >= 0 && headerDownT < numTracks() && headerDropIdx >= 0)
+    {
+        // The track being moved is dimmed; a line shows where it will land.
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.fillRect(0, laneTop(headerDownT), getWidth(), blockH(headerDownT));
+        const int lineY = headerDropIdx > headerDownT ? laneTop(headerDropIdx) + blockH(headerDropIdx) : laneTop(headerDropIdx);
+        g.setColour(Palette::armedMark);
+        g.fillRect(0, lineY - 2, getWidth(), 4);
+    }
 }
 
 void TimelineComponent::paintContent(juce::Graphics& g)
@@ -1373,10 +1384,27 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                                 hasNotes && lo + o * 12 >= 0 && hi + o * 12 <= 127);
             menu.addSubMenu("Transpose octave", octaves, hasNotes && tr.instrument != Instrument::drums);
             menu.addSeparator();
-            menu.addItem(4, "Add lane", !isCollapsed(t) && laneCountOf(tr) < 16);
+            menu.addItem(4, "Add lane\tCtrl+L", !isCollapsed(t) && laneCountOf(tr) < 16);
+            {
+                juce::PopupMenu lanes;
+                const int nl = laneCountOf(tr);
+                for (int l = 0; l < nl; ++l)
+                {
+                    int count = 0;
+                    for (const auto& c : tr.clips) count += c.lane == l ? 1 : 0;
+                    lanes.addItem(500 + l, "Lane " + juce::String(l + 1) + (count > 0 ? "  (" + juce::String(count) + (count == 1 ? " clip" : " clips") + " deleted too)" : "  (empty)"));
+                }
+                menu.addSubMenu("Delete lane", lanes, nl > 1 && !isCollapsed(t));
+            }
             menu.addItem(1, "Delete track", numTracks() > 1);
             menu.showMenuAsync(juce::PopupMenu::Options(), [this, t, tonic, isMinor](int result)
             {
+                if (result >= 500 && result < 520)
+                {
+                    if (onDeleteLane)
+                        onDeleteLane(t, result - 500);
+                    return;
+                }
                 if (result >= 300 && result < 310)
                 {
                     if (onSetTrackColour)
@@ -1434,16 +1462,16 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             if (onSelect) onSelect(t, -1);
             if (onPickInstrument) onPickInstrument(t);
         }
-        else if (t == armedTrack && onToggleTrack)
-        {
-            selectedClip = -1;
-            onToggleTrack(t);   // clicking the highlighted track again takes the highlight away
-        }
         else
         {
-            selectedClip = -1;
-            if (onSelect)
-                onSelect(t, -1);
+            headerDownT = t;   // a click selects (see mouseUp); dragging the header moves the track; holding it solos the track
+            headerDownY = e.y;
+            headerDragging = false;
+            headerLongFired = false;
+            holdCancelled = false;
+            downOnEmpty = false;
+            headerDownMs = juce::Time::getMillisecondCounter();
+            headerDropIdx = t;
         }
         repaint();
         return;
@@ -1567,9 +1595,18 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 break;
             }
         toggleOnUp = selectedClip >= 0 && prevClip == selectedClip && prevClipTrack == t;
-        if (selectedClip < 0 && prevClip < 0 && t == armedTrack && onToggleTrack)
+        if (selectedClip < 0)
         {
-            onToggleTrack(t);   // empty space on the highlighted track: take the highlight away
+            // Empty space on a track: a click selects the track (or takes its highlight away), see mouseUp; holding it solos the track.
+            headerDownT = t;
+            headerDownY = e.y;
+            headerDragging = false;
+            headerLongFired = false;
+            holdCancelled = false;
+            downOnEmpty = true;
+            emptyPrevClip = prevClip;
+            headerDropIdx = t;
+            headerDownMs = juce::Time::getMillisecondCounter();
             repaint();
             return;
         }
@@ -1629,6 +1666,24 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 {
+    if (headerDownT >= 0)
+    {
+        if (downOnEmpty)
+        {
+            if (std::abs(e.y - headerDownY) > 6 || e.getDistanceFromDragStartX() > 6 || e.getDistanceFromDragStartX() < -6)
+                holdCancelled = true;   // moved: no longer a hold
+            return;
+        }
+        if (headerDragging || std::abs(e.y - headerDownY) > 6)
+        {
+            headerDragging = true;
+            int idx = trackAt(e.y);
+            headerDropIdx = idx < 0 ? (e.y < rulerH ? 0 : numTracks() - 1) : idx;
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+            repaint();
+        }
+        return;
+    }
     if (panning)
     {
         viewStart = juce::jmax(minViewStart, panViewStart - e.getDistanceFromDragStartX() / ppb);
@@ -1745,6 +1800,44 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 {
+    if (headerDownT >= 0)
+    {
+        const int from = headerDownT, to = headerDropIdx;
+        const bool moved = headerDragging;
+        const bool longPress = headerLongFired;
+        const bool onEmpty = downOnEmpty;
+        downOnEmpty = false;
+        headerLongFired = false;
+        headerDownT = headerDropIdx = -1;
+        headerDragging = false;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        if (longPress)
+        {
+            // the hold already soloed the track
+        }
+        else if (moved)
+        {
+            if (to != from && to >= 0 && to < numTracks() && onMoveTrack)
+                onMoveTrack(from, to);
+        }
+        else if (from < numTracks() && onEmpty)
+        {
+            if (emptyPrevClip < 0 && from == armedTrack && onToggleTrack)
+                onToggleTrack(from);   // empty space on the highlighted track: take the highlight away
+            else if (onSelect)
+                onSelect(from, -1);
+        }
+        else if (from < numTracks())
+        {
+            // (a highlighted clip stays highlighted: clip and track are highlighted independently)
+            if (from == armedTrack && onToggleTrack)
+                onToggleTrack(from);   // clicking the highlighted track again takes the highlight away
+            else if (onSelect)
+                onSelect(from, -1);
+        }
+        repaint();
+        return;
+    }
     if (panning)
     {
         panning = false;

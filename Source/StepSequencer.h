@@ -73,6 +73,11 @@ private:
     void addNote(int row, int step);
     void removeNote(int index);
     ClipGroup group;
+    int reorderPad = -1, reorderDownY = 0;
+    bool reordering = false;
+    bool panning = false;   // middle mouse button held: drag to move around
+    double panStep = 0.0;
+    float panY = 0.0f;
     bool ownEdit = false;
     void changed()
     {
@@ -102,7 +107,7 @@ private:
     static constexpr double unitBeats[4] = { 0.125, 0.25, 0.5, 1.0 };
     double unit() const { return unitBeats[gridIndex]; }       // one column, in beats
     int perBeat() const { return juce::jmax(1, (int) std::lround(1.0 / unit())); }   // columns per beat
-    enum class Drag { none, add, erase, velocity, seek, move } drag = Drag::none;
+    enum class Drag { none, add, erase, velocity, seek, move, reorder } drag = Drag::none;
     int lastRow = -1, lastStep = -1;
     bool dirtyDuringDrag = false;
     int moveIndex = -1, grabOffset = 0;   // grabOffset: steps between the clicked cell and the start of the dragged note

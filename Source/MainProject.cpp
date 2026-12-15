@@ -310,7 +310,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -341,6 +341,7 @@ void MainComponent::loadSettings()
         else if (panel == 1 && !pianoRollOpen)
             openPianoRoll();
         updateQuantizeButton();
+        pianoRoll.setContextMode(xml->getIntAttribute("rollContext", 1));
         timeline.setScroll(xml->getDoubleAttribute("timelineScroll", 0.0), xml->getIntAttribute("timelineScrollY", 0));
         if (pianoRollOpen && xml->hasAttribute("rollScroll"))
             pianoRoll.setScroll(xml->getDoubleAttribute("rollScroll", 0.0), xml->getIntAttribute("rollTop", 66));
@@ -384,6 +385,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("stepCellW", stepSeq.getCellW());
     xml.setAttribute("stepRowH", stepSeq.getRowH());
     xml.setAttribute("bottomPanel", stepsOpen ? 2 : pianoRollOpen ? 1 : 0);
+    xml.setAttribute("rollContext", pianoRoll.getContextMode());
     xml.setAttribute("timelineScroll", timeline.getViewStart());
     xml.setAttribute("timelineScrollY", timeline.getScrollY());
     xml.setAttribute("rollScroll", pianoRoll.getViewStart());

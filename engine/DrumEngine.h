@@ -17,7 +17,8 @@ public:
     void setParams(const SynthParams* p) { params = p; }
     void prepare(double sr) { sampleRate = sr; }
     void render(AudioView& buffer, const std::vector<MidiEvent>& midi, int startSample, int numSamples);
-    void allNotesOff();
+    void allNotesOff();   // soft: the voices fade out within a few ms
+    void hardOff();       // cut at once
 
 private:
     struct Voice

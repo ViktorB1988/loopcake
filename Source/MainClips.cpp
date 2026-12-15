@@ -109,6 +109,11 @@ void MainComponent::copySelectedClip()
         return;
     clipboardClip = song.tracks[(size_t) t].clips[(size_t) i];
     clipboardTrack = t;
+    clipboardGroup.clear();
+    if (const auto sel = timeline.allSelected(); sel.size() > 1)   // several highlighted clips are copied together
+        for (const auto& p : sel)
+            if (SongEdit::validClip(song, p.first, p.second))
+                clipboardGroup.emplace_back(p.first, song.tracks[(size_t) p.first].clips[(size_t) p.second]);
     haveClipboardClip = true;
 }
 
@@ -123,6 +128,19 @@ void MainComponent::pasteClip()
 {
     if (tracksLocked() || !haveClipboardClip)
         return;
+    if (clipboardGroup.size() > 1)
+    {
+        // Several clips: they keep their distances, tracks and lanes; they land at the position line, or right behind clips in the way.
+        const auto placed = SongEdit::pasteClips(song, clipboardGroup, sequencer.getPositionBeats());
+        if (placed.empty())
+            return;
+        publishSong();   // (lane tidying keeps the clip numbers)
+        timeline.selectedClipTrack = placed.front().first;
+        timeline.selectedClip = placed.front().second;
+        timeline.extraSel.assign(placed.begin() + 1, placed.end());
+        timeline.repaint();
+        return;
+    }
     const auto r = SongEdit::pasteClip(song, clipboardClip, armedTrack, sequencer.getPositionBeats(),
                                      armedTrack == clipboardTrack ? clipboardClip.lane : 0);   // at the position line, on the active track (same lane as the copy)
     if (!r)
