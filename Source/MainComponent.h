@@ -24,6 +24,8 @@
 #include "ProjectFile.h"
 #include "TimelineComponent.h"
 #include "NoticeBar.h"
+#include "VirtualKeyboardBar.h"
+#include "ClipSoundPanel.h"
 
 // Main view: transport bar (play, record, click, tempo, filter) above the timeline.
 //   Space = play/stop, R = record, M = metronome, Home = rewind, Delete = remove selected clip,
@@ -46,6 +48,7 @@ public:
         Song song, committed;
         std::vector<Song> undo, redo;
         juce::File file;
+        juce::String name;   // the name of a project that has no file yet (set by renaming it)
         bool dirty = false;
         double position = 0.0;
     };
@@ -63,8 +66,10 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
+    bool keyStateChanged(bool isKeyDown) override;
     void parentHierarchyChanged() override { grabKeyboardFocus(); }
     void mouseDown(const juce::MouseEvent&) override;
+    juce::MouseCursor getMouseCursor() override;
 
 private:
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
@@ -75,6 +80,7 @@ private:
     void recordEdit(const juce::String& coalesceKey = {});   // push an undo step (merged while dragging)
     juce::String lastEditKey;
     juce::uint32 lastEditMs = 0;
+    juce::String silenceReason() const;   // why Play would be silent (empty: something is heard)
     void togglePlay();
     void toggleRecord();
     // Step recording (step sequencer open): time stands still. Each key you play is entered at the highlighted column; when all keys
@@ -95,7 +101,12 @@ private:
     void stopAll();
     void finalizeRecording();
     void toggleMuteSelectedClips();
-    void toggleArpSelectedClips();   // ARP for the highlighted clips (their notes are arpeggiated)
+    void toggleArpSelectedClips();
+    void selectAllClips();
+    void openClipSoundPanel();       // side panel: tone / envelope / pan / ARP of the highlighted clips
+    void closeClipSoundPanel();
+    void refreshClipPanel();
+    void clipSoundEdit(const juce::String& key, const std::function<void(LaneSettings& over, const Track&, const Clip&)>& f);   // ARP for the highlighted clips (their notes are arpeggiated)
     void createSectionFromSelection();
     void renameSection(int index);
     void commitLoopPasses();
@@ -260,8 +271,10 @@ private:
 
     juce::String statusMessage;               // a short message in the status row (MIDI controller found / disconnected)
     juce::uint32 statusMessageUntilMs = 0;    // ... shown for 5 seconds
+    juce::uint32 silentNoticeUntilMs = 0;        // the "nothing to play" notice goes away by itself
     NoticeBar notices;   // messages below the transport buttons
-    void updateNotices();   // checks what is worth telling the user (no MIDI input, no audio device ...)
+    void updateNotices();
+    void toggleVirtualKeyboard() { setVirtualKeyboard(!virtualKeyboard); }   // checks what is worth telling the user (no MIDI input, no audio device ...)
     TimelineComponent timeline { song, sequencer };
     juce::TooltipWindow tooltipWindow { this, 600 };
     PianoRollComponent pianoRoll { song, sequencer };
@@ -313,6 +326,21 @@ private:
     juce::TextButton keyButton { "Key: off" }, timeSigButton { "4/4" }, mixerButton { "Mixer" };
     std::atomic<int> keyLockMask { 0 };          // 0 = off, else one bit per pitch class
     int keyLockIndex = -1;                       // -1 off, 0..11 major, 12..23 minor
+    // Virtual keyboard: the computer keys play notes (A S D F G H J K L = white keys, W E T Y U O P = black keys, Z / X = octave).
+    ClipSoundPanel clipPanel;                    // at the right edge of the track view
+    bool clipPanelOpen = false;
+    VirtualKeyboardBar vkBar;                    // the on-screen piano (visible while the virtual keyboard is on)
+    void syncVkBar();
+    int vkKeys = 25;                             // keys on the on-screen piano (25 .. 88, set in the MIDI settings)
+    void loadVkKeys();
+    void setVkKeys(int n);
+    void showMidiMenu();
+    bool virtualKeyboard = false;
+    int vkOctave = 0;                            // shift in octaves (-3 .. +3) from middle C
+    std::map<int, int> vkHeld;                   // key code -> note that sounds while the key is down
+    int vkNoteFor(const juce::KeyPress& k) const;   // -1 when the key is not a piano key
+    void setVirtualKeyboard(bool on);
+    void releaseVirtualKeys();
     int keyHeld[128] {};                         // key pressed -> note that actually sounds (-1 none)
     void setKeyLock(int index);
     void showKeyLockMenu();
@@ -356,6 +384,9 @@ private:
     int tick = 0;
 
     juce::File currentFile;   // empty = untitled
+    juce::String projectName; // the name of an untitled project (only after renaming it)
+    juce::String baseName() const { return currentFile != juce::File() ? currentFile.getFileNameWithoutExtension() : projectName.isNotEmpty() ? projectName : juce::String("Untitled"); }
+    void renameProject(int index, const juce::String& newName);
     std::vector<OpenProject> projects = std::vector<OpenProject>(1);
     int activeProject = 0;
     ProjectTabs projectTabs;

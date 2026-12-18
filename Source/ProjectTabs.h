@@ -13,6 +13,7 @@ public:
     std::function<void(int)> onSelect, onClose;
     std::function<void(int from, int to)> onMove;   // a tab was dragged to a new place
     std::function<void()> onNew;
+    std::function<void(int, const juce::String&)> onRename;   // renaming was confirmed (double-click a tab, or its right-click menu)
 
     void setTabs(std::vector<Tab> t, int activeIndex)
     {
@@ -95,6 +96,32 @@ public:
 
     void mouseUp(const juce::MouseEvent&) override { dragIndex = -1; dragging = false; }
 
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < (int) tabs.size(); ++i)
+            if (tabRect(i).contains(e.getPosition()) && !closeRect(i).expanded(3).contains(e.getPosition()))
+                startRename(i);
+    }
+
+    void startRename(int i)
+    {
+        if (i < 0 || i >= (int) tabs.size())
+            return;
+        editor = std::make_unique<juce::TextEditor>();
+        editor->setText(tabs[(size_t) i].name, false);
+        editor->setBounds(tabRect(i).reduced(6, 4).withTrimmedRight(18));
+        editor->setColour(juce::TextEditor::backgroundColourId, Palette::bg);
+        editor->setColour(juce::TextEditor::textColourId, Palette::text);
+        editor->setColour(juce::TextEditor::outlineColourId, Palette::accent);
+        editor->setColour(juce::TextEditor::focusedOutlineColourId, Palette::accent);
+        editor->setSelectAllWhenFocused(true);
+        editor->onReturnKey = [this, i] { finishRename(i, true); };
+        editor->onEscapeKey = [this, i] { finishRename(i, false); };
+        editor->onFocusLost = [this, i] { finishRename(i, true); };
+        addAndMakeVisible(*editor);
+        editor->grabKeyboardFocus();
+    }
+
     void mouseMove(const juce::MouseEvent& e) override { hover(e.getPosition()); }
     void mouseExit(const juce::MouseEvent&) override { hoverTab = hoverClose = -1; hoverPlus = false; repaint(); }
 
@@ -109,6 +136,18 @@ public:
         for (int i = 0; i < (int) tabs.size(); ++i)
             if (tabRect(i).contains(p))
             {
+                if (e.mods.isPopupMenu())
+                {
+                    juce::PopupMenu m;
+                    m.addItem(1, "Rename...");
+                    m.addItem(2, "Close");
+                    m.showMenuAsync(juce::PopupMenu::Options(), [this, i](int r)
+                    {
+                        if (r == 1) startRename(i);
+                        else if (r == 2 && onClose) onClose(i);
+                    });
+                    return;
+                }
                 if (e.mods.isMiddleButtonDown() || closeRect(i).expanded(3).contains(p))
                 {
                     if (onClose) onClose(i);
@@ -125,6 +164,20 @@ public:
     }
 
 private:
+    std::unique_ptr<juce::TextEditor> editor;
+
+    void finishRename(int i, bool accept)
+    {
+        if (editor == nullptr)
+            return;
+        const auto text = editor->getText();
+        // (deleted later: this runs from inside one of the editor's own callbacks)
+        juce::MessageManager::callAsync([e = std::shared_ptr<juce::TextEditor>(std::move(editor))] {});
+        editor = nullptr;
+        if (accept && onRename)
+            onRename(i, text);
+    }
+
     std::vector<Tab> tabs;
     int active = 0, hoverTab = -1, hoverClose = -1;
     bool hoverPlus = false;

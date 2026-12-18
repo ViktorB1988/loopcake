@@ -24,6 +24,52 @@ double MainComponent::playbackEnd() const
     return end;
 }
 
+// Why pressing Play would be silent (empty when something will be heard).
+juce::String MainComponent::silenceReason() const
+{
+    auto audible = [](const Note& n) { return !n.muted; };
+    auto countNotes = [&](const Clip& c) { return (int) std::count_if(c.notes.begin(), c.notes.end(), audible); };
+
+    if (SongEdit::validClip(song, clipSolo.first, clipSolo.second))   // one clip is played alone
+    {
+        const auto& tr = song.tracks[(size_t) clipSolo.first];
+        const auto& c = tr.clips[(size_t) clipSolo.second];
+        if (c.notes.empty())  return "Nothing to play: the soloed clip has no notes.";
+        if (clipSilent(tr, c) || tr.mute) return "Nothing to play: the soloed clip is muted.";
+        return {};
+    }
+
+    bool anySolo = false;
+    for (int t = 0; t < (int) song.tracks.size() && t < maxTracks; ++t)
+        anySolo = anySolo || soloed[t] || soloedLanes[t] != 0;
+
+    int total = 0, unmutedTracks = 0, afterSolo = 0, audibleNotes = 0;
+    for (int t = 0; t < (int) song.tracks.size(); ++t)
+    {
+        const auto& tr = song.tracks[(size_t) t];
+        for (int i = 0; i < (int) tr.clips.size(); ++i)
+        {
+            const auto& c = tr.clips[(size_t) i];
+            const int n = (int) c.notes.size();
+            total += n;
+            if (n == 0 || tr.mute)
+                continue;
+            unmutedTracks += n;
+            const bool soloOk = !anySolo || (t < maxTracks && (soloed[t] || ((soloedLanes[t] >> std::min(c.lane, 31)) & 1u) != 0));
+            if (!soloOk)
+                continue;
+            afterSolo += n;
+            if (!clipSilent(tr, c))
+                audibleNotes += countNotes(c);
+        }
+    }
+    if (total == 0)         return "Nothing to play: there are no notes yet. Record or draw some first.";
+    if (unmutedTracks == 0) return "Nothing to play: every track that has notes is muted.";
+    if (afterSolo == 0)     return "Nothing to play: the soloed track(s) have no notes.";
+    if (audibleNotes == 0)  return "Nothing to play: all clips (or lanes / notes) with notes are muted.";
+    return {};
+}
+
 void MainComponent::togglePlay()
 {
     if (stepRecording.load())
@@ -49,6 +95,12 @@ void MainComponent::togglePlay()
             }
         }
         sequencer.setPlaying(true);
+        if (const auto why = silenceReason(); why.isNotEmpty())
+        {
+            notices.clear("silent");   // (shown again even when it was closed before)
+            notices.post("silent", why, NoticeBar::Kind::warning);   // pressed Play, but nothing can be heard: say why, at the top
+            silentNoticeUntilMs = juce::Time::getMillisecondCounter() + 8000;
+        }
     }
 }
 

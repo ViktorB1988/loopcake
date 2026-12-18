@@ -435,6 +435,66 @@ MainComponent::MainComponent()
     };
     notices.onLayoutChanged = [this] { resized(); };
     addAndMakeVisible(notices);
+    addChildComponent(clipPanel);
+    clipPanel.onClose = [this] { closeClipSoundPanel(); };
+    clipPanel.onWidth = [this](int w) { clipPanel.panelWidth = w; resized(); };
+    clipPanel.onOverride = [this](int section, bool on)
+    {
+        clipSoundEdit("clipsound_override" + juce::String(section), [section, on](LaneSettings& o, const Track& tr, const Clip& c)
+        {
+            const auto& lane = laneSettingsOf(tr, c.lane);
+            if (section == 0)
+            {
+                if (on && !o.ownSound) { o.ownSound = true; o.cutoff = lane.ownSound ? lane.cutoff : tr.cutoff; o.resonance = lane.ownSound ? lane.resonance : tr.resonance; o.env = lane.ownSound ? lane.env : tr.env; }
+                else if (!on) o.ownSound = false;
+            }
+            else if (section == 1)
+            {
+                if (on && !o.ownPan) { o.ownPan = true; o.pan = lane.ownPan ? lane.pan : 0.0f; }
+                else if (!on) o.ownPan = false;
+            }
+            else if (section == 3)
+            {
+                if (on && !o.ownFx)
+                {
+                    o.ownFx = true;   // starts as a copy of what the clip follows, so nothing changes in the sound
+                    o.effects.clear();
+                    for (const auto& e : lane.ownFx ? lane.effects : tr.effects)
+                        if (e.type != EffectType::vst && (int) o.effects.size() < maxEffects)
+                            o.effects.push_back(e);
+                }
+                else if (!on) { o.ownFx = false; o.effects.clear(); }
+            }
+            else
+            {
+                if (on && !o.ownArp) { o.ownArp = true; o.arp = lane.ownArp ? lane.arp : tr.arp; }
+                else if (!on) o.ownArp = false;
+            }
+        });
+    };
+    clipPanel.onTone = [this](int which, float v) { clipSoundEdit("clipsound_tone", [which, v](LaneSettings& o, const Track&, const Clip&) { (which == 0 ? o.cutoff : o.resonance) = v; }); };
+    clipPanel.onEnv = [this](const Env& e) { clipSoundEdit("clipsound_env", [e](LaneSettings& o, const Track&, const Clip&) { o.env = e; }); };
+    clipPanel.onPan = [this](float p) { clipSoundEdit("clipsound_pan", [p](LaneSettings& o, const Track&, const Clip&) { o.pan = p; }); };
+    clipPanel.onFxAdd = [this](EffectType type)
+    {
+        clipSoundEdit("clipsound_fxadd", [type](LaneSettings& o, const Track&, const Clip&)
+        {
+            if (!o.ownFx || (int) o.effects.size() >= maxEffects) return;
+            EffectSlot slot;
+            slot.type = type;
+            for (int k = 0; k < 3; ++k)
+                slot.p[k] = effectInfo(type).defaults[k];
+            o.effects.push_back(slot);
+        });
+    };
+    clipPanel.onFxRemove = [this](int n) { clipSoundEdit("clipsound_fxremove", [n](LaneSettings& o, const Track&, const Clip&) { if (n >= 0 && n < (int) o.effects.size()) o.effects.erase(o.effects.begin() + n); }); };
+    clipPanel.onFxBypass = [this](int n, bool b) { clipSoundEdit("clipsound_fxbypass", [n, b](LaneSettings& o, const Track&, const Clip&) { if (n >= 0 && n < (int) o.effects.size()) o.effects[(size_t) n].bypass = b; }); };
+    clipPanel.onFxParam = [this](int n, int k, float v) { clipSoundEdit("clipsound_fx" + juce::String(n) + "_" + juce::String(k), [n, k, v](LaneSettings& o, const Track&, const Clip&) { if (n >= 0 && n < (int) o.effects.size() && k >= 0 && k < 3) o.effects[(size_t) n].p[k] = v; }); };
+    clipPanel.onArp = [this](const Arp& a) { clipSoundEdit("clipsound_arp", [a](LaneSettings& o, const Track&, const Clip&) { o.arp = a; }); };
+    addChildComponent(vkBar);
+    loadVkKeys();
+    vkBar.onNoteOn = [this](int n) { handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOn(1, n, (juce::uint8) 100)); };
+    vkBar.onNoteOff = [this](int n) { handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, n)); };
     addAndMakeVisible(timeline);
 
     pianoRoll.onChanged = [this] { publishSong(); };
@@ -585,6 +645,7 @@ MainComponent::MainComponent()
     projectTabs.onSelect = [this](int i) { switchProject(i); grabKeyboardFocus(); };
     projectTabs.onClose = [this](int i) { closeProject(i); };
     projectTabs.onNew = [this] { newProject(); };
+    projectTabs.onRename = [this](int i, const juce::String& n) { renameProject(i, n); grabKeyboardFocus(); };
     projectTabs.onMove = [this](int from, int to) { moveProject(from, to); };
     addAndMakeVisible(projectTabs);
 
@@ -704,8 +765,21 @@ MainComponent::~MainComponent()
     player.setSource(nullptr);
 }
 
+juce::MouseCursor MainComponent::getMouseCursor()
+{
+    const auto p = getMouseXYRelative();   // the "MIDI: ..." text in the status row is clickable
+    if (p.y >= getHeight() - statusH && p.x >= 12 && p.x < 12 + (virtualKeyboard ? 420 : 220))
+        return juce::MouseCursor::PointingHandCursor;
+    return juce::Component::getMouseCursor();
+}
+
 void MainComponent::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this && e.y >= getHeight() - statusH && e.x >= 12 && e.x < 12 + (virtualKeyboard ? 420 : 220))
+    {
+        showMidiMenu();   // the "MIDI: ..." text in the status row
+        return;
+    }
     // Receives clicks from all children. A click outside the open instrument list closes it.
     if (picker.isVisible())
     {
@@ -721,8 +795,63 @@ void MainComponent::mouseDown(const juce::MouseEvent& e)
         grabKeyboardFocus();
 }
 
+void MainComponent::selectAllClips()
+{
+    std::vector<std::pair<int, int>> all;
+    for (int t = 0; t < (int) song.tracks.size(); ++t)
+        if (!trackActive || t == armedTrack)
+            for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size(); ++i)
+                all.emplace_back(t, i);
+    if (all.empty())
+        return;
+    timeline.selectedClipTrack = all.front().first;
+    timeline.selectedClip = all.front().second;
+    timeline.extraSel.assign(all.begin() + 1, all.end());
+    timeline.repaint();
+}
+
+bool MainComponent::keyStateChanged(bool)
+{
+    if (virtualKeyboard)
+        for (auto it = vkHeld.begin(); it != vkHeld.end();)
+            if (!juce::KeyPress::isKeyCurrentlyDown(it->first))
+            {
+                handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, it->second));
+                it = vkHeld.erase(it);
+            }
+            else
+                ++it;
+    if (virtualKeyboard)
+        syncVkBar();
+    return false;
+}
+
 bool MainComponent::keyPressed(const juce::KeyPress& k)
 {
+    if (virtualKeyboard)
+    {
+        const auto m = k.getModifiers();
+        const auto ch = (char) juce::CharacterFunctions::toLowerCase(k.getTextCharacter());
+        if (!m.isCommandDown() && !m.isCtrlDown() && !m.isAltDown() && (ch == 'z' || ch == 'x'))
+        {
+            releaseVirtualKeys();
+            vkOctave = juce::jlimit(-3, 3, vkOctave + (ch == 'x' ? 1 : -1));
+            syncVkBar();
+            repaint();
+            return true;
+        }
+        if (const int note = vkNoteFor(k); note >= 0)
+        {
+            if (vkHeld.find(k.getKeyCode()) == vkHeld.end())   // (a held key repeats: only the first press plays)
+            {
+                vkHeld[k.getKeyCode()] = note;
+                handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOn(1, note, (juce::uint8) 100));
+                syncVkBar();
+            }
+            return true;
+        }
+    }
+
     if (stepRecording.load() && k == juce::KeyPress::spaceKey)
     {
         stepAdvance(1);   // a rest: the highlight moves on without a note
@@ -740,7 +869,13 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     {
         const auto code = k.getKeyCode();
         const bool shift = k.getModifiers().isShiftDown();
-        if (code == 'S')                         saveProject(shift);
+        if (code == 'A' && !shift)
+        {
+            selectAllClips();   // Ctrl+A: every clip of the highlighted track (of all tracks when none is highlighted)
+            return true;
+        }
+        if (code == 'K' && !shift)               toggleVirtualKeyboard();                                  // Ctrl+K: computer keys as a piano
+        else if (code == 'S')                    saveProject(shift);
         else if (code == 'O')                    openProject();
         else if (code == 'C')                    copySelectedClip();
         else if (k.getKeyCode() == ',')           openAudioSettings();
@@ -826,6 +961,11 @@ void MainComponent::timerCallback()
         statusMessage = {};   // the 5 seconds are over
         repaint();
     }
+    if (silentNoticeUntilMs != 0 && (juce::int32) (juce::Time::getMillisecondCounter() - silentNoticeUntilMs) >= 0)
+    {
+        silentNoticeUntilMs = 0;
+        notices.clear("silent");
+    }
     if (++tick % 30 == 0)
     {
         rescanInputs();
@@ -887,7 +1027,7 @@ void MainComponent::timerCallback()
         {
             return p.first < 0 || p.first >= (int) song.tracks.size() || p.second < 0 || p.second >= (int) song.tracks[(size_t) p.first].clips.size();
         }), sel.end());
-        if (sel != lastSolo)
+        if (sel != lastSolo && !(loopActive && sequencer.isPlaying()))   // (a running loop keeps its clips: highlighting another clip does not change it)
         {
             lastSolo = sel;
         }
@@ -971,6 +1111,7 @@ void MainComponent::timerCallback()
     quantizeButton.setToggleState(quantizeRec, juce::dontSendNotification);
     loopButton.setToggleState(loopEnabled, juce::dontSendNotification);
     updateLoop();
+    refreshClipPanel();
     bpmSlider.setEnabled(!playing && !finalizePending);
     timeSigButton.setEnabled(!playing && !finalizePending);
     mixerButton.setToggleState(mixerOpen, juce::dontSendNotification);
@@ -1038,15 +1179,20 @@ void MainComponent::resized()
         notices.setVisible(noticeArea.getHeight() > 0);
     }
 
+    vkBar.setBounds(vkBar.isVisible() ? r.removeFromBottom(VirtualKeyboardBar::height) : juce::Rectangle<int>());   // (above the status row: the piano for the computer keys)
     dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
 
-    // Transport in the middle, tempo and position on the right.
-    const int transportW = 44 + 8 + 44 + 16 + 44 + 8 + 62;
-    auto transport = bar.withSizeKeepingCentre(transportW, bar.getHeight());
-    playButton.setBounds(transport.removeFromLeft(44));  transport.removeFromLeft(8);
-    recButton.setBounds(transport.removeFromLeft(44));   transport.removeFromLeft(16);
-    clickButton.setBounds(transport.removeFromLeft(44));  transport.removeFromLeft(8);
-    loopButton.setBounds(transport.removeFromLeft(62));
+    // Transport: Play and Record sit exactly in the middle of the window; the metronome and loop buttons follow to their right.
+    {
+        const int centreX = getWidth() / 2;
+        const int pairW = 44 + 8 + 44;
+        const int x0 = centreX - pairW / 2;
+        auto place = [&](juce::Component& c, int x, int w) { c.setBounds(x, bar.getY(), w, bar.getHeight()); };
+        place(playButton, x0, 44);
+        place(recButton, x0 + 52, 44);
+        place(clickButton, x0 + pairW + 16, 44);
+        place(loopButton, x0 + pairW + 16 + 44 + 8, 62);
+    }
     quantizeButton.setBounds(bar.removeFromRight(96));   // far right
     bar.removeFromRight(8);
     keyButton.setBounds(bar.removeFromRight(112));
@@ -1071,7 +1217,12 @@ void MainComponent::resized()
         tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen || defaultClipFor(armedTrack) >= 0;
         tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
-        timeline.setBounds(r);   // r is now everything above the tab strip
+        {
+            auto tl = r;   // (the clip sound panel takes the right edge of the track view)
+            if (clipPanelOpen)
+                tl.removeFromRight(clipPanel.panelWidth);
+            timeline.setBounds(tl);   // r is now everything above the tab strip
+        }
         mixerH = juce::jlimit(150, juce::jmax(150, r.getHeight() * 7 / 10), mixerH);
         const int panelH = mixerOpen ? mixerH : bottomOpen ? bottomH - BottomTabs::height : 0;
         auto panel = r.removeFromBottom(panelH);
@@ -1079,6 +1230,8 @@ void MainComponent::resized()
         if (bottomOpen || mixerOpen)
             grip.setBounds(panel.removeFromTop(PanelGrip::height));   // the handle sits above the panel's own content
         grip.toFront(false);
+        if (clipPanelOpen)
+            clipPanel.setBounds(r.removeFromRight(clipPanel.panelWidth));   // (above the open notes / steps / mixer panel)
         pianoRoll.setBounds(panel);
         stepSeq.setBounds(panel);
         mixer.setBounds(panel);
@@ -1097,7 +1250,7 @@ void MainComponent::paint(juce::Graphics& g)
     g.setColour(dim);
     g.setFont(Palette::fs(12.0f));
     auto area = juce::Rectangle<int>(12, getHeight() - statusH, getWidth() - 24, statusH);
-    g.drawText("MIDI: " + deviceNames.trim().replace("\n", ", "), area.removeFromLeft(220), juce::Justification::centredLeft);
+    g.drawText("MIDI: " + deviceNames.trim().replace("\n", ", ") + (virtualKeyboard ? "  +  virtual keyboard" : ""), area.removeFromLeft(virtualKeyboard ? 420 : 220), juce::Justification::centredLeft);
     if (statusMessage.isNotEmpty())
     {
         // Just text, in the pink the messages at the top are filled with.

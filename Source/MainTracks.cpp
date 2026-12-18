@@ -246,6 +246,8 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         case Instrument::darkPad: case Instrument::airPad:   case Instrument::bowed:    case Instrument::crystal:
         case Instrument::acidSquare: case Instrument::acidLead: case Instrument::squelch: case Instrument::acidStab:
         case Instrument::raveStab:   case Instrument::acidPluck:
+        case Instrument::reeseBass:  case Instrument::fmBass:   case Instrument::moogBass: case Instrument::wobbleBass:
+        case Instrument::rumbleBass: case Instrument::pluckBass:
         case Instrument::aurora:     case Instrument::tapePad:  case Instrument::cathedral: case Instrument::frozen:
         case Instrument::nebula:     case Instrument::musicBox: case Instrument::wind:      case Instrument::waves:
             tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
@@ -270,6 +272,12 @@ void MainComponent::openInstrumentPicker(int t)
         { "Organ", "Drawbar organ: sustained, no decay", "organ drawbar hammond church keys", (int) Instrument::organ, "Keys" },
         { "Bass", "Punchy saw plus sub-octave, low-pass filtered", "bass sub low 808 bassline", (int) Instrument::bass, "Bass" },
         { "Sub bass", "Pure low sine, very deep", "sub bass sine deep low 808", (int) Instrument::subBass, "Bass" },
+        { "Reese bass", "Three detuned saws that growl and drift", "reese bass dnb drum and bass detuned growl techno dark", (int) Instrument::reeseBass, "Bass" },
+        { "FM bass", "Hard, metallic FM bass that mellows out", "fm bass growl metallic dx digital techno", (int) Instrument::fmBass, "Bass" },
+        { "Moog bass", "Fat, round saw + square bass with a soft sweep", "moog bass analog fat round classic synth", (int) Instrument::moogBass, "Bass" },
+        { "Wobble bass", "Filter wobbling about 2.5 times a second", "wobble bass dubstep lfo wub", (int) Instrument::wobbleBass, "Bass" },
+        { "Rumble bass", "Saturated deep sine: the dark rumble under a kick", "rumble bass techno kick sub saturated dark low", (int) Instrument::rumbleBass, "Bass" },
+        { "Pluck bass", "Round plucked string bass", "pluck bass string finger acoustic electric", (int) Instrument::pluckBass, "Bass" },
         { "Acid bass", "Resonant saw with a filter sweep on every note", "acid bass 303 resonant squelch sweep tb", (int) Instrument::acidBass, "Acid" },
         { "Acid square", "Square wave 303 bass with a filter sweep", "acid square 303 bass resonant tb sweep", (int) Instrument::acidSquare, "Acid" },
         { "Acid lead", "Higher, squelchy saw lead", "acid lead 303 squelch resonant melody", (int) Instrument::acidLead, "Acid" },

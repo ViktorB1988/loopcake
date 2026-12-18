@@ -252,7 +252,15 @@ private:
     juce::uint64 clipSoloSig = 0;   // highlighted clips + playing: when it changes the dimming / hint is redrawn
     juce::uint64 trackSoundSig[maxTracks] = {};
 
-    static constexpr int headerW = 190, rulerH = 28;
+    static constexpr int minHeaderW = 190, maxHeaderW = 420, rulerH = 28;
+    int headerW = minHeaderW;                     // the track / lane header: dragged at its right edge
+public:
+    void setHeaderWidth(int w) { headerW = juce::jlimit(minHeaderW, maxHeaderW, w); resized(); repaint(); }
+    int getHeaderWidth() const { return headerW; }
+private:
+    bool headerDrag = false;
+    int headerDownW = 0;
+    bool onHeaderEdge(int x, int y) const { return y >= rulerH && x >= headerW - 4 && x <= headerW + 1; }
     static constexpr double minViewStart = 0.0, minPpb = 2.0;
 
     int numTracks() const { return (int) song.tracks.size(); }

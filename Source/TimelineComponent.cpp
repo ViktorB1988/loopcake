@@ -408,7 +408,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         // Finer grid (the snap setting) between the beats when there is room for it.
         if (clipSnap < 1.0 && clipSnap * ppb >= 7.0)
         {
-            g.setColour(gridSub.withAlpha(0.45f));
+            g.setColour(gridSub.withAlpha(juce::jmap(juce::jlimit(7.0f, 18.0f, (float) (clipSnap * ppb)), 7.0f, 18.0f, 0.12f, 0.45f)));   // fainter the closer the lines get
             for (double b = (double) first; b <= (double) last; b += clipSnap)
                 if (std::abs(b - std::round(b)) > 1.0e-6)
                     g.drawVerticalLine((int) beatToX(b), (float) rulerH, (float) getHeight());
@@ -419,7 +419,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             const float x = beatToX((double) b);
             if (std::abs(std::fmod((double) b, barLen)) < 1.0e-6 || ppb < 10.0)
                 continue;   // bars are drawn below; zoomed far out: bar lines only
-            g.setColour(gridBeat.withAlpha(0.4f));   // the grid stays in the background
+            g.setColour(gridBeat.withAlpha(juce::jmap(juce::jlimit(10.0f, 32.0f, (float) ppb), 10.0f, 32.0f, 0.1f, 0.4f)));   // the grid stays in the background (more so when zoomed out)
             g.drawVerticalLine((int) x, (float) rulerH, (float) getHeight());
         }
         for (auto k = (juce::int64) std::floor((double) first / barLen); (double) k * barLen <= (double) last; ++k)
@@ -427,7 +427,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             if (k < 0)
                 continue;
             const float x = beatToX((double) k * barLen);
-            g.setColour(gridBar.withAlpha(0.6f));
+            g.setColour(gridBar.withAlpha(juce::jmap(juce::jlimit(24.0f, 90.0f, (float) (barLen * ppb)), 24.0f, 90.0f, 0.25f, 0.6f)));
             g.drawVerticalLine((int) x, 0.0f, (float) getHeight());
             bool hidden = false;   // inside a collapsed block: no numbers, they would pile up at its edge
             for (const auto& r : squeezed)
@@ -575,6 +575,17 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                         g.setColour(text.withAlpha(style.titleText));
                         g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
                         nameRight = ab.getX();
+                    }
+                    if (clipOverrides(clip) && bar.getWidth() > 60.0f && nameRight - 32.0f > tx)   // the clip has sound settings of its own (side panel)
+                    {
+                        const auto sb2 = juce::Rectangle<float>(nameRight - 31.0f, bar.getY() + 1.5f, 28.0f, 10.0f);
+                        g.setColour(accent);
+                        g.drawRoundedRectangle(sb2, 2.0f, 1.0f);
+                        g.setFont(juce::Font(juce::FontOptions(Palette::fs(8.5f), juce::Font::bold)));
+                        g.drawText("SND", sb2.toNearestInt(), juce::Justification::centred);
+                        g.setColour(text.withAlpha(style.titleText));
+                        g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
+                        nameRight = sb2.getX();
                     }
                     if (tx < nameRight - 20.0f)
                         g.drawText((!clip.name.empty() ? juce::String(clip.name) : laneCount(t) > 1 ? "Take " + juce::String(lane + 1) : "Clip " + juce::String(i + 1)),
@@ -1352,6 +1363,11 @@ int TimelineComponent::edgeAt(int x, int y, int& track, int& clip) const
 
 void TimelineComponent::mouseMove(const juce::MouseEvent& e)
 {
+    if (onHeaderEdge(e.x, e.y))
+    {
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        return;
+    }
     int t = 0, c = 0;
     const bool resize = nearPlayhead(e.x, e.y) || (e.y >= rulerH && edgeAt(e.x, e.y, t, c) != 0);
     setMouseCursor(resize ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
@@ -1384,6 +1400,12 @@ int TimelineComponent::markerAt(int x, int y) const
 void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 {
     refreshSqueezed();
+    if (!e.mods.isMiddleButtonDown() && !e.mods.isPopupMenu() && onHeaderEdge(e.x, e.y))
+    {
+        headerDrag = true;   // drag the right edge of the track header: its width
+        headerDownW = headerW;
+        return;
+    }
     if (renamingTrack >= 0 || renamingClip >= 0)
         commitRename();
 
@@ -2036,6 +2058,11 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 {
     refreshSqueezed();
+    if (headerDrag)
+    {
+        setHeaderWidth(headerDownW + e.getDistanceFromDragStartX());
+        return;
+    }
     if (secDrag >= 0 && secDrag < (int) song.sections.size())
     {
         const double bar = song.barBeats();
@@ -2241,6 +2268,11 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 {
     refreshSqueezed();
+    if (headerDrag)
+    {
+        headerDrag = false;
+        return;
+    }
     if (secDrag >= 0)
     {
         const int k = secDrag;

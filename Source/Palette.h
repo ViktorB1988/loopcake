@@ -33,7 +33,7 @@ namespace Palette
     inline int currentTheme = -1;
 
     // Size of the whole interface (text and layout). 90 % is the size the layout was designed at; other sizes scale it.
-    inline constexpr int uiPercents[] = { 80, 90, 100, 110, 125, 150 };
+    inline constexpr int uiPercents[] = { 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160 };   // in steps of five percent
     inline int uiPercent = 90;
     // Font size: every font size in the app goes through fs(), so one setting scales them all and keeps their relation to each other.
     inline constexpr int fontPercents[] = { 85, 100, 115, 130 };

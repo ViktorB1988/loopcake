@@ -115,7 +115,7 @@ void MainComponent::exportMidi()
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export MIDI", "There is nothing to export yet. Record or draw some notes first.");
         return;
     }
-    const auto base = currentFile != juce::File() ? currentFile.getFileNameWithoutExtension() : juce::String("Untitled");
+    const auto base = baseName();
     chooser = std::make_unique<juce::FileChooser>("Export MIDI file",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(base + ".mid"), "*.mid");
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
@@ -141,7 +141,7 @@ void MainComponent::exportWav()
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export WAV", "There is nothing to export yet. Record or draw some notes first.");
         return;
     }
-    const auto base = currentFile != juce::File() ? currentFile.getFileNameWithoutExtension() : juce::String("Untitled");
+    const auto base = baseName();
     chooser = std::make_unique<juce::FileChooser>("Export WAV file",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(base + ".wav"), "*.wav");
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles

@@ -21,118 +21,16 @@ struct Note
     int src = -1;          // only while several clips are edited together (ClipGroup): which clip of the group the note belongs to; never saved
 };
 
-struct Clip
-{
-    double start = 0.0;    // beats from the song start
-    double length = 4.0;
-    double patternLength = 0.0;   // > 0: the clip loops; its notes (one pattern of this length) repeat until the clip ends
-    std::string name;      // optional title (empty: "Clip n" / "Take n")
-    bool arp = false;      // the clip's notes are arpeggiated (with the arpeggiator settings of its lane / track, even while that is switched off)
-    bool muted = false;    // the clip is not played
-    bool fresh = false;    // not saved: a take of the running loop recording (silent until the recording ends)
-    int lane = 0;          // take lane: clips on different lanes may overlap in time (see tidyTakes)
-    std::vector<Note> notes;
-};
-
-// Clips on one track never overlap. These helpers keep it that way.
-// freeClipStart: the start closest to the wanted one where a clip of this length fits between the other clips
-// (ignoring clip number `ignore`). With onlyAfter it never goes left of the wanted start.
-inline double freeClipStart(const std::vector<Clip>& clips, double start, double length, int ignore, bool onlyAfter = false, int lane = 0)
-{
-    constexpr double eps = 1.0e-9;
-    start = std::max(0.0, start);
-    auto fits = [&](double s)
-    {
-        if (s < -eps || (onlyAfter && s < start - eps))
-            return false;
-        for (int i = 0; i < (int) clips.size(); ++i)
-            if (i != ignore && clips[(size_t) i].lane == lane && s < clips[(size_t) i].start + clips[(size_t) i].length - eps && s + length > clips[(size_t) i].start + eps)
-                return false;
-        return true;
-    };
-    if (fits(start))
-        return start;
-    double best = -1.0, bestDist = 1.0e18;
-    auto consider = [&](double s)
-    {
-        if (fits(s) && std::abs(s - start) < bestDist) { best = s; bestDist = std::abs(s - start); }
-    };
-    consider(0.0);
-    for (int i = 0; i < (int) clips.size(); ++i)
-    {
-        if (i == ignore || clips[(size_t) i].lane != lane) continue;
-        consider(clips[(size_t) i].start + clips[(size_t) i].length);   // right after it
-        consider(clips[(size_t) i].start - length);                      // right before it
-    }
-    return best >= 0.0 ? best : start;
-}
-
-// Limits a new extent [start, end] of clip `index` so that it does not run into its neighbours.
-inline void clampClipExtent(const std::vector<Clip>& clips, int index, double& start, double& end)
-{
-    const auto& c = clips[(size_t) index];
-    double prevEnd = 0.0, nextStart = 1.0e18;
-    for (int i = 0; i < (int) clips.size(); ++i)
-    {
-        if (i == index || clips[(size_t) i].lane != c.lane) continue;
-        const double s = clips[(size_t) i].start, e = s + clips[(size_t) i].length;
-        if (e <= c.start + 1.0e-9)              prevEnd = std::max(prevEnd, e);
-        if (s >= c.start + c.length - 1.0e-9)   nextStart = std::min(nextStart, s);
-    }
-    start = std::max(start, prevEnd);
-    end = std::min(end, nextStart);
-}
-
-// Calls f(absoluteStartBeat, lengthInBeats, note) for every note the clip plays, repeats of a looped clip included.
-template <class F>
-void forEachClipNote(const Clip& c, F&& f)
-{
-    if (c.patternLength <= 0.0)
-    {
-        // Notes outside the clip (after shrinking it) are kept in the data but are silent and not shown.
-        for (const auto& n : c.notes)
-        {
-            if (n.start < -1.0e-9 || n.start >= c.length - 1.0e-9)
-                continue;
-            f(c.start + n.start, std::min(n.length, c.length - n.start), n);
-        }
-        return;
-    }
-    const int reps = (int) std::ceil(c.length / c.patternLength - 1.0e-9);
-    for (int r = 0; r < reps; ++r)
-        for (const auto& n : c.notes)
-        {
-            const double s = r * c.patternLength + n.start;
-            if (s >= c.length - 1.0e-9)
-                continue;
-            f(c.start + s, std::min(n.length, c.length - s), n);
-        }
-}
-
-// Turns a looped clip into a plain one with every repeat written out as real notes.
-inline void bakeLoop(Clip& c)
-{
-    if (c.patternLength <= 0.0)
-        return;
-    std::vector<Note> baked;
-    forEachClipNote(c, [&](double absStart, double length, const Note& n)
-    {
-        Note copy = n;
-        copy.start = absStart - c.start;
-        copy.length = length;
-        baked.push_back(copy);
-    });
-    c.notes = std::move(baked);
-    c.patternLength = 0.0;
-}
-
 enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugin (see Track::vstId)
                         bass, organ, pluck, strings, bell, lead,     // the extra built-in sounds (ToneEngine)
                         subBass, acidBass, brass, sawLead, chip, warmPad, vibes, marimba, kalimba, harp, flute,
                         drone, glassPad, choirPad, shimmerPad, darkPad, airPad, bowed, crystal,
                         acidSquare, acidLead, squelch, acidStab, raveStab, acidPluck,
                         aurora, tapePad, cathedral, frozen, nebula, musicBox,          // more ambient
-                        whiteNoise, pinkNoise, brownNoise, wind, waves, steam, crackle };   // noise family   // acid family   // ambient sounds
+                        whiteNoise, pinkNoise, brownNoise, wind, waves, steam, crackle,
+                        reeseBass, fmBass, moogBass, wobbleBass, rumbleBass, pluckBass };   // more bass sounds (the last one is `lastInstrument`)   // noise family   // acid family   // ambient sounds
+
+constexpr Instrument lastInstrument = Instrument::pluckBass;
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -188,6 +86,12 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::waves:      return "Waves";
         case Instrument::steam:      return "Steam";
         case Instrument::crackle:    return "Crackle";
+        case Instrument::reeseBass:  return "Reese bass";
+        case Instrument::fmBass:     return "FM bass";
+        case Instrument::moogBass:   return "Moog bass";
+        case Instrument::wobbleBass: return "Wobble bass";
+        case Instrument::rumbleBass: return "Rumble bass";
+        case Instrument::pluckBass:  return "Pluck bass";
     }
     return "Synth";
 }
@@ -308,6 +212,112 @@ struct LaneSettings
     bool isDefault() const { return !any() && !muted; }
 };
 
+struct Clip
+{
+    double start = 0.0;    // beats from the song start
+    double length = 4.0;
+    double patternLength = 0.0;   // > 0: the clip loops; its notes (one pattern of this length) repeat until the clip ends
+    std::string name;      // optional title (empty: "Clip n" / "Take n")
+    bool arp = false;      // the clip's notes are arpeggiated (with the arpeggiator settings of its lane / track, even while that is switched off)
+    bool muted = false;    // the clip is not played
+    LaneSettings over;     // sound settings of this clip alone (ownSound / ownPan / ownArp / ownFx; they win over the lane's and the track's)
+    bool fresh = false;    // not saved: a take of the running loop recording (silent until the recording ends)
+    int lane = 0;          // take lane: clips on different lanes may overlap in time (see tidyTakes)
+    std::vector<Note> notes;
+};
+
+// Clips on one track never overlap. These helpers keep it that way.
+// freeClipStart: the start closest to the wanted one where a clip of this length fits between the other clips
+// (ignoring clip number `ignore`). With onlyAfter it never goes left of the wanted start.
+inline double freeClipStart(const std::vector<Clip>& clips, double start, double length, int ignore, bool onlyAfter = false, int lane = 0)
+{
+    constexpr double eps = 1.0e-9;
+    start = std::max(0.0, start);
+    auto fits = [&](double s)
+    {
+        if (s < -eps || (onlyAfter && s < start - eps))
+            return false;
+        for (int i = 0; i < (int) clips.size(); ++i)
+            if (i != ignore && clips[(size_t) i].lane == lane && s < clips[(size_t) i].start + clips[(size_t) i].length - eps && s + length > clips[(size_t) i].start + eps)
+                return false;
+        return true;
+    };
+    if (fits(start))
+        return start;
+    double best = -1.0, bestDist = 1.0e18;
+    auto consider = [&](double s)
+    {
+        if (fits(s) && std::abs(s - start) < bestDist) { best = s; bestDist = std::abs(s - start); }
+    };
+    consider(0.0);
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        if (i == ignore || clips[(size_t) i].lane != lane) continue;
+        consider(clips[(size_t) i].start + clips[(size_t) i].length);   // right after it
+        consider(clips[(size_t) i].start - length);                      // right before it
+    }
+    return best >= 0.0 ? best : start;
+}
+
+// Limits a new extent [start, end] of clip `index` so that it does not run into its neighbours.
+inline void clampClipExtent(const std::vector<Clip>& clips, int index, double& start, double& end)
+{
+    const auto& c = clips[(size_t) index];
+    double prevEnd = 0.0, nextStart = 1.0e18;
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        if (i == index || clips[(size_t) i].lane != c.lane) continue;
+        const double s = clips[(size_t) i].start, e = s + clips[(size_t) i].length;
+        if (e <= c.start + 1.0e-9)              prevEnd = std::max(prevEnd, e);
+        if (s >= c.start + c.length - 1.0e-9)   nextStart = std::min(nextStart, s);
+    }
+    start = std::max(start, prevEnd);
+    end = std::min(end, nextStart);
+}
+
+// Calls f(absoluteStartBeat, lengthInBeats, note) for every note the clip plays, repeats of a looped clip included.
+template <class F>
+void forEachClipNote(const Clip& c, F&& f)
+{
+    if (c.patternLength <= 0.0)
+    {
+        // Notes outside the clip (after shrinking it) are kept in the data but are silent and not shown.
+        for (const auto& n : c.notes)
+        {
+            if (n.start < -1.0e-9 || n.start >= c.length - 1.0e-9)
+                continue;
+            f(c.start + n.start, std::min(n.length, c.length - n.start), n);
+        }
+        return;
+    }
+    const int reps = (int) std::ceil(c.length / c.patternLength - 1.0e-9);
+    for (int r = 0; r < reps; ++r)
+        for (const auto& n : c.notes)
+        {
+            const double s = r * c.patternLength + n.start;
+            if (s >= c.length - 1.0e-9)
+                continue;
+            f(c.start + s, std::min(n.length, c.length - s), n);
+        }
+}
+
+// Turns a looped clip into a plain one with every repeat written out as real notes.
+inline void bakeLoop(Clip& c)
+{
+    if (c.patternLength <= 0.0)
+        return;
+    std::vector<Note> baked;
+    forEachClipNote(c, [&](double absStart, double length, const Note& n)
+    {
+        Note copy = n;
+        copy.start = absStart - c.start;
+        copy.length = length;
+        baked.push_back(copy);
+    });
+    c.notes = std::move(baked);
+    c.patternLength = 0.0;
+}
+
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
 // synth and "tone / decay" for the drum machine and the piano.
 struct Track
@@ -344,14 +354,6 @@ inline const LaneSettings& laneSettingsOf(const Track& t, int lane)
     return lane >= 0 && lane < (int) t.laneSet.size() ? t.laneSet[(size_t) lane] : none;
 }
 inline bool clipSilent(const Track& t, const Clip& c) { return c.muted || laneSettingsOf(t, c.lane).muted; }   // a muted clip or a muted lane
-// Does a clip with ARP enabled overlap [a0, a1) on one of the lanes in `laneMask`? (Core: the arpeggiator must keep running for it.)
-inline bool arpClipActive(const Track& t, double a0, double a1, unsigned laneMask)
-{
-    for (const auto& c : t.clips)
-        if (c.arp && ((laneMask >> std::min(c.lane, 31)) & 1u) != 0 && c.start < a1 && c.start + c.length > a0 && !clipSilent(t, c))
-            return true;
-    return false;
-}
 inline LaneSettings& laneSettingsFor(Track& t, int lane)   // creates the entry
 {
     if ((int) t.laneSet.size() <= lane)
@@ -365,6 +367,86 @@ inline const std::vector<AutoPoint>& laneAutoOf(const Track& t, int lane)
 }
 // A lane that has a volume line or own settings is played by engines of its own (see Core).
 inline bool laneHasOwnEngines(const Track& t, int lane) { return !laneAutoOf(t, lane).empty() || laneSettingsOf(t, lane).any(); }
+
+// ---- Engine slots. Core plays a track through its own engines plus up to 32 extra sets ("slots"): slots 0..15 are take lanes with
+// settings or a volume line, slots 16..31 are single clips with sound settings of their own (the first 16 of the track, by clip number).
+constexpr int laneSlots = 16, maxSlots = 32;
+inline bool clipOverrides(const Clip& c) { return c.over.ownSound || c.over.ownPan || c.over.ownArp || c.over.ownFx; }
+inline int clipSlot(const Track& t, int ci)
+{
+    const auto& c = t.clips[(size_t) ci];
+    if (clipOverrides(c))
+    {
+        int rank = 0;
+        for (int j = 0; j < ci; ++j)
+            rank += clipOverrides(t.clips[(size_t) j]) ? 1 : 0;
+        if (rank < maxSlots - laneSlots)
+            return laneSlots + rank;
+    }
+    return std::min(c.lane, laneSlots - 1);
+}
+inline const Clip* clipOfSlot(const Track& t, int slot)
+{
+    int rank = slot - laneSlots;
+    for (const auto& c : t.clips)
+        if (clipOverrides(c) && rank-- == 0)
+            return &c;
+    return nullptr;
+}
+inline int slotLane(const Track& t, int slot)
+{
+    if (slot < laneSlots)
+        return slot;
+    const Clip* c = clipOfSlot(t, slot);
+    return c != nullptr ? std::min(c->lane, laneSlots - 1) : 0;
+}
+inline bool slotHasEngines(const Track& t, int slot)
+{
+    return slot < laneSlots ? laneHasOwnEngines(t, slot) : clipOfSlot(t, slot) != nullptr;
+}
+// What a slot plays with: its lane's settings, replaced part by part by the clip's own ones. (No allocation: usable on the audio thread.)
+struct SlotCfg
+{
+    bool ownSound = false;
+    float cutoff = 0.65f, resonance = 0.1f;
+    Env env;
+    bool ownPan = false;
+    float pan = 0.0f;
+    bool ownFx = false;
+    const std::vector<EffectSlot>* effects = nullptr;
+    bool ownArp = false;
+    Arp arp;
+};
+inline SlotCfg slotCfg(const Track& t, int slot)
+{
+    const Clip* clip = slot >= laneSlots ? clipOfSlot(t, slot) : nullptr;
+    const auto& L = laneSettingsOf(t, slotLane(t, slot));
+    SlotCfg c;
+    c.ownSound = L.ownSound; c.cutoff = L.cutoff; c.resonance = L.resonance; c.env = L.env;
+    c.ownPan = L.ownPan; c.pan = L.pan;
+    c.ownFx = L.ownFx; c.effects = &L.effects;
+    c.ownArp = L.ownArp; c.arp = L.arp;
+    if (clip != nullptr)
+    {
+        const auto& o = clip->over;
+        if (o.ownSound) { c.ownSound = true; c.cutoff = o.cutoff; c.resonance = o.resonance; c.env = o.env; }
+        if (o.ownPan)   { c.ownPan = true; c.pan = o.pan; }
+        if (o.ownArp)   { c.ownArp = true; c.arp = o.arp; }
+        if (o.ownFx)    { c.ownFx = true; c.effects = &o.effects; }
+    }
+    return c;
+}
+// Does a clip with ARP enabled overlap [a0, a1) on one of the slots in `slotMask`? (Core: the arpeggiator must keep running for it.)
+inline bool arpClipActive(const Track& t, double a0, double a1, unsigned slotMask)
+{
+    for (int i = 0; i < (int) t.clips.size(); ++i)
+    {
+        const auto& c = t.clips[(size_t) i];
+        if (c.arp && c.start < a1 && c.start + c.length > a0 && !clipSilent(t, c) && ((slotMask >> clipSlot(t, i)) & 1u) != 0)
+            return true;
+    }
+    return false;
+}
 
 // ---- Takes: clips of one track that overlap in time sit on separate lanes.
 inline bool clipsOverlap(const Clip& a, const Clip& b)

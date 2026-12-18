@@ -3,6 +3,106 @@
 
 namespace ProjectFile
 {
+    // A clip's own sound settings ("sound": tone / envelope / pan / ARP; the same keys as a lane's).
+    static juce::var soundToVar(const LaneSettings& ls)
+    {
+        auto* lo = new juce::DynamicObject();
+        if (ls.ownSound)
+        {
+            lo->setProperty("cutoff", (double) ls.cutoff);
+            lo->setProperty("resonance", (double) ls.resonance);
+            if (ls.env.custom)
+            {
+                lo->setProperty("a", (double) ls.env.attack);
+                lo->setProperty("d", (double) ls.env.decay);
+                lo->setProperty("s", (double) ls.env.sustain);
+                lo->setProperty("r", (double) ls.env.release);
+            }
+        }
+        if (ls.ownPan)
+            lo->setProperty("pan", (double) ls.pan);
+        if (ls.ownArp)
+        {
+            auto* ao = new juce::DynamicObject();
+            ao->setProperty("on", ls.arp.on);
+            ao->setProperty("pattern", ls.arp.pattern);
+            ao->setProperty("rate", ls.arp.rate);
+            ao->setProperty("octaves", ls.arp.octaves);
+            ao->setProperty("gate", (double) ls.arp.gate);
+            lo->setProperty("arp", juce::var(ao));
+        }
+        if (ls.ownFx)
+        {
+            juce::Array<juce::var> fxs;
+            for (auto& e : ls.effects)
+            {
+                juce::Array<juce::var> params;
+                for (float v : e.p)
+                    params.add((double) v);
+                auto* eo = new juce::DynamicObject();
+                eo->setProperty("type", juce::String(effectInfo(e.type).name).toLowerCase());
+                eo->setProperty("bypass", e.bypass);
+                eo->setProperty("p", juce::var(params));
+                fxs.add(juce::var(eo));
+            }
+            lo->setProperty("effects", juce::var(fxs));
+        }
+        return juce::var(lo);
+    }
+
+    static void soundFromVar(const juce::var& lv, LaneSettings& ls)
+    {
+        if (lv.hasProperty("cutoff"))
+        {
+            ls.ownSound = true;
+            ls.cutoff = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("cutoff", 0.65));
+            ls.resonance = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("resonance", 0.1));
+            if (lv.hasProperty("a"))
+            {
+                ls.env.custom = true;
+                ls.env.attack = juce::jlimit(0.001f, 8.0f, (float) (double) lv.getProperty("a", 0.01));
+                ls.env.decay = juce::jlimit(0.001f, 8.0f, (float) (double) lv.getProperty("d", 0.2));
+                ls.env.sustain = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("s", 0.7));
+                ls.env.release = juce::jlimit(0.001f, 8.0f, (float) (double) lv.getProperty("r", 0.3));
+            }
+        }
+        if (const auto av = lv.getProperty("arp", {}); av.isObject())
+        {
+            ls.ownArp = true;
+            ls.arp.on = (bool) av.getProperty("on", false);
+            ls.arp.pattern = juce::jlimit(0, arpNumPatterns - 1, (int) av.getProperty("pattern", 0));
+            ls.arp.rate = juce::jlimit(0, arpNumRates - 1, (int) av.getProperty("rate", 2));
+            ls.arp.octaves = juce::jlimit(1, 3, (int) av.getProperty("octaves", 1));
+            ls.arp.gate = juce::jlimit(0.1f, 1.0f, (float) (double) av.getProperty("gate", 0.6));
+        }
+        if (lv.hasProperty("pan"))
+        {
+            ls.ownPan = true;
+            ls.pan = juce::jlimit(-1.0f, 1.0f, (float) (double) lv.getProperty("pan", 0.0));
+        }
+        if (auto* fxs = lv.getProperty("effects", {}).getArray())
+        {
+            ls.ownFx = true;
+            for (auto& ev : *fxs)
+            {
+                if ((int) ls.effects.size() >= maxEffects)
+                    break;
+                const auto typeName = ev.getProperty("type", "").toString();
+                EffectSlot slot;
+                slot.type = EffectType::none;
+                for (auto candidate : { EffectType::delay, EffectType::reverb, EffectType::chorus, EffectType::distortion, EffectType::compressor })
+                    if (typeName == juce::String(effectInfo(candidate).name).toLowerCase())
+                        slot.type = candidate;
+                if (slot.type == EffectType::none)
+                    continue;
+                slot.bypass = (bool) ev.getProperty("bypass", false);
+                if (auto* params = ev.getProperty("p", {}).getArray())
+                    for (int k = 0; k < 3 && k < params->size(); ++k)
+                        slot.p[k] = juce::jlimit(0.0f, 1.0f, (float) (double) (*params)[k]);
+                ls.effects.push_back(slot);
+            }
+        }
+    }
     juce::String toJson(const Song& song)
     {
         auto* root = new juce::DynamicObject();
@@ -42,6 +142,8 @@ namespace ProjectFile
                     c->setProperty("muted", true);
                 if (clip.arp)
                     c->setProperty("arp", true);
+                if (clipOverrides(clip))
+                    c->setProperty("sound", soundToVar(clip.over));   // optional: the clip's own tone / envelope / pan / ARP
                 if (clip.lane > 0)
                     c->setProperty("lane", clip.lane);   // optional: the take lane (older files and the web port work it out from the overlaps)
                 c->setProperty("notes", juce::var(notes));
@@ -279,7 +381,7 @@ namespace ProjectFile
                 track.name = tv.getProperty("name", "Track " + juce::String((int) s.tracks.size() + 1)).toString().toStdString();
                 const auto instrumentName = tv.getProperty("instrument", "synth").toString();
                 track.instrument = Instrument::synth;
-                for (int k = 0; k <= (int) Instrument::crackle; ++k)
+                for (int k = 0; k <= (int) lastInstrument; ++k)
                 {
                     const auto in = (Instrument) k;
                     const juce::String key = in == Instrument::drums ? juce::String("drums") : in == Instrument::vst ? juce::String("vst") : juce::String(instrumentLabel(in)).toLowerCase();
@@ -333,7 +435,7 @@ namespace ProjectFile
                     for (auto& ev : *list)
                     {
                         const auto name = ev.getProperty("instrument", "").toString();
-                        for (int k = 0; k <= (int) Instrument::crackle; ++k)
+                        for (int k = 0; k <= (int) lastInstrument; ++k)
                         {
                             const auto in = (Instrument) k;
                             const juce::String key = in == Instrument::drums ? juce::String("drums") : in == Instrument::vst ? juce::String("vst") : juce::String(instrumentLabel(in)).toLowerCase();
@@ -463,6 +565,8 @@ namespace ProjectFile
                         clip.lane = juce::jlimit(0, 64, (int) cv.getProperty("lane", 0));
                         clip.muted = (bool) cv.getProperty("muted", false);
                         clip.arp = (bool) cv.getProperty("arp", false);
+                        if (const auto sv = cv.getProperty("sound", {}); sv.isObject())
+                            soundFromVar(sv, clip.over);
                         if (auto* notes = cv.getProperty("notes", {}).getArray())
                             for (auto& nv : *notes)
                                 if (auto* a = nv.getArray(); a != nullptr && a->size() >= 4)

@@ -9,8 +9,17 @@ namespace
     class MidiSettingsComponent : public juce::Component
     {
     public:
-        MidiSettingsComponent(const juce::StringArray& disabled, std::function<void(const juce::String& id, bool enabled)> onChange)
+        MidiSettingsComponent(const juce::StringArray& disabled, int vkKeys, std::function<void(int)> onKeys, std::function<void(const juce::String& id, bool enabled)> onChange)
         {
+            keysLabel.setText("Keys on the virtual keyboard (25 - 88):", juce::dontSendNotification);
+            keysLabel.setColour(juce::Label::textColourId, Palette::text);
+            addAndMakeVisible(keysLabel);
+            keys.setRange(25, 88, 1);
+            keys.setValue(vkKeys, juce::dontSendNotification);
+            keys.setSliderStyle(juce::Slider::LinearHorizontal);
+            keys.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 22);
+            keys.onValueChange = [this, onKeys] { onKeys((int) keys.getValue()); };
+            addAndMakeVisible(keys);
             const auto devices = juce::MidiInput::getAvailableDevices();
             for (const auto& d : devices)
             {
@@ -23,7 +32,7 @@ namespace
                                            : "Tick the devices that may play and record notes:", juce::dontSendNotification);
             info.setColour(juce::Label::textColourId, Palette::text);
             addAndMakeVisible(info);
-            setSize(460, 90 + 34 * juce::jmax(1, devices.size()));
+            setSize(460, 90 + 34 * juce::jmax(1, devices.size()) + 70);
         }
 
         void resized() override
@@ -32,10 +41,14 @@ namespace
             info.setBounds(r.removeFromTop(48));
             for (auto* b : buttons)
                 b->setBounds(r.removeFromTop(34));
+            r.removeFromTop(14);
+            keysLabel.setBounds(r.removeFromTop(24));
+            keys.setBounds(r.removeFromTop(28));
         }
 
     private:
-        juce::Label info;
+        juce::Label info, keysLabel;
+        juce::Slider keys;
         juce::OwnedArray<juce::ToggleButton> buttons;
     };
 }
@@ -44,15 +57,73 @@ namespace
 void MainComponent::updateNotices()
 {
     if (deviceNames == "none")
-        notices.post("midi", "No MIDI input detected. Plug in your keyboard or controller (File > MIDI input devices lists what was found).", NoticeBar::Kind::warning);
+    {
+        if (virtualKeyboard)
+            notices.post("midi", "No MIDI input detected. Virtual keyboard is on: A-L and W E T Y U O P play notes, Z / X change the octave.", NoticeBar::Kind::info,
+                         "Turn off", [this] { setVirtualKeyboard(false); });
+        else if (!juce::MidiInput::getAvailableDevices().isEmpty())   // controllers are plugged in, but all switched off
+            notices.post("midi", "No MIDI input selected. Click \"MIDI:\" at the bottom left to pick a controller - or play with the computer keyboard?", NoticeBar::Kind::warning,
+                         "Use virtual keyboard", [this] { setVirtualKeyboard(true); });
+        else
+            notices.post("midi", "No MIDI input detected. Plug in your keyboard or controller - or play with the computer keyboard?", NoticeBar::Kind::warning,
+                         "Use virtual keyboard", [this] { setVirtualKeyboard(true); });
+    }
     else if (deviceNames.isNotEmpty())
         notices.clear("midi");
+
+    if (trackActive && !song.tracks.empty() && armedTrack >= 0 && armedTrack < (int) song.tracks.size() && !song.tracks[(size_t) armedTrack].mute)
+        notices.clear("noTrack");   // a track is selected again (and not muted)
 
     auto* dev = deviceManager.getCurrentAudioDevice();
     if (dev == nullptr || !dev->isPlaying())
         notices.post("audio", "No audio output is running, so nothing can be heard. Check the sound card or open the audio settings (Ctrl+,).", NoticeBar::Kind::warning);
     else
         notices.clear("audio");
+}
+
+// ---- Virtual keyboard: the computer keys as a piano -------------------------------------------------------------
+int MainComponent::vkNoteFor(const juce::KeyPress& k) const
+{
+    const auto m = k.getModifiers();
+    if (m.isCommandDown() || m.isCtrlDown() || m.isAltDown())
+        return -1;
+    static const char keys[] = "awsedftgyhujkolp;";   // C C# D D# E F F# G G# A A# B C C# D D# E (a row of the piano, starting at C)
+    const auto c = (char) juce::CharacterFunctions::toLowerCase(k.getTextCharacter());
+    for (int i = 0; keys[i] != 0; ++i)
+        if (keys[i] == c)
+            return juce::jlimit(0, 127, 60 + vkOctave * 12 + i);
+    return -1;
+}
+
+void MainComponent::syncVkBar()
+{
+    vkBar.baseNote = juce::jlimit(0, 127 - (vkBar.numKeys - 1), 60 + vkOctave * 12);
+    vkBar.down.clear();
+    for (const auto& [code, note] : vkHeld)
+        vkBar.down.insert(note);
+    vkBar.repaint();
+}
+
+void MainComponent::releaseVirtualKeys()
+{
+    for (const auto& [code, note] : vkHeld)
+        handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, note));
+    vkHeld.clear();
+    syncVkBar();
+}
+
+void MainComponent::setVirtualKeyboard(bool on)
+{
+    if (virtualKeyboard == on)
+        return;
+    if (!on)
+        releaseVirtualKeys();
+    virtualKeyboard = on;
+    syncVkBar();
+    vkBar.setVisible(on);
+    resized();
+    updateNotices();
+    repaint();
 }
 
 void MainComponent::rescanInputs()
@@ -129,6 +200,28 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
         if (m.isController() || learningAction.load() >= 0 || isBoundMessage(device, m))
             return;
     }
+    if (m.isNoteOn())   // no track highlighted: the notes are not heard - tell the user (message thread)
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)]
+        {
+            if (safe == nullptr)
+                return;
+            if (safe->song.tracks.empty())
+                safe->notices.post("noTrack", "There is no track yet, so nothing can be played. Add a track first.", NoticeBar::Kind::warning,
+                                   "Add track", [safe] { if (safe != nullptr) safe->addTrack(); });
+            else if (!safe->trackActive)
+                safe->notices.post("noTrack", "No track is selected, so you can't hear what you play. Click a track's name on the left to select it.", NoticeBar::Kind::warning,
+                                   "Select track", [safe] { if (safe != nullptr) { safe->trackActive = true; safe->syncEngines(); safe->timeline.repaint(); } });
+            else if (const int t = safe->armedTrack; t >= 0 && t < (int) safe->song.tracks.size() && safe->song.tracks[(size_t) t].mute)
+                safe->notices.post("noTrack", "The selected track \"" + juce::String(safe->song.tracks[(size_t) t].name) + "\" is muted, so you can't hear what you play.", NoticeBar::Kind::warning,
+                                   "Unmute", [safe, t]
+                {
+                    if (safe == nullptr || t >= (int) safe->song.tracks.size()) return;
+                    safe->song.tracks[(size_t) t].mute = false;
+                    safe->syncEngines();
+                    safe->recordEdit();
+                    safe->timeline.repaint();
+                });
+        });
     // Key lock: move the note into the chosen key (the key-up finds the same note again).
     juce::MidiMessage msg = m;
     if (const int mask = keyLockMask.load(); mask != 0 && (m.isNoteOn() || m.isNoteOff()))
@@ -441,9 +534,57 @@ void MainComponent::saveMidiSettings() const
     file.replaceWithText(disabledMidi.joinIntoString("\n"));
 }
 
+void MainComponent::loadVkKeys()
+{
+    const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/vk_keys.txt");
+    vkKeys = file.existsAsFile() ? juce::jlimit(25, 88, file.loadFileAsString().getIntValue()) : 25;
+    vkBar.numKeys = vkKeys;
+}
+
+void MainComponent::setVkKeys(int n)
+{
+    vkKeys = juce::jlimit(25, 88, n);
+    vkBar.numKeys = vkKeys;
+    const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/vk_keys.txt");
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText(juce::String(vkKeys));
+    syncVkBar();
+}
+
+// Click on "MIDI: ..." in the status row: pick what plays - the connected controllers and/or the virtual keyboard.
+void MainComponent::showMidiMenu()
+{
+    juce::PopupMenu m;
+    const auto devices = juce::MidiInput::getAvailableDevices();
+    if (devices.isEmpty())
+        m.addItem(-1, "No MIDI controller connected", false, false);
+    for (int i = 0; i < devices.size(); ++i)
+        m.addItem(1 + i, devices[i].name, true, !disabledMidi.contains(devices[i].identifier));
+    m.addSeparator();
+    m.addItem(500, "Virtual keyboard (computer keys as piano)", true, virtualKeyboard);
+    m.addItem(501, "MIDI settings...");
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(juce::Rectangle<int>(12, getHeight() - statusH, 220, statusH))).withMinimumWidth(260),
+                    [safe = juce::Component::SafePointer<MainComponent>(this), devices](int r)
+    {
+        if (safe == nullptr || r <= 0)
+            return;
+        if (r == 500)      safe->toggleVirtualKeyboard();
+        else if (r == 501) safe->openMidiSettings();
+        else if (r - 1 < devices.size())
+        {
+            const auto& id = devices[r - 1].identifier;
+            if (safe->disabledMidi.contains(id)) safe->disabledMidi.removeString(id);
+            else                                 safe->disabledMidi.addIfNotAlreadyThere(id);
+            safe->saveMidiSettings();
+            safe->rescanInputs();
+        }
+    });
+}
+
 void MainComponent::openMidiSettings()
 {
-    auto* content = new MidiSettingsComponent(disabledMidi, [safe = juce::Component::SafePointer<MainComponent>(this)](const juce::String& id, bool enabled)
+    auto* content = new MidiSettingsComponent(disabledMidi, vkKeys, [safe = juce::Component::SafePointer<MainComponent>(this)](int n) { if (safe != nullptr) safe->setVkKeys(n); },
+                                           [safe = juce::Component::SafePointer<MainComponent>(this)](const juce::String& id, bool enabled)
     {
         if (safe == nullptr)
             return;

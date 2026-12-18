@@ -27,6 +27,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addSeparator();
             m.addItem(8, "Audio settings...\tCtrl+,");
             m.addItem(9, "MIDI input devices...");
+            m.addItem(197, "Virtual keyboard (computer keys as piano)\tCtrl+K", true, o.virtualKeyboard);
             m.addItem(51, "Scan for VST3 plugins (new ones)");
             m.addItem(52, "Full rescan of VST3 plugins");
             m.addItem(50, "MIDI learn...");
@@ -141,7 +142,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                 m.addSubMenu("Theme", themes);
                 juce::PopupMenu sizes;
                 for (int k = 0; k < (int) std::size(Palette::uiPercents); ++k)
-                    sizes.addItem(160 + k, juce::String(Palette::uiPercents[k]) + " %", true, Palette::uiPercent == Palette::uiPercents[k]);
+                    sizes.addItem(2000 + k, juce::String(Palette::uiPercents[k]) + " %", true, Palette::uiPercent == Palette::uiPercents[k]);
                 m.addSubMenu("Interface size", sizes);
                 juce::PopupMenu fonts;
                 for (int k = 0; k < (int) std::size(Palette::fontPercents); ++k)   // all text, in proportion: 100 % = as designed
@@ -187,9 +188,9 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         o.copyClipsToProject(id - 300);
         return;
     }
-    if (id >= 160 && id < 160 + (int) std::size(Palette::uiPercents))
+    if (id >= 2000 && id < 2000 + (int) std::size(Palette::uiPercents))
     {
-        Palette::applyUiScale(Palette::uiPercents[id - 160]);
+        Palette::applyUiScale(Palette::uiPercents[id - 2000]);
         o.resized();
         o.repaint();
         return;
@@ -213,6 +214,8 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 51: o.scanPlugins(false); return;
         case 52: o.scanPlugins(true); return;
         case 50: o.openMidiLearn(); return;
+        case 197: o.toggleVirtualKeyboard(); return;
+        case 198: o.clipPanelOpen ? o.closeClipSoundPanel() : o.openClipSoundPanel(); return;
         case 7:  o.exportWav(); break;
         case 10: o.undo(); break;
         case 11: o.redo(); break;

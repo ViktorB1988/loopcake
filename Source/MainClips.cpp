@@ -124,6 +124,7 @@ void MainComponent::showClipMenu()
             if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].arp)
                 allArp = false;
         m.addItem(196, "Arpeggiate (ARP)", true, allArp);   // uses the ARP settings of the clip's lane / track
+        m.addItem(198, "Override sound settings...", true, clipPanelOpen);
     }
     m.addItem(13, "Duplicate");
     m.addItem(14, "Split at playhead");
@@ -400,4 +401,94 @@ void MainComponent::keepOnlySelectedTake()
         timeline.extraSel.clear();
         publishSong();
     }
+}
+
+
+// ---- Sound settings of single clips (side panel) ---------------------------------------------------------------------
+void MainComponent::openClipSoundPanel()
+{
+    clipPanelOpen = true;
+    clipPanel.setVisible(true);
+    resized();
+    refreshClipPanel();
+}
+
+void MainComponent::closeClipSoundPanel()
+{
+    clipPanelOpen = false;
+    clipPanel.setVisible(false);
+    resized();
+}
+
+void MainComponent::clipSoundEdit(const juce::String& key, const std::function<void(LaneSettings&, const Track&, const Clip&)>& f)
+{
+    if (tracksLocked())
+        return;
+    const auto sel = timeline.allSelected();
+    bool changed = false;
+    for (const auto& [t, i] : sel)
+        if (SongEdit::validClip(song, t, i))
+        {
+            auto& tr = song.tracks[(size_t) t];
+            auto& clip = tr.clips[(size_t) i];
+            f(clip.over, tr, clip);
+            changed = true;
+        }
+    if (!changed)
+        return;
+    publishSong(key);
+    syncEffects();
+    timeline.repaint();
+    refreshClipPanel();
+}
+
+// Shows what is highlighted in the panel (nothing is rebuilt while nothing changed).
+void MainComponent::refreshClipPanel()
+{
+    if (!clipPanelOpen)
+        return;
+    ClipSoundPanel::Info info;
+    int count = 0, first = -1, firstClip = -1;
+    int onCount[4] = { 0, 0, 0, 0 };
+    for (const auto& [t, i] : timeline.allSelected())
+        if (SongEdit::validClip(song, t, i))
+        {
+            if (count++ == 0) { first = t; firstClip = i; }
+            const auto& o = song.tracks[(size_t) t].clips[(size_t) i].over;
+            onCount[0] += o.ownSound ? 1 : 0;
+            onCount[1] += o.ownPan ? 1 : 0;
+            onCount[2] += o.ownArp ? 1 : 0;
+            onCount[3] += o.ownFx ? 1 : 0;
+        }
+    if (count > 0)
+    {
+        const auto& tr = song.tracks[(size_t) first];
+        const auto& clip = tr.clips[(size_t) firstClip];
+        const auto& lane = laneSettingsOf(tr, clip.lane);
+        info.any = true;
+        info.title = count == 1 ? juce::String("Clip: ") + (clip.name.empty() ? "Clip " + juce::String(firstClip + 1) : juce::String(clip.name)) : juce::String(count) + " clips";
+        info.instrument = tr.instrument;
+        auto& in = info.inherited;
+        in.cutoff = lane.ownSound ? lane.cutoff : tr.cutoff;
+        in.resonance = lane.ownSound ? lane.resonance : tr.resonance;
+        in.env = lane.ownSound ? lane.env : tr.env;
+        in.pan = lane.ownPan ? lane.pan : 0.0f;
+        in.arp = lane.ownArp ? lane.arp : tr.arp;
+        const auto& o = clip.over;
+        info.own.cutoff = o.cutoff; info.own.resonance = o.resonance; info.own.env = o.env; info.own.pan = o.pan; info.own.arp = o.arp;
+        const bool laneHas[4] = { lane.ownSound, lane.ownPan, lane.ownArp, lane.ownFx };
+        {
+            const auto& src = o.ownFx ? o.effects : (lane.ownFx ? lane.effects : tr.effects);   // (built-in effects only)
+            for (const auto& e : src)
+                if (e.type != EffectType::vst)
+                    info.fx.push_back(e);
+        }
+        for (int k = 0; k < 4; ++k)
+        {
+            info.on[k] = onCount[k] == count;
+            info.partial[k] = onCount[k] > 0 && onCount[k] < count;
+            info.from[k] = laneHas[k] ? "lane " + juce::String(clip.lane + 1) : juce::String("the track");
+        }
+    }
+    clipPanel.show(info);
 }

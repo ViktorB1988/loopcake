@@ -429,6 +429,83 @@ int main()
         peaks(false, true, false, true, pl, pr);
         CHECK(pl > 0.01f && pr > 0.01f);                   // own (empty) effects: the dry lane still plays
     }
+    // A single clip with sound settings of its own (clip override): own engine slot, the other clips follow the track.
+    {
+        auto run = [](bool overridePan, bool secondClipOnly, float& pl, float& pr)
+        {
+            engine::Core core;
+            core.prepare(44100.0);
+            auto song = std::make_shared<Song>();
+            song->bpm = 120.0; song->tracks.resize(1);
+            Note note; note.start = 0; note.length = 2; note.pitch = 60; note.velocity = 0.8f;
+            Clip a; a.start = 0; a.length = 4; a.notes.push_back(note);
+            Clip b; b.start = 8; b.length = 4; b.notes.push_back(note);
+            if (overridePan) { a.over.ownPan = true; a.over.pan = -1.0f; }
+            if (!secondClipOnly) song->tracks[0].clips.push_back(a);
+            song->tracks[0].clips.push_back(b);
+            CHECK(clipOverrides(a) == overridePan);
+            core.setSong(song);
+            core.applyEffects(*song);
+            core.setInstrument(0, Instrument::synth);
+            core.setMetronome(false);
+            core.setPlaying(true);
+            std::vector<float> l(441), r(441);
+            float* ch[2] = { l.data(), r.data() };
+            std::vector<engine::MidiEvent> none;
+            pl = pr = 0.0f;
+            for (int b2 = 0; b2 < 40; ++b2)   // 0.4 s: only the first clip sounds
+            {
+                core.render(ch, 2, 441, none, nullptr);
+                for (float x : l) pl = std::max(pl, std::abs(x));
+                for (float x : r) pr = std::max(pr, std::abs(x));
+            }
+        };
+        float pl, pr;
+        run(true, false, pl, pr);
+        CHECK(pl > 0.01f && pr < 1.0e-6f);   // the clip with its own pan: hard left
+        run(false, false, pl, pr);
+        CHECK(pl > 0.01f && pr > 0.01f);     // without the override: centre
+        {
+            Track t; t.clips.resize(1);
+            t.clips[0].over.ownFx = true;
+            EffectSlot e; e.type = EffectType::reverb; t.clips[0].over.effects.push_back(e);
+            CHECK(clipOverrides(t.clips[0]) && slotCfg(t, laneSlots).ownFx && slotCfg(t, laneSlots).effects->size() == 1);
+        }
+    }
+    {
+        Track t; t.clips.resize(3);
+        t.clips[1].over.ownPan = true; t.clips[2].lane = 1; t.clips[2].over.ownArp = true;
+        CHECK(clipSlot(t, 0) == 0 && clipSlot(t, 1) == laneSlots && clipSlot(t, 2) == laneSlots + 1);
+        CHECK(clipOfSlot(t, laneSlots + 1) == &t.clips[2] && slotLane(t, laneSlots + 1) == 1);
+        const auto cfg = slotCfg(t, laneSlots);
+        CHECK(cfg.ownPan && !cfg.ownArp);
+    }
+    // The extra bass sounds all make a finite, audible tone.
+    for (Instrument inst : { Instrument::reeseBass, Instrument::fmBass, Instrument::moogBass, Instrument::wobbleBass, Instrument::rumbleBass, Instrument::pluckBass })
+    {
+        engine::Core core;
+        core.prepare(44100.0);
+        auto song = std::make_shared<Song>();
+        song->bpm = 120.0; song->tracks.resize(1);
+        Note note; note.start = 0; note.length = 2; note.pitch = 36; note.velocity = 0.9f;
+        Clip c; c.start = 0; c.length = 4; c.notes.push_back(note);
+        song->tracks[0].clips.push_back(c);
+        song->tracks[0].instrument = inst;
+        core.setSong(song);
+        core.applySettings(*song);
+        core.setMetronome(false);
+        core.setPlaying(true);
+        std::vector<float> l(441), r(441);
+        float* ch[2] = { l.data(), r.data() };
+        std::vector<engine::MidiEvent> none;
+        float peak = 0.0f; bool finite = true;
+        for (int b = 0; b < 60; ++b)
+        {
+            core.render(ch, 2, 441, none, nullptr);
+            for (float x : l) { peak = std::max(peak, std::abs(x)); finite = finite && std::isfinite(x); }
+        }
+        CHECK(finite && peak > 0.02f && peak < 2.0f);
+    }
     // Loop playback wraps sample-accurately inside a block; recorded events keep counting on over the passes.
     {
         engine::Core core;

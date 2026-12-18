@@ -10,7 +10,7 @@ juce::File MainComponent::dataDir()
 
 juce::String MainComponent::projectTitle() const
 {
-    const auto name = currentFile == juce::File() ? juce::String("Untitled") : currentFile.getFileNameWithoutExtension();
+    const auto name = baseName();
     return name + (dirty ? " *" : "") + " - Loopcake";
 }
 
@@ -85,6 +85,7 @@ bool MainComponent::doSave(const juce::File& f)
         return false;
     }
     currentFile = f;
+    projectName = {};
     dirty = false;
     rememberProject(f);
     return true;
@@ -101,7 +102,7 @@ void MainComponent::saveProject(bool saveAs, std::function<void()> then)
 
     const auto start = currentFile != juce::File()
         ? currentFile
-        : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Untitled.dawproj");
+        : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(juce::File::createLegalFileName(baseName()) + ".dawproj");
     chooser = std::make_unique<juce::FileChooser>("Save project", start, "*.dawproj");
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                              | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -125,7 +126,7 @@ void MainComponent::confirmDiscard(std::function<void()> proceed)
 
     juce::AlertWindow::showYesNoCancelBox(
         juce::MessageBoxIconType::QuestionIcon, "Unsaved changes",
-        "Save changes to \"" + (currentFile == juce::File() ? juce::String("Untitled") : currentFile.getFileNameWithoutExtension()) + "\"?",
+        "Save changes to \"" + baseName() + "\"?",
         "Save", "Don't save", "Cancel", this,
         juce::ModalCallbackFunction::create([this, proceed](int result)
         {
@@ -178,6 +179,7 @@ void MainComponent::storeActiveProject()
     p.undo = undoStack;
     p.redo = redoStack;
     p.file = currentFile;
+    p.name = projectName;
     p.dirty = dirty;
     p.position = sequencer.getPositionBeats();
 }
@@ -191,6 +193,7 @@ void MainComponent::loadProjectState(int index)
     redoStack = p.redo;
     committed = p.committed;
     currentFile = p.file;
+    projectName = p.name;
     dirty = p.dirty;
     if (p.position > 0.0)
         sequencer.setPositionBeats(p.position);
@@ -226,6 +229,7 @@ void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool f
     }
     applyProject(std::move(s));
     currentFile = f;
+    projectName = {};
     dirty = isDirty;
     autosaveFile().deleteFile();
     refreshProjectTabs();
@@ -286,6 +290,40 @@ void MainComponent::copyClipsToProject(int target)
     refreshProjectTabs();
 }
 
+// Renames a project: a saved one gets a new file name (the file is renamed), an untitled one just a name (used when it is saved).
+void MainComponent::renameProject(int index, const juce::String& newName)
+{
+    if (index < 0 || index >= (int) projects.size())
+        return;
+    const auto name = juce::File::createLegalFileName(newName.trim()).trim();
+    if (name.isEmpty())
+        return;
+    const bool live = index == activeProject;
+    juce::File& file = live ? currentFile : projects[(size_t) index].file;
+    if (file != juce::File())
+    {
+        if (name == file.getFileNameWithoutExtension())
+            return;
+        const auto target = file.getSiblingFile(name + ".dawproj");
+        if (target.exists())
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Cannot rename project", "There is a project named \"" + name + "\" in that folder already.");
+            return;
+        }
+        if (file.existsAsFile() && !file.moveFileTo(target))
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Cannot rename project", "The file \"" + file.getFileName() + "\" could not be renamed.");
+            return;
+        }
+        file = target;
+        rememberProject(target);
+    }
+    else
+        (live ? projectName : projects[(size_t) index].name) = name;
+    refreshProjectTabs();
+    saveSession();
+}
+
 void MainComponent::refreshProjectTabs()
 {
     std::vector<ProjectTabs::Tab> tabs;
@@ -295,7 +333,10 @@ void MainComponent::refreshProjectTabs()
         const bool live = i == activeProject;
         const auto& file = live ? currentFile : projects[(size_t) i].file;
         ProjectTabs::Tab t;
-        if (file == juce::File())
+        const auto& named = live ? projectName : projects[(size_t) i].name;
+        if (file == juce::File() && named.isNotEmpty())
+            t.name = named;
+        else if (file == juce::File())
         {
             ++untitled;
             t.name = untitled > 1 ? "Untitled " + juce::String(untitled) : juce::String("Untitled");
@@ -311,7 +352,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -332,6 +373,8 @@ void MainComponent::loadSettings()
         pianoRoll.setCloseGap(xml->getBoolAttribute("closeGap", false));
         pianoRoll.setAskedAboutGap(xml->getBoolAttribute("gapAsked", false));   // the Ripple question is only ever asked once
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
+        timeline.setHeaderWidth(xml->getIntAttribute("headerWidth", 190));
+        clipPanel.panelWidth = juce::jlimit(ClipSoundPanel::minWidth, ClipSoundPanel::maxWidth, xml->getIntAttribute("clipPanelWidth", 316));
         if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
             setTheme(th);
         timeline.setTrackHeight(xml->getIntAttribute("trackHeight", 64));
@@ -378,6 +421,8 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("gapAsked", pianoRoll.getAskedAboutGap());
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("bottomHeight", bottomH);
+    xml.setAttribute("headerWidth", timeline.getHeaderWidth());
+    xml.setAttribute("clipPanelWidth", clipPanel.panelWidth);
     xml.setAttribute("theme", Palette::currentTheme);
     xml.setAttribute("uiPercent", Palette::uiPercent);
     xml.setAttribute("fontPercent", Palette::fontPercent);

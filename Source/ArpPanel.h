@@ -72,6 +72,9 @@ public:
         gate.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     }
 
+    // Without the On switch (when the owner has its own one, like the clip sound panel).
+    void hideOnSwitch() { showOn = false; onToggle.setVisible(false); resized(); }
+
     void paint(juce::Graphics& g) override { g.fillAll(Palette::bg); }
 
     void resized() override
@@ -81,8 +84,11 @@ public:
         auto row1 = r.removeFromTop(26);
         r.removeFromTop(6);
         auto row2 = r.removeFromTop(26);
-        onToggle.setBounds(row1.removeFromLeft(54));
-        row1.removeFromLeft(4);
+        if (showOn)
+        {
+            onToggle.setBounds(row1.removeFromLeft(54));
+            row1.removeFromLeft(4);
+        }
         pattern.setBounds(row1.removeFromLeft(112));
         row1.removeFromLeft(6);
         rate.setBounds(row1);
@@ -96,6 +102,7 @@ public:
 
 private:
     Arp arp;
+    bool showOn = true;
     juce::ToggleButton onToggle;
     juce::ComboBox pattern, rate, octaves;
     juce::Label patternLabel, rateLabel, octavesLabel, gateLabel;

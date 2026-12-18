@@ -36,7 +36,7 @@ void Core::ensureLaneSets(const Song& s)
 {
     for (int t = 0; t < (int) s.tracks.size() && t < maxTracks; ++t)
         for (int l = 0; l < maxLaneSets; ++l)
-            if (laneHasOwnEngines(s.tracks[(size_t) t], l) && laneSets[t][l].load() == nullptr)
+            if (slotHasEngines(s.tracks[(size_t) t], l) && laneSets[t][l].load() == nullptr)
             {
                 auto set = std::make_unique<LaneSet>();
                 set->synth.prepare(sampleRate.load());
@@ -110,11 +110,11 @@ void Core::applyLaneEffects(const Song& src)
             auto* ls = laneSets[t][l].load();
             if (ls == nullptr)
                 continue;
-            const LaneSettings* cfg = t < (int) src.tracks.size() ? &laneSettingsOf(src.tracks[(size_t) t], l) : nullptr;
+            const SlotCfg cfg = t < (int) src.tracks.size() ? slotCfg(src.tracks[(size_t) t], l) : SlotCfg();
             for (int i = 0; i < maxEffects; ++i)
             {
-                const EffectSlot* slot = cfg != nullptr && cfg->ownFx && i < (int) cfg->effects.size() && cfg->effects[(size_t) i].type != EffectType::vst
-                                             ? &cfg->effects[(size_t) i] : nullptr;
+                const EffectSlot* slot = cfg.ownFx && cfg.effects != nullptr && i < (int) cfg.effects->size() && (*cfg.effects)[(size_t) i].type != EffectType::vst
+                                             ? &(*cfg.effects)[(size_t) i] : nullptr;
                 const EffectType type = slot != nullptr ? slot->type : EffectType::none;
                 if (type != ls->fxType[i])
                 {
@@ -433,11 +433,12 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
     for (int t = 0; t < numTracks; ++t)
     {
         const auto& tr = s->tracks[(size_t) t];
-        if ((tr.laneAuto.empty() && tr.laneSet.empty()) || (Instrument) instrument[t].load() == Instrument::vst)
+        const bool anyClipOver = std::any_of(tr.clips.begin(), tr.clips.end(), [](const Clip& c) { return clipOverrides(c); });
+        if ((tr.laneAuto.empty() && tr.laneSet.empty() && !anyClipOver) || (Instrument) instrument[t].load() == Instrument::vst)
             continue;
         const bool trackArp = tr.arp.on || arp[t].wasOn;   // (the track's arpeggiator would not reach a lane's own engines)
         for (int l = 0; l < maxLaneSets; ++l)
-            if (laneHasOwnEngines(tr, l) && laneSets[t][l].load() != nullptr && (!trackArp || laneSettingsOf(tr, l).ownArp))
+            if (slotHasEngines(tr, l) && laneSets[t][l].load() != nullptr && (!trackArp || slotCfg(tr, l).ownArp))
                 laneMask[t] |= 1u << l;
     }
     if (armedTrack.load() >= 0)
@@ -552,7 +553,7 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 continue;   // nothing left that could still ring
             auto& src = synths[t].params;
             auto& dst = ls->synth.params;
-            const LaneSettings& cfg = t < numTracks ? laneSettingsOf(s->tracks[(size_t) t], l) : laneSettingsOf(Track(), l);
+            const SlotCfg cfg = t < numTracks ? slotCfg(s->tracks[(size_t) t], l) : SlotCfg();
             dst.cutoff = src.cutoff.load(); dst.resonance = src.resonance.load(); dst.volume = src.volume.load(); dst.pan = src.pan.load();
             dst.mute = src.mute.load(); dst.envCustom = src.envCustom.load();
             dst.envA = src.envA.load(); dst.envD = src.envD.load(); dst.envS = src.envS.load(); dst.envR = src.envR.load();
@@ -591,7 +592,7 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             float g0 = 1.0f, g1 = 1.0f;
             if (t < numTracks)
             {
-                const auto& line = laneAutoOf(s->tracks[(size_t) t], l);
+                const auto& line = laneAutoOf(s->tracks[(size_t) t], slotLane(s->tracks[(size_t) t], l));
                 if (!line.empty())
                 {
                     const double sb = 60.0 / s->bpm * sr, a0 = (double) position.load() / sb;
@@ -682,6 +683,9 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                         for (auto& e : fxList)
                             if (e != nullptr)
                                 e->clearTail();
+                // (the own effects of take lanes and of single clips as well)
+                if (fxGuard.isLocked())
+                    eachLaneSet([](LaneSet& ls) { for (auto& e : ls.fx) if (e != nullptr) e->clearTail(); });
             }
         }
         float peak = 0.0f;

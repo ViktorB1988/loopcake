@@ -67,6 +67,12 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::waves:      return env(1.5f, 0.4f, 0.9f, 2.0f + 2.0f * decay);
         case Instrument::steam:      return env(0.005f, 0.25f + 0.8f * decay, 0.0f, 0.1f);
         case Instrument::crackle:    return env(0.01f, 0.1f, 1.0f, 0.3f);
+        case Instrument::reeseBass:  return env(0.01f, 0.2f, 0.85f, 0.15f);
+        case Instrument::fmBass:     return env(0.002f, 0.15f + 0.4f * decay, 0.55f, 0.10f);
+        case Instrument::moogBass:   return env(0.004f, 0.2f + 0.4f * decay, 0.65f, 0.10f);
+        case Instrument::wobbleBass: return env(0.005f, 0.2f, 0.9f, 0.12f);
+        case Instrument::rumbleBass: return env(0.003f, 0.3f + 0.8f * decay, 0.0f, 0.25f);
+        case Instrument::pluckBass:  return env(0.001f, 0.0f, 1.0f, 0.15f);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -123,14 +129,15 @@ void ToneVoice::startNote(int midiNote, float velocity, int pitchWheel)
     if (p != nullptr && p->envCustom.load())   // the track's own envelope replaces the sound's default
         adsr.setParameters({ p->envA.load(), p->envD.load(), p->envS.load(), p->envR.load() });
 
-    if (kind == Instrument::pluck || kind == Instrument::harp)
+    if (kind == Instrument::pluck || kind == Instrument::harp || kind == Instrument::pluckBass)
     {
         const double f = std::max(40.0, baseFreq);
         lineLen = std::clamp((int) std::round(getSampleRate() / f), 2, maxDelay - 1);
         for (int i = 0; i < lineLen; ++i)
             line[(size_t) i] = rng.nextFloat() * 2.0f - 1.0f;   // the noise burst that is the "pick"
         linePos = 0;
-        damp = (kind == Instrument::harp ? 0.990f : 0.980f) + (kind == Instrument::harp ? 0.0095f : 0.0195f) * decay;   // closer to 1 = rings longer
+        damp = kind == Instrument::pluckBass ? 0.992f + 0.0075f * decay                                              // a bass string: long, round
+             : (kind == Instrument::harp ? 0.990f : 0.980f) + (kind == Instrument::harp ? 0.0095f : 0.0195f) * decay;   // closer to 1 = rings longer
     }
     adsr.noteOn();
 }
@@ -181,6 +188,7 @@ float ToneVoice::nextSample(float tone)
         }
         case Instrument::pluck:
         case Instrument::harp:
+        case Instrument::pluckBass:
         {
             const float cur = line[(size_t) linePos];
             const int next = (linePos + 1) % lineLen;
@@ -234,6 +242,61 @@ float ToneVoice::nextSample(float tone)
             const double s = sawOf(ph[0], inc);
             ph[0] = wrap(ph[0] + inc);
             return (float) s;
+        }
+        case Instrument::reeseBass:
+        {
+            // Three saws, detuned against each other and slowly drifting: the classic growling Reese, plus a sub sine.
+            const double drift = 0.003 * std::sin(twoPi * 0.35 * age);
+            static const double det[3] = { 0.9925, 1.0, 1.0075 };
+            double s = 0.0;
+            for (int k = 0; k < 3; ++k)
+            {
+                const double i = inc * (det[k] + (k == 0 ? -drift : k == 2 ? drift : 0.0));
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            const double sub = std::sin(twoPi * ph[3]);
+            ph[3] = wrap(ph[3] + inc * 0.5);
+            return (float) (0.4 * s + 0.6 * sub);
+        }
+        case Instrument::fmBass:
+        {
+            // Two-operator FM: a sine carrier modulated at the same pitch; the modulation dies away with the note, plus a sub.
+            const double idx = (1.2 + 4.0 * tone) * std::exp(-age * (4.0 + 4.0 * (1.0 - decay)));
+            const double s = std::sin(twoPi * ph[0] + idx * std::sin(twoPi * ph[1]));
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc);
+            const double sub = std::sin(twoPi * ph[2]);
+            ph[2] = wrap(ph[2] + inc * 0.5);
+            return (float) (0.7 * s + 0.5 * sub);
+        }
+        case Instrument::moogBass:
+        {
+            // Saw and square, slightly apart, and a sub: fat and round (the ladder-style filter sweep is in renderNextBlock).
+            const double saw = sawOf(ph[0], inc * 1.003);
+            const double sq = sawOf(ph[1], inc) - sawOf(wrap(ph[1] + 0.5), inc);
+            const double sub = std::sin(twoPi * ph[2]);
+            ph[0] = wrap(ph[0] + inc * 1.003);
+            ph[1] = wrap(ph[1] + inc);
+            ph[2] = wrap(ph[2] + inc * 0.5);
+            return (float) (0.45 * saw + 0.4 * sq + 0.6 * sub);
+        }
+        case Instrument::wobbleBass:
+        {
+            const double saw = sawOf(ph[0], inc);
+            const double sq = sawOf(ph[1], inc * 0.5) - sawOf(wrap(ph[1] + 0.5), inc * 0.5);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 0.5);
+            return (float) (0.6 * saw + 0.5 * sq);
+        }
+        case Instrument::rumbleBass:
+        {
+            // A deep sine pushed into saturation: the dark "rumble" under a techno kick.
+            const double s = std::tanh(2.6 * std::sin(twoPi * ph[0]));
+            ph[0] = wrap(ph[0] + inc);
+            const double sub = std::sin(twoPi * ph[1]);
+            ph[1] = wrap(ph[1] + inc * 0.5);
+            return (float) (0.55 * s + 0.4 * sub);
         }
         case Instrument::acidSquare:
         {
@@ -565,10 +628,14 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
                        || kind == Instrument::acidStab || kind == Instrument::raveStab || kind == Instrument::acidPluck
                        || kind == Instrument::tapePad || kind == Instrument::frozen
                        || kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise
-                       || kind == Instrument::wind || kind == Instrument::waves || kind == Instrument::steam || kind == Instrument::crackle;
+                       || kind == Instrument::wind || kind == Instrument::waves || kind == Instrument::steam || kind == Instrument::crackle
+                       || kind == Instrument::reeseBass || kind == Instrument::fmBass || kind == Instrument::moogBass
+                       || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass;
     if (filtered)
     {
-        const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass || kind == Instrument::acidSquare;
+        const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass || kind == Instrument::acidSquare
+                          || kind == Instrument::reeseBass || kind == Instrument::fmBass || kind == Instrument::moogBass
+                          || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass;
         const float base = lowKind ? 120.0f : 300.0f;
         float cutoff = base * std::pow(60.0f, tone);
         float q = 0.7f + 0.5f * tone;
@@ -607,6 +674,26 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
             cutoff *= 0.3f + 4.0f * (float) std::exp(-age * (12.0 + 6.0 * (1.0 - decay)));
             q = 3.0f + 2.0f * tone;
         }
+        else if (kind == Instrument::reeseBass)
+        {
+            cutoff = jlimit(120.0f, 2400.0f, cutoff) * (0.7f + 0.3f * (float) std::sin(twoPi * 0.5 * age));   // slow movement in the growl
+            q = 1.0f + 1.0f * tone;
+        }
+        else if (kind == Instrument::fmBass)
+            cutoff = jlimit(300.0f, 9000.0f, cutoff * 2.0f);
+        else if (kind == Instrument::moogBass)
+        {
+            cutoff *= 0.5f + 2.0f * (float) std::exp(-age * (5.0 + 5.0 * (1.0 - decay)));   // a round sweep on every note
+            q = 1.6f + 1.8f * tone;
+        }
+        else if (kind == Instrument::wobbleBass)
+        {
+            const float lfo = 0.5f + 0.5f * (float) std::sin(twoPi * 2.5 * age - 1.57);   // starts closed, 2.5 wobbles per second
+            cutoff *= 0.12f + 1.1f * lfo;
+            q = 3.0f + 2.5f * tone;
+        }
+        else if (kind == Instrument::rumbleBass)
+            cutoff = jlimit(80.0f, 700.0f, cutoff);
         else if (kind == Instrument::brass)
             cutoff *= 0.25f + 0.75f * (1.0f - (float) std::exp(-age * 9.0));               // opens up after the attack
         else if (kind == Instrument::warmPad)
@@ -645,7 +732,7 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
         float s = nextSample(tone);
         if (filtered)
             s = filter.processSample(s);
-        else if (kind == Instrument::pluck || kind == Instrument::harp)
+        else if (kind == Instrument::pluck || kind == Instrument::harp || kind == Instrument::pluckBass)
         {
             // simple one-pole tone shaping on top of the string
             lastOut += (0.15f + 0.85f * tone) * (s - lastOut);

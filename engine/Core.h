@@ -50,7 +50,7 @@ namespace engine
         ToneEngine tones[maxTracks];   // bass, organ, pluck, strings, bell, lead ...
 
         // A take lane with its own volume line is mixed on its own: it has its own set of engines (created on the control side).
-        static constexpr int maxLaneSets = 16;
+        static constexpr int maxLaneSets = maxSlots;   // 16 lanes + 16 clips with sound settings of their own (see slotCfg)
         struct LaneSet
         {
             SynthEngine synth;
