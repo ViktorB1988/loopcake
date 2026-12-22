@@ -246,3 +246,78 @@ and the TS edits and compares the resulting projects. Golden render still 76/76 
 ## Section markers and repeat section
 
 `Song.markers` (`{beat, name}`, sorted, max 64) is saved in `.dawproj` as optional `"markers": [[beat, "name"]]`. A section runs from a marker to the next one (the last: to the end of the last clip). `SongEdit::repeatSection` / `repeatSection` in `web/model.mjs` (plus add/move/rename/delete marker) are cross-checked against the desktop in `web/test_model.mjs`. The engine ignores markers.
+
+## 13. Status and full parity checklist (updated 2026-12-22)
+
+The plan above was written early. Since then the desktop app gained many features. v1 means full parity (decision 6), so this section is the
+authoritative list of what the web app has to do. "Engine" = already in the shared C++ `engine/` (runs in the worklet after snapshot support is added);
+"Model" = needs TypeScript model / `.dawproj` support (`web/model.mjs`); "UI" = needs canvas / DOM work.
+
+### 13.1 Done on the web side
+- Spike, JUCE-free engine, worklet host + message protocol, flat song snapshot, TS model with undo and `.dawproj` load/save (steps 1-4).
+- Section markers and repeat section (model only, no UI).
+
+### 13.2 Gaps in the foundation (do before the UI work, otherwise the UI is built on a stale model)
+| Feature added on desktop | Engine | Model / file | Snapshot |
+|---|---|---|---|
+| Take lanes with own settings: tone, envelope, pan, effects, ARP, mute, solo, volume line (`laneSet`, `laneAuto`) | done (slots 0..15) | TS model has lanes, lane settings missing | not in snapshot |
+| Per-clip sound overrides `Clip::over` (tone/envelope, pan, ARP, effects), saved as clip `"sound"` | done (slots 16..31, `clipSlot`, `slotCfg`) | missing | missing |
+| Per-lane and per-track volume lines (automation) | done | partly | check |
+| ARP per clip (`arp` flag), note mute (5th note entry) | done | missing | missing |
+| Per-project key (`keyLock`), time signature, per-track voice release, drum pad order | done / model done | check each | check each |
+| Sections (named, collapsible, move, duplicate) besides markers | no engine part | missing | n/a |
+| 14 new wood / brass / wooden-percussion instruments + 6 bass sounds (instrument enum order is part of the file format) | done (`ToneEngine`) | enum and labels missing | enum |
+| `SongEdit::removeRange` (remove bar), clip stretch, combine, keep-only-take, split, paste behind copy, loop clip (`patternLength`) | n/a | port + cross-check against the desktop like the other edits | n/a |
+| Effect tails cleared on stop (60 ms fade) | done | n/a | n/a |
+
+Cross-check tests (`web/test_model.mjs`, `SnapshotDump`) must grow with every item: a fixture with lanes, clip overrides, muted notes, sections, and the new instruments.
+Also: wasm vs desktop golden render within tolerance, and a real-browser MIDI latency measurement (both still open).
+
+### 13.3 Feature list for the UI (steps 5-11)
+**Transport and recording**
+- Play, stop (fast fade), record, loop button (sample-accurate loop, loop recording = one take lane per pass, last pass trimmed to what was played), metronome with accent, count-in, tempo, time signature, quantize on record.
+- Hold Record / R: record without playing the other clips. Step recording (Steps tab). Live loop-take clips while recording.
+- **S while recording:** everything played so far becomes a clip on the recording's take lane, recording continues (held keys carry over); live preview is drawn on that lane. Outside recording S = split at playhead.
+- Silent-play notice ("Nothing to play: ..."), notices for no MIDI input / no track selected / selected track muted, with action buttons.
+- Position line / seek in ruler, follow playhead, loop and highlighted-clips playback rules (a highlighted clip plays alone; highlighting never changes a running loop).
+
+**Tracks and lanes**
+- Up to 16 tracks, reorder by dragging headers, colour per track (or automatic per track), collapse, rename (F2), long press = solo, S / M buttons, resizable header width.
+- Take lanes (add, delete, mute, solo, per-lane sound settings with "follow the track" fallback, per-lane volume line and background waves).
+- Per-track and per-lane volume lines (automation) with a row editor.
+
+**Timeline (step 5)**
+- Clips: move (also between tracks and lanes), trim both edges, split, duplicate, combine, loop clip, rename, mute, copy/cut/paste (multi-clip keeps layout and lanes, paste behind copy, cross-project paste), Ctrl+A select all, marquee selection, shift multi-select, middle-click clip solo, "SND" badge for overrides.
+- Clip context menu: create section, combine, edit notes, mute, ARP, override sound settings, duplicate, split, loop, transpose by octave, **stretch / shrink (x2, x1.5, x0.75, x0.5)**, copy/cut/paste, keep only this take, delete.
+- Ruler: bar.beat numbers, markers, right-click menu with "Add section marker" and **"Remove bar N"** (later material moves left); grid fades when zoomed out; Alt = bar snap; zoom and scroll saved; middle-button panning; ripple option.
+- Sections: create from clips, name, collapse with time squeeze, move, duplicate, delete, repeat.
+
+**Piano roll / Notes view (step 6)**
+- Note edit (draw, move, trim left/right, Ctrl stretch both ways, split, mute), velocity lane, snap, quantize, equal length, even gaps (template gap), close-gap, chord creation (fits key), arpeggiate chords, crescendo, transpose, copy/paste across tracks, other-clips / other-tracks view, multi-clip group editing (gaps shaded and locked), drum pad order, audition.
+- **Alignment guide lines** (dashed) when a moved or resized note lines up with another note's start / end.
+- **- bar / + bar buttons**; clip grows by whole bars on mouse release when rippled notes pass the end.
+- **Beat ruler menu:** right-click a beat number: that beat is highlighted; "Remove beat" (later notes move left, clip shorter) and the four stretch / shrink items; **"Select all from the position line onward"** in the context menu.
+- Steps tab: step grid with unit and zoom, **long press adds a step**, drag paints, velocity and split in the context menu, no overlapping notes.
+
+**Sound (step 8)**
+- Instrument picker with preview and categories (incl. new "Wood and brass" and "Wooden percussion"), tone / decay popup, envelope editor, arpeggiator panel (patterns, On, per track / lane / clip), effects panel (delay, reverb, chorus, distortion, compressor; order arrows; count on the FX button).
+- **Clip sound side panel:** resizable right-edge panel (width saved), four sections (tone + envelope, pan, arpeggiator, effects), each with an "Override" checkbox; inherited values from lane / track shown greyed and read-only.
+- Mixer tab (faders, meters, pan, master), per-track voice release.
+
+**Live input (step 7)**
+- Web MIDI (device picker menu in the status row, hotplug), MIDI learn / profiles, chord mode, key lock, sustain.
+- **Virtual keyboard:** on-screen piano, 25-88 keys (setting), computer keys `awsedftgyhujkolp;`, Z / X octave; clickable "MIDI:" status text.
+
+**Projects and settings (steps 9-10)**
+- Several projects as tabs (rename by double-click, reorder, per-project undo, restore all tabs after reload or crash, backups 1 s after an edit), open / save `.dawproj`, WAV and MIDI export with a busy spinner, autosave, settings (interface size 70-160 % in 5 % steps, track height, colour per track, quantize defaults, saved zoom / scroll / panel sizes), error banners, help and shortcut sheet.
+- Themes (light / dark), "Berry" palette, app icon (piano-roll glow) as PWA icon.
+
+**Desktop only (not ported):** VST3 instruments / effects, ASIO, Launchkey pad LEDs (planned, waits for the device; Web MIDI could do it later).
+
+### 13.4 Recommended order from here
+1. Foundation (13.2): extend the model, file format, snapshot and cross-check tests; port the new `SongEdit` operations.
+2. Step 5 timeline + step 6 piano roll, built on the full model (these two are the biggest blocks).
+3. Steps 7, 8 (input and sound panels), then 9 and 10 (export, persistence, PWA).
+4. Step 11 (Pages workflow, browser matrix, performance pass).
+
+The rough estimate in section 9 (14-20 weeks) predates the features above; add roughly 3-4 weeks for the foundation gaps and the clip / lane override UI.
