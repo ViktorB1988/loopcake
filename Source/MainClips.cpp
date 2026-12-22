@@ -191,29 +191,15 @@ void MainComponent::stretchSelectedClips(double factor)
 {
     if (tracksLocked())
         return;
-    const double bar = song.barBeats();
     bool any = false, blocked = false;
     for (const auto& [t, i] : timeline.allSelected())
     {
         if (!SongEdit::validClip(song, t, i))
             continue;
-        auto& clips = song.tracks[(size_t) t].clips;
-        auto& c = clips[(size_t) i];
-        const double wanted = juce::jmax(bar, std::ceil(c.length * factor / bar - 1.0e-9) * bar);
-        double s = c.start, e = c.start + wanted;
-        clampClipExtent(clips, i, s, e);
-        if (e - s < wanted - 1.0e-9)
-        {
+        if (SongEdit::stretchClip(song, t, i, factor))
+            any = true;
+        else
             blocked = true;   // the next clip is in the way
-            continue;
-        }
-        for (auto& n : c.notes)
-        {
-            n.start *= factor;
-            n.length = juce::jmax(1.0 / 64.0, n.length * factor);
-        }
-        c.length = wanted;
-        any = true;
     }
     if (any)
     {

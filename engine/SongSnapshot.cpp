@@ -3,45 +3,35 @@
 
 namespace engine::snapshot
 {
-    void write(const Song& song, std::vector<double>& out)
-    {
-        out.clear();
-        out.push_back(version);
-        out.push_back(song.bpm);
-        out.push_back((double) song.masterVolume);
-        out.push_back((double) std::min((int) song.tracks.size(), maxTracks));
-        int written = 0;
-        for (const auto& t : song.tracks)
-        {
-            if (written++ >= maxTracks)
-                break;
-            for (double v : { (double) (int) t.instrument, (double) t.cutoff, (double) t.resonance, (double) t.volume, (double) t.pan, t.mute ? 1.0 : 0.0,
-                              t.env.custom ? 1.0 : 0.0, (double) t.env.attack, (double) t.env.decay, (double) t.env.sustain, (double) t.env.release,
-                              t.arp.on ? 1.0 : 0.0, (double) t.arp.pattern, (double) t.arp.rate, (double) t.arp.octaves, (double) t.arp.gate })
-                out.push_back(v);
-
-            out.push_back((double) t.effects.size());
-            for (const auto& e : t.effects)
-                for (double v : { (double) (int) e.type, e.bypass ? 1.0 : 0.0, (double) e.p[0], (double) e.p[1], (double) e.p[2] })
-                    out.push_back(v);
-
-            out.push_back((double) t.volumeAuto.size());
-            for (const auto& p : t.volumeAuto) { out.push_back(p.beat); out.push_back((double) p.value); }
-
-            out.push_back((double) t.clips.size());
-            for (const auto& c : t.clips)
-            {
-                out.push_back(c.start); out.push_back(c.length); out.push_back(c.patternLength); out.push_back((double) c.notes.size());
-                for (const auto& n : c.notes)
-                {
-                    out.push_back(n.start); out.push_back(n.length); out.push_back((double) n.pitch); out.push_back((double) n.velocity);
-                }
-            }
-        }
-    }
-
     namespace
     {
+        constexpr std::size_t laneBlockMin = 19;   // values of a lane block without its effects
+
+        void pushEffects(const std::vector<EffectSlot>& effects, std::vector<double>& out)
+        {
+            out.push_back((double) effects.size());
+            for (const auto& e : effects)
+                for (double v : { (double) (int) e.type, e.bypass ? 1.0 : 0.0, (double) e.p[0], (double) e.p[1], (double) e.p[2] })
+                    out.push_back(v);
+        }
+
+        void pushLane(const LaneSettings& ls, std::vector<double>& out)
+        {
+            for (double v : { ls.muted ? 1.0 : 0.0, ls.ownSound ? 1.0 : 0.0, (double) ls.cutoff, (double) ls.resonance,
+                              ls.env.custom ? 1.0 : 0.0, (double) ls.env.attack, (double) ls.env.decay, (double) ls.env.sustain, (double) ls.env.release,
+                              ls.ownPan ? 1.0 : 0.0, (double) ls.pan,
+                              ls.ownArp ? 1.0 : 0.0, ls.arp.on ? 1.0 : 0.0, (double) ls.arp.pattern, (double) ls.arp.rate, (double) ls.arp.octaves, (double) ls.arp.gate,
+                              ls.ownFx ? 1.0 : 0.0 })
+                out.push_back(v);
+            pushEffects(ls.effects, out);
+        }
+
+        void pushLine(const std::vector<AutoPoint>& line, std::vector<double>& out)
+        {
+            out.push_back((double) line.size());
+            for (const auto& p : line) { out.push_back(p.beat); out.push_back((double) p.value); }
+        }
+
         struct Reader
         {
             const double* d; std::size_t n, i = 0; bool ok = true;
@@ -56,6 +46,99 @@ namespace engine::snapshot
             }
             int index(int lo, int hi) { const double v = next(); return std::clamp((int) v, lo, hi); }
         };
+
+        void readEffects(Reader& r, std::vector<EffectSlot>& effects, bool capped)
+        {
+            const int ne = r.count(5);
+            for (int k = 0; k < ne && r.ok; ++k)
+            {
+                EffectSlot e;
+                e.type = (EffectType) r.index(0, (int) EffectType::vst);
+                e.bypass = r.next() != 0.0;
+                for (float& p : e.p) p = (float) r.next();
+                if (!capped || (int) effects.size() < maxEffects)
+                    effects.push_back(e);
+            }
+        }
+
+        void readLane(Reader& r, LaneSettings& ls)
+        {
+            ls.muted = r.next() != 0.0;
+            ls.ownSound = r.next() != 0.0;
+            ls.cutoff = (float) r.next(); ls.resonance = (float) r.next();
+            ls.env.custom = r.next() != 0.0;
+            ls.env.attack = (float) r.next(); ls.env.decay = (float) r.next(); ls.env.sustain = (float) r.next(); ls.env.release = (float) r.next();
+            ls.ownPan = r.next() != 0.0;
+            ls.pan = (float) r.next();
+            ls.ownArp = r.next() != 0.0;
+            ls.arp.on = r.next() != 0.0;
+            ls.arp.pattern = r.index(0, arpNumPatterns - 1);
+            ls.arp.rate = r.index(0, arpNumRates - 1);
+            ls.arp.octaves = r.index(1, 3);
+            ls.arp.gate = (float) r.next();
+            ls.ownFx = r.next() != 0.0;
+            readEffects(r, ls.effects, true);
+        }
+
+        void readLine(Reader& r, std::vector<AutoPoint>& line)
+        {
+            const int n = r.count(2);
+            for (int k = 0; k < n && r.ok; ++k)
+            {
+                AutoPoint p;
+                p.beat = r.next(); p.value = (float) r.next();
+                line.push_back(p);
+            }
+        }
+    }
+
+    void write(const Song& song, std::vector<double>& out)
+    {
+        out.clear();
+        out.push_back(version);
+        out.push_back(song.bpm);
+        out.push_back((double) song.masterVolume);
+        out.push_back((double) song.timeSigNum);
+        out.push_back((double) song.timeSigDen);
+        out.push_back((double) std::min((int) song.tracks.size(), maxTracks));
+        int written = 0;
+        for (const auto& t : song.tracks)
+        {
+            if (written++ >= maxTracks)
+                break;
+            for (double v : { (double) (int) t.instrument, (double) t.cutoff, (double) t.resonance, (double) t.volume, (double) t.pan, t.mute ? 1.0 : 0.0,
+                              t.env.custom ? 1.0 : 0.0, (double) t.env.attack, (double) t.env.decay, (double) t.env.sustain, (double) t.env.release,
+                              t.arp.on ? 1.0 : 0.0, (double) t.arp.pattern, (double) t.arp.rate, (double) t.arp.octaves, (double) t.arp.gate })
+                out.push_back(v);
+
+            pushEffects(t.effects, out);
+            pushLine(t.volumeAuto, out);
+
+            const int nl = std::min((int) t.laneSet.size(), laneSlots);
+            out.push_back((double) nl);
+            for (int l = 0; l < nl; ++l)
+                pushLane(t.laneSet[(size_t) l], out);
+            const int na = std::min((int) t.laneAuto.size(), laneSlots);
+            out.push_back((double) na);
+            for (int l = 0; l < na; ++l)
+                pushLine(t.laneAuto[(size_t) l], out);
+
+            out.push_back((double) t.clips.size());
+            for (const auto& c : t.clips)
+            {
+                out.push_back(c.start); out.push_back(c.length); out.push_back(c.patternLength);
+                out.push_back((double) c.lane); out.push_back(c.muted ? 1.0 : 0.0); out.push_back(c.arp ? 1.0 : 0.0);
+                LaneSettings over = c.over;
+                over.muted = false;
+                pushLane(over, out);
+                out.push_back((double) c.notes.size());
+                for (const auto& n : c.notes)
+                {
+                    out.push_back(n.start); out.push_back(n.length); out.push_back((double) n.pitch); out.push_back((double) n.velocity);
+                    out.push_back(n.muted ? 1.0 : 0.0);
+                }
+            }
+        }
     }
 
     bool read(const double* data, std::size_t count, Song& song)
@@ -68,7 +151,9 @@ namespace engine::snapshot
         s.bpm = r.next();
         if (!(s.bpm > 0.0)) s.bpm = 120.0;
         s.masterVolume = (float) r.next();
-        const int numTracks = r.count(19);   // an empty track still takes 19 values
+        s.timeSigNum = r.index(1, 16);
+        s.timeSigDen = r.index(1, 16);
+        const int numTracks = r.count(21);   // an empty track still takes 21 values
         if (!r.ok || numTracks > maxTracks)
             return false;
 
@@ -76,7 +161,7 @@ namespace engine::snapshot
         for (int ti = 0; ti < numTracks && r.ok; ++ti)
         {
             Track t;
-            t.instrument = (Instrument) r.index(0, (int) Instrument::crackle);
+            t.instrument = (Instrument) r.index(0, (int) lastInstrument);
             t.cutoff = (float) r.next(); t.resonance = (float) r.next(); t.volume = (float) r.next(); t.pan = (float) r.next();
             t.mute = r.next() != 0.0;
             t.env.custom = r.next() != 0.0;
@@ -87,35 +172,41 @@ namespace engine::snapshot
             t.arp.octaves = r.index(1, 3);
             t.arp.gate = (float) r.next();
 
-            const int ne = r.count(5);
-            for (int k = 0; k < ne && r.ok; ++k)
-            {
-                EffectSlot e;
-                e.type = (EffectType) r.index(0, (int) EffectType::vst);
-                e.bypass = r.next() != 0.0;
-                for (float& p : e.p) p = (float) r.next();
-                t.effects.push_back(e);
-            }
+            readEffects(r, t.effects, false);
+            readLine(r, t.volumeAuto);
 
-            const int na = r.count(2);
+            const int nl = r.count(laneBlockMin);
+            if (nl > laneSlots) r.ok = false;
+            for (int k = 0; k < nl && r.ok; ++k)
+            {
+                t.laneSet.emplace_back();
+                readLane(r, t.laneSet.back());
+            }
+            const int na = r.count(1);
+            if (na > laneSlots) r.ok = false;
             for (int k = 0; k < na && r.ok; ++k)
             {
-                AutoPoint p;
-                p.beat = r.next(); p.value = (float) r.next();
-                t.volumeAuto.push_back(p);
+                t.laneAuto.emplace_back();
+                readLine(r, t.laneAuto.back());
             }
 
-            const int nc = r.count(4);
+            const int nc = r.count(laneBlockMin + 7);
             for (int k = 0; k < nc && r.ok; ++k)
             {
                 Clip c;
                 c.start = r.next(); c.length = r.next(); c.patternLength = r.next();
-                const int nn = r.count(4);
+                c.lane = r.index(0, 64);
+                c.muted = r.next() != 0.0;
+                c.arp = r.next() != 0.0;
+                readLane(r, c.over);
+                c.over.muted = false;
+                const int nn = r.count(5);
                 c.notes.reserve((size_t) nn);
                 for (int m = 0; m < nn && r.ok; ++m)
                 {
                     Note n;
                     n.start = r.next(); n.length = r.next(); n.pitch = r.index(0, 127); n.velocity = (float) r.next();
+                    n.muted = r.next() != 0.0;
                     c.notes.push_back(n);
                 }
                 t.clips.push_back(std::move(c));

@@ -588,13 +588,29 @@ int main()
         EffectSlot fx; fx.type = EffectType::chorus; fx.p[1] = 0.25f; s.tracks[2].effects.push_back(fx);
         Clip c; c.start = 4; c.length = 8; c.patternLength = 2;
         Note n; n.start = 0.5; n.length = 0.25; n.pitch = 61; n.velocity = 0.6f; c.notes.push_back(n); c.notes.push_back(n);
+        c.lane = 1; c.muted = true; c.arp = true; c.notes[1].muted = true;
+        c.over.ownPan = true; c.over.pan = 0.3f; c.over.ownFx = true; c.over.effects.push_back(fx);
         s.tracks[0].clips.push_back(c);
+        s.tracks[0].laneSet.resize(2);
+        s.tracks[0].laneSet[1].muted = true; s.tracks[0].laneSet[1].ownSound = true; s.tracks[0].laneSet[1].cutoff = 0.2f;
+        s.tracks[0].laneSet[1].ownArp = true; s.tracks[0].laneSet[1].arp.on = true; s.tracks[0].laneSet[1].arp.pattern = 3;
+        s.tracks[0].laneSet[1].ownFx = true; s.tracks[0].laneSet[1].effects.push_back(fx);
+        s.tracks[0].laneAuto.resize(2); s.tracks[0].laneAuto[1] = { { 0.0, 0.5f }, { 4.0, 1.0f } };
+        s.tracks[2].instrument = Instrument::claves; s.timeSigNum = 6; s.timeSigDen = 8;
         std::vector<double> a, b;
         engine::snapshot::write(s, a);
         Song back;
         CHECK(engine::snapshot::read(a.data(), a.size(), back));
         engine::snapshot::write(back, b);
         CHECK(a == b && back.tracks.size() == 3 && back.tracks[0].clips[0].notes.size() == 2 && back.tracks[1].instrument == Instrument::acidBass);
+        CHECK(back.tracks[2].instrument == Instrument::claves && back.timeSigNum == 6 && back.timeSigDen == 8);
+        {
+            const auto& bc = back.tracks[0].clips[0];
+            CHECK(bc.lane == 1 && bc.muted && bc.arp && bc.notes[1].muted && !bc.notes[0].muted && bc.over.ownPan && bc.over.pan == 0.3f && bc.over.ownFx && bc.over.effects.size() == 1);
+            const auto& bl = back.tracks[0].laneSet;
+            CHECK(bl.size() == 2 && bl[1].muted && bl[1].ownSound && bl[1].cutoff == 0.2f && bl[1].ownArp && bl[1].arp.pattern == 3 && bl[1].ownFx && bl[1].effects.size() == 1);
+            CHECK(back.tracks[0].laneAuto.size() == 2 && back.tracks[0].laneAuto[1].size() == 2 && back.tracks[0].laneAuto[1][1].value == 1.0f);
+        }
         Song emptySong, emptyBack; std::vector<double> e1, e2;   // a default song: one empty track
         engine::snapshot::write(emptySong, e1);
         CHECK(engine::snapshot::read(e1.data(), e1.size(), emptyBack) && emptyBack.tracks.size() == 1);
@@ -602,10 +618,28 @@ int main()
         CHECK(e1 == e2);
         Song untouched; untouched.bpm = 77.0;
         CHECK(!engine::snapshot::read(a.data(), a.size() - 1, untouched) && untouched.bpm == 77.0);   // truncated
-        auto bad = a; bad[0] = 2.0;
-        CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // unknown version
-        bad = a; bad[3] = 1.0e9;
+        auto bad = a; bad[0] = 1.0;
+        CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // unknown (old) version
+        bad = a; bad[5] = 1.0e9;
         CHECK(!engine::snapshot::read(bad.data(), bad.size(), untouched));   // absurd track count
+    }
+    {   // split keeps the clip's settings; stretch scales notes and clip
+        Song s = twoTracks();
+        Clip c = mk(0, 8);
+        c.name = "Intro"; c.arp = true; c.muted = true; c.over.ownPan = true; c.over.pan = 0.4f;
+        c.notes.push_back(note(1, 1, 60)); c.notes[0].muted = true;
+        s.tracks[0].clips = { c };
+        CHECK(SongEdit::splitClip(s, 0, 0, 4.0));
+        const auto& L = s.tracks[0].clips[0]; const auto& R = s.tracks[0].clips[1];
+        CHECK(L.name == "Intro" && R.name.empty() && L.arp && R.arp && L.muted && R.muted && L.over.ownPan && R.over.ownPan && R.over.pan == 0.4f);
+        CHECK(L.notes.size() == 1 && L.notes[0].muted);
+        Song t = twoTracks();
+        t.tracks[0].clips = { mk(0, 4), mk(12, 4) };
+        t.tracks[0].clips[0].notes.push_back(note(1, 0.5, 60));
+        CHECK(SongEdit::stretchClip(t, 0, 0, 2.0) && t.tracks[0].clips[0].length == 8.0 && t.tracks[0].clips[0].notes[0].start == 2.0 && t.tracks[0].clips[0].notes[0].length == 1.0);
+        CHECK(!SongEdit::stretchClip(t, 0, 0, 3.0));   // would run into the clip at 12
+        CHECK(SongEdit::stretchClip(t, 0, 0, 0.5) && t.tracks[0].clips[0].length == 4.0);
+        CHECK(SongEdit::stretchClip(t, 0, 0, 0.25) && t.tracks[0].clips[0].length == 4.0);   // never below one bar
     }
     {   // section markers and repeat section
         Song s = twoTracks();

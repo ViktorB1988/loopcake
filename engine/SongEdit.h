@@ -240,8 +240,10 @@ namespace SongEdit
         if (cut <= 0.0 || cut >= original.length)
             return {};   // not inside the clip
 
-        Clip left, right;
-        left.lane = right.lane = original.lane;
+        Clip left = original, right = original;   // both halves keep the clip's settings (muted, ARP, own sound, lane); the title stays on the left
+        left.notes.clear();
+        right.notes.clear();
+        right.name.clear();
         left.start = original.start;
         left.length = cut;
         right.start = original.start + cut;
@@ -269,6 +271,29 @@ namespace SongEdit
         clips[(size_t) i] = std::move(left);
         clips.push_back(std::move(right));
         return { true, t, i };
+    }
+
+    // Scales a clip in time by `factor` (> 1 slower, < 1 faster): note starts and lengths are scaled and the clip gets that much longer
+    // or shorter, rounded up to whole bars (at least one). Refuses (false) when the next clip on the lane is in the way.
+    inline bool stretchClip(Song& s, int t, int i, double factor)
+    {
+        if (!validClip(s, t, i) || !(factor > 0.0))
+            return false;
+        auto& clips = s.tracks[(size_t) t].clips;
+        auto& c = clips[(size_t) i];
+        const double bar = s.barBeats();
+        const double wanted = std::max(bar, std::ceil(c.length * factor / bar - 1.0e-9) * bar);
+        double a = c.start, b = c.start + wanted;
+        clampClipExtent(clips, i, a, b);
+        if (b - a < wanted - 1.0e-9)
+            return false;
+        for (auto& n : c.notes)
+        {
+            n.start *= factor;
+            n.length = std::max(1.0 / 64.0, n.length * factor);
+        }
+        c.length = wanted;
+        return true;
     }
 
     // True when the clips can be combined: at least two, all on the same track.

@@ -1,7 +1,12 @@
 {
   "version": 2,
   "bpm": 97.5,
+  "timeSig": [
+    3,
+    4
+  ],
   "master": 0.850000023841858,
+  "keyLock": 14,
   "tracks": [
     {
       "name": "Track 1",
@@ -11,6 +16,7 @@
       "volume": 0.5,
       "pan": -0.699999988079071,
       "mute": false,
+      "lanes": 4,
       "env": {
         "a": 0.019999999552965,
         "d": 0.300000011920929,
@@ -24,11 +30,58 @@
         "octaves": 1,
         "gate": 0.300000011920929
       },
+      "laneAuto": [
+        [],
+        [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            6.0,
+            0.25
+          ]
+        ]
+      ],
+      "laneSet": [
+        {
+        },
+        {
+          "muted": true,
+          "cutoff": 0.300000011920929,
+          "resonance": 0.400000005960464,
+          "a": 0.050000000745058,
+          "d": 0.400000005960464,
+          "s": 0.5,
+          "r": 1.5,
+          "pan": -0.600000023841858,
+          "arp": {
+            "on": true,
+            "pattern": 2,
+            "rate": 1,
+            "octaves": 2,
+            "gate": 0.400000005960464
+          },
+          "effects": [
+            {
+              "type": "delay",
+              "bypass": false,
+              "p": [
+                0.200000002980232,
+                0.300000011920929,
+                0.400000005960464
+              ]
+            }
+          ]
+        }
+      ],
       "effects": [],
       "clips": [
         {
           "start": 0.0,
           "length": 4.0,
+          "name": "Intro",
+          "arp": true,
           "notes": [
             [
               0.0,
@@ -40,7 +93,8 @@
               0.25,
               0.375,
               43,
-              0.400000005960464
+              0.400000005960464,
+              1
             ],
             [
               0.5,
@@ -65,6 +119,7 @@
         {
           "start": 8.0,
           "length": 5.0,
+          "lane": 1,
           "notes": [
             [
               0.0,
@@ -102,6 +157,30 @@
           "start": 16.0,
           "length": 6.0,
           "loop": 2.0,
+          "muted": true,
+          "sound": {
+            "cutoff": 0.899999976158142,
+            "resonance": 0.200000002980232,
+            "pan": 0.5,
+            "arp": {
+              "on": true,
+              "pattern": 4,
+              "rate": 3,
+              "octaves": 3,
+              "gate": 0.899999976158142
+            },
+            "effects": [
+              {
+                "type": "reverb",
+                "bypass": false,
+                "p": [
+                  0.699999988079071,
+                  0.200000002980232,
+                  0.100000001490116
+                ]
+              }
+            ]
+          },
           "notes": [
             [
               0.0,
@@ -145,6 +224,24 @@
       "volume": 0.550000011920929,
       "pan": -0.5,
       "mute": false,
+      "drumOrder": [
+        1,
+        0,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15,
+        14
+      ],
       "arp": {
         "on": false,
         "pattern": 1,
@@ -499,6 +596,9 @@
         {
           "start": 3.0,
           "length": 4.0,
+          "sound": {
+            "pan": -0.25
+          },
           "notes": [
             [
               0.0,
@@ -609,7 +709,7 @@
     },
     {
       "name": "Track 5",
-      "instrument": "acid bass",
+      "instrument": "reese bass",
       "cutoff": 0.5,
       "resonance": 0.200000002980232,
       "volume": 0.699999988079071,
@@ -780,7 +880,7 @@
     },
     {
       "name": "Track 6",
-      "instrument": "choir pad",
+      "instrument": "xylophone",
       "cutoff": 0.600000023841858,
       "resonance": 0.25,
       "volume": 0.75,
@@ -908,7 +1008,7 @@
     },
     {
       "name": "Track 7",
-      "instrument": "music box",
+      "instrument": "clarinet",
       "cutoff": 0.700000047683716,
       "resonance": 0.300000011920929,
       "volume": 0.800000011920929,
@@ -1052,7 +1152,7 @@
     },
     {
       "name": "Track 8",
-      "instrument": "crackle",
+      "instrument": "claves",
       "cutoff": 0.800000011920929,
       "resonance": 0.349999994039536,
       "volume": 0.850000023841858,
@@ -1197,5 +1297,33 @@
         }
       ]
     }
+  ],
+  "markers": [
+    [
+      0.0,
+      "Start"
+    ],
+    [
+      16.0,
+      "Drop"
+    ]
+  ],
+  "sections": [
+    [
+      "A",
+      0.0,
+      12.0,
+      0,
+      2,
+      false
+    ],
+    [
+      "B",
+      16.0,
+      28.0,
+      1,
+      1,
+      true
+    ]
   ]
 }

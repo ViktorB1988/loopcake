@@ -54,8 +54,7 @@ int main()
     const int bs = 441;   // odd-ish block size so events land mid-block
 
     // Scenario 1: every instrument, a short melody, metronome off.
-    const int lastInstrument = (int) Instrument::crackle;
-    for (int inst = 0; inst <= lastInstrument; ++inst)
+    for (int inst = 0; inst <= (int) ::lastInstrument; ++inst)
     {
         if (inst == (int) Instrument::vst) continue;
         Sequencer seq; seq.prepareToPlay(bs, sr);

@@ -4,3 +4,4 @@ build/
 build_tests/
 web/spike/engine.wasm
 web/host/engine.wasm
+web/spike/render.wasm

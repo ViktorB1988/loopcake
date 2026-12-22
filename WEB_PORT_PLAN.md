@@ -256,8 +256,15 @@ authoritative list of what the web app has to do. "Engine" = already in the shar
 ### 13.1 Done on the web side
 - Spike, JUCE-free engine, worklet host + message protocol, flat song snapshot, TS model with undo and `.dawproj` load/save (steps 1-4).
 - Section markers and repeat section (model only, no UI).
+- **Foundation brought up to date (2026-12-22):** the model, file format, snapshot and edits now cover everything in 13.2 (see the table; all rows are done),
+  cross-checked against the desktop (`node web/test_model.mjs`: load/save of `all_features.dawproj`, which now uses lanes, clip settings, muted notes,
+  sections, 3/4 time, key and the new instruments, plus 17 edit sequences through the desktop `SongEdit` and the TS edits; `node web/test_snapshot.mjs`:
+  desktop dump == TS snapshot bit for bit == wasm round trip). Snapshot format is **version 2** (lanes, clip settings, ARP per clip, muted notes, time signature).
+- **wasm render check done:** `node web/test_wasm_render.mjs` renders 83 scenarios (every instrument, every effect, every arp pattern, multi-track, lanes with
+  own sound / ARP / effects / volume line, clip settings, muted notes) natively and in wasm: worst max |diff| 5.5e-7, worst relative RMS 4.7e-8.
+- **Browser timing measured** (`web/host/latency.html`, Chromium in the Claude desktop app): see 13.5.
 
-### 13.2 Gaps in the foundation (do before the UI work, otherwise the UI is built on a stale model)
+### 13.2 Gaps in the foundation (all done on 2026-12-22, see 13.1)
 | Feature added on desktop | Engine | Model / file | Snapshot |
 |---|---|---|---|
 | Take lanes with own settings: tone, envelope, pan, effects, ARP, mute, solo, volume line (`laneSet`, `laneAuto`) | done (slots 0..15) | TS model has lanes, lane settings missing | not in snapshot |
@@ -271,7 +278,7 @@ authoritative list of what the web app has to do. "Engine" = already in the shar
 | Effect tails cleared on stop (60 ms fade) | done | n/a | n/a |
 
 Cross-check tests (`web/test_model.mjs`, `SnapshotDump`) must grow with every item: a fixture with lanes, clip overrides, muted notes, sections, and the new instruments.
-Also: wasm vs desktop golden render within tolerance, and a real-browser MIDI latency measurement (both still open).
+Also done: wasm vs native render within tolerance, and a real-browser timing measurement (13.5). Still open: a measurement with a real MIDI keyboard in Chrome and Firefox.
 
 ### 13.3 Feature list for the UI (steps 5-11)
 **Transport and recording**
@@ -315,9 +322,25 @@ Also: wasm vs desktop golden render within tolerance, and a real-browser MIDI la
 **Desktop only (not ported):** VST3 instruments / effects, ASIO, Launchkey pad LEDs (planned, waits for the device; Web MIDI could do it later).
 
 ### 13.4 Recommended order from here
-1. Foundation (13.2): extend the model, file format, snapshot and cross-check tests; port the new `SongEdit` operations.
+1. ~~Foundation (13.2)~~ done.
 2. Step 5 timeline + step 6 piano roll, built on the full model (these two are the biggest blocks).
 3. Steps 7, 8 (input and sound panels), then 9 and 10 (export, persistence, PWA).
 4. Step 11 (Pages workflow, browser matrix, performance pass).
 
 The rough estimate in section 9 (14-20 weeks) predates the features above; add roughly 3-4 weeks for the foundation gaps and the clip / lane override UI.
+
+### 13.5 Findings from the foundation work and the browser measurement
+- **Bugs found and fixed on the way:** the engine snapshot clamped instrument indices at `crackle`, so the 20 newest instruments would have played as crackle in the
+  browser (now `lastInstrument`); the TS `tidyTakes` closed empty lanes while the desktop keeps them; the TS model dropped lane numbers, clip names, mutes and
+  everything else listed in 13.2 on a load/save round trip; the desktop `splitClip` lost a clip's name, mute, ARP and own sound settings (both halves now keep
+  them, the title stays on the left); the golden render baseline was stale (engine features since 2026-12-13 changed the output on purpose) and is regenerated
+  and now covers all instruments.
+- **Engine cost in the browser:** 8 tracks (fixture with effects, arp, lanes) plus metronome: mean 212 us per 128-sample block at 48 kHz = 8 % of the 2.67 ms
+  budget, worst 50-block batch 11 %. Plenty of headroom (the plan's target was below 50 %); heavy ambient songs still need a profile once the UI exists.
+- **Live note timing:** the audio device here reports an output latency of about 32 ms plus a 10 ms base latency. `EngineClient.midi()` converts the event time with
+  `getOutputTimestamp().contextTime`, which is the *heard* clock, while the worklet renders on `currentTime`, which is ahead of it by the output latency. Result:
+  every live note is "late" for the queue and plays at the start of the next block (so the 8 ms queue latency has no effect and notes carry up to one block of
+  jitter, about 2.7 ms), and **recorded notes land about one output latency (about 30-40 ms) too late** relative to the playback the player hears.
+  Recommended fix for step 7: record a note at the position of the heard clock (the engine stamps late events with their negative sample offset instead of 0 for
+  recording only), keep playing them at the next block; offer the measured `outputLatency` as the default recording offset with a manual override / tap test.
+  Estimated key-to-speaker latency in this setup: roughly 3-6 ms (event to next block) + 32 ms device = under 40 ms, before USB MIDI and OS input.

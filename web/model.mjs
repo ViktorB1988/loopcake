@@ -3,12 +3,17 @@
 // All times are in beats. Floats that are C++ `float` there are rounded with Math.fround so values match bit for bit.
 //
 // A song is plain data (JSON-like), safe to structuredClone:
-//   { bpm, master, tracks: [ track ] }
+//   { bpm, master, timeSigNum, timeSigDen, keyLock, tracks: [ track ], markers: [ { beat, name } ],
+//     sections: [ { name, start, end, firstTrack, lastTrack, collapsed } ] }
 //   track = { name, instrument (index into INSTRUMENTS), vstId, vstName, vstState, cutoff, resonance, volume, pan, mute,
 //             effects: [ { type (index into EFFECTS), bypass, p: [3], vstId, vstName, vstState } ],
-//             clips: [ { start, length, loop (pattern length, 0 = no loop), lane, notes: [ { start, length, pitch, velocity } ] } ],
-//             volumeAuto: [ { beat, value } ], arp: { on, pattern, rate, octaves, gate }, collapsed, colour,
-//             env: { custom, attack, decay, sustain, release }, envStash: [ { instrument, env } ] }
+//             clips: [ { start, length, loop (pattern length, 0 = no loop), lane, name, muted, arp, over (a lane block, see newLane),
+//                        notes: [ { start, length, pitch, velocity, muted } ] } ],
+//             volumeAuto: [ { beat, value } ], arp: { on, pattern, rate, octaves, gate }, collapsed, colour, autoSlot,
+//             env: { custom, attack, decay, sustain, release }, envStash: [ { instrument, env } ],
+//             laneSet: [ lane block ] (own sound / pan / ARP / effects per take lane, index = lane), laneAuto: [ [ { beat, value } ] ]
+//             (a volume line per lane), minLanes (lanes added by hand), drumOrder ([] or a permutation of 0..15) }
+//   lane block = { muted, ownSound, cutoff, resonance, env, ownPan, pan, ownArp, arp, ownFx, effects }
 // Edits take a song and return a NEW song (or null when nothing was done); the old one stays untouched (that is the undo).
 
 export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', 'pluck', 'strings', 'bell', 'lead',
@@ -16,12 +21,15 @@ export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', '
   'drone', 'glass pad', 'choir pad', 'shimmer', 'dark pad', 'air pad', 'bowed pad', 'crystal',
   'acid square', 'acid lead', 'squelch', 'acid stab', 'rave stab', 'acid pluck',
   'aurora', 'tape pad', 'cathedral', 'frozen', 'nebula', 'music box',
-  'white noise', 'pink noise', 'brown noise', 'wind', 'waves', 'steam', 'crackle'];
+  'white noise', 'pink noise', 'brown noise', 'wind', 'waves', 'steam', 'crackle',
+  'reese bass', 'fm bass', 'moog bass', 'wobble bass', 'rumble bass', 'pluck bass',
+  'clarinet', 'oboe', 'bassoon', 'saxophone', 'trumpet', 'trombone', 'french horn', 'recorder', 'pan flute',
+  'xylophone', 'wood block', 'temple block', 'log drum', 'claves'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
 export const INSTRUMENT_VST = 3;
 export const EFFECTS = ['none', 'delay', 'reverb', 'chorus', 'distortion', 'compressor', 'plugin'];   // EffectType order; the file says "plugin" for a VST
 export const EFFECT_VST = 6;
 export const MAX_TRACKS = 16, MAX_EFFECTS = 4;
-export const ARP_PATTERNS = 10, ARP_RATES = 11;
+export const ARP_PATTERNS = 10, ARP_RATES = 11, MAX_LANES = 16, MAX_SECTIONS = 64;
 
 const f = Math.fround;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -32,13 +40,22 @@ const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 // ---- construction -----------------------------------------------------------------------------------------------
 
 export const newEnv = () => ({ custom: false, attack: f(0.01), decay: f(0.2), sustain: f(0.7), release: f(0.3) });
+export const newArp = () => ({ on: false, pattern: 0, rate: 2, octaves: 1, gate: f(0.6) });
+// Sound settings of a take lane or of a single clip; whatever is not "own" follows the track (or the lane).
+export const newLane = () => ({ muted: false, ownSound: false, cutoff: f(0.65), resonance: f(0.1), env: newEnv(), ownPan: false, pan: 0,
+  ownArp: false, arp: newArp(), ownFx: false, effects: [] });
+export const laneAny = (l) => l.ownSound || l.ownPan || l.ownFx || l.ownArp;
+export const clipOverrides = (c) => !!c.over && laneAny(c.over);
+export const newNote = (start, length, pitch = 60, velocity = f(0.8)) => ({ start, length, pitch, velocity, muted: false });
+export const newClip = (start = 0, length = 4) => ({ start, length, loop: 0, lane: 0, name: '', muted: false, arp: false, over: newLane(), notes: [] });
 export const newTrack = (name = 'Track 1') => ({
   name, instrument: 0, vstId: '', vstName: '', vstState: '', cutoff: f(0.65), resonance: f(0.1), volume: f(0.8), pan: 0, mute: false,
-  effects: [], clips: [], volumeAuto: [], arp: { on: false, pattern: 0, rate: 2, octaves: 1, gate: f(0.6) },
-  collapsed: false, colour: -1, env: newEnv(), envStash: [],
+  effects: [], clips: [], volumeAuto: [], laneSet: [], laneAuto: [], arp: newArp(),
+  collapsed: false, colour: -1, autoSlot: -1, minLanes: 1, drumOrder: [], env: newEnv(), envStash: [],
 });
 export const MAX_MARKERS = 64;
-export const newSong = () => ({ bpm: 120, master: 1, tracks: [newTrack()], markers: [] });
+export const newSong = () => ({ bpm: 120, master: 1, timeSigNum: 4, timeSigDen: 4, keyLock: 0, tracks: [newTrack()], markers: [], sections: [] });
+export const barBeats = (song) => song.timeSigNum * 4 / song.timeSigDen;
 
 // ---- clips and lanes (Song.h) -----------------------------------------------------------------------------------
 
@@ -107,7 +124,8 @@ export function bakeLoop(c) {
 
 export const clipsOverlap = (a, b) => a.start < b.start + b.length - EPS && b.start < a.start + a.length - EPS;
 
-// Keeps the lanes consistent: clips on one lane never overlap; empty lanes are closed up (in place).
+// Keeps the lanes consistent: clips on one lane never overlap (a clip that would is moved to the next lane that is free, in place).
+// Lanes without any clip stay (empty lanes the user can fill or delete).
 export function tidyTakes(track) {
   const clips = track.clips;
   const order = clips.map((_, i) => i);
@@ -122,13 +140,16 @@ export function tidyTakes(track) {
     placed[lane].push(i);
     clips[i].lane = lane;
   }
-  const remap = new Array(placed.length).fill(0);
-  let next = 0;
-  placed.forEach((l, k) => { if (l.length) remap[k] = next++; });
-  for (const c of clips) c.lane = remap[c.lane];
 }
 
-export const laneCountOf = (track) => track.clips.reduce((n, c) => Math.max(n, c.lane + 1), 1);
+export const laneCountOf = (track) => track.clips.reduce((n, c) => Math.max(n, c.lane + 1), Math.max(1, track.minLanes || 1));
+
+// The lane a new take goes to: the first lane without clips (e.g. one added by hand), else a new one below.
+export function newTakeLane(track) {
+  const n = laneCountOf(track);
+  for (let l = 0; l < n; ++l) if (!track.clips.some((c) => c.lane === l)) return l;
+  return n;
+}
 
 export function volumeAutoAt(points, beat) {
   if (!points.length) return 1;
@@ -147,16 +168,70 @@ export function volumeAutoAt(points, beat) {
 // ---- project file (ProjectFile.cpp) -----------------------------------------------------------------------------
 
 const fileInstrumentName = (i) => INSTRUMENTS[i] ?? 'synth';
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const toInt = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : v === true ? 1 : d);   // juce::var -> int
+const LANE_FX = ['delay', 'reverb', 'chorus', 'distortion', 'compressor'];   // the effects a lane or clip may have of its own (no plugins)
+
+const readEnvObj = (e) => ({ custom: true, attack: f(clamp(num(e.a, 0.01), 0.001, 8)), decay: f(clamp(num(e.d, 0.2), 0.001, 8)),
+  sustain: f(clamp(num(e.s, 0.7), 0, 1)), release: f(clamp(num(e.r, 0.3), 0.001, 8)) });
+const readArpObj = (a) => ({ on: !!a.on, pattern: clamp(toInt(a.pattern, 0), 0, ARP_PATTERNS - 1), rate: clamp(toInt(a.rate, 2), 0, ARP_RATES - 1),
+  octaves: clamp(toInt(a.octaves, 1), 1, 3), gate: f(clamp(num(a.gate, 0.6), 0.1, 1)) });
+const readLine = (arr) => (Array.isArray(arr) ? arr : []).filter((pv) => Array.isArray(pv) && pv.length >= 2)
+  .map((pv) => ({ beat: num(pv[0], 0), value: f(clamp(num(pv[1], 1), 0, 1)) }));
+
+// A lane's (or a clip's "sound") own settings: soundFromVar in ProjectFile.cpp.
+function readLaneBlock(lv) {
+  const ls = newLane();
+  if (!isObj(lv)) return ls;
+  ls.muted = !!lv.muted;
+  if ('cutoff' in lv) {
+    ls.ownSound = true;
+    ls.cutoff = f(clamp(num(lv.cutoff, 0.65), 0, 1));
+    ls.resonance = f(clamp(num(lv.resonance, 0.1), 0, 1));
+    if ('a' in lv) ls.env = readEnvObj(lv);
+  }
+  if (isObj(lv.arp)) { ls.ownArp = true; ls.arp = readArpObj(lv.arp); }
+  if ('pan' in lv) { ls.ownPan = true; ls.pan = f(clamp(num(lv.pan, 0), -1, 1)); }
+  if (Array.isArray(lv.effects)) {
+    ls.ownFx = true;
+    for (const ev of lv.effects) {
+      if (ls.effects.length >= MAX_EFFECTS) break;
+      const type = EFFECTS.indexOf(str(ev?.type));
+      if (type <= 0 || !LANE_FX.includes(EFFECTS[type])) continue;
+      const slot = { type, bypass: !!ev.bypass, p: [f(0.5), f(0.5), f(0.5)], vstId: '', vstName: '', vstState: '' };
+      if (Array.isArray(ev.p)) for (let k = 0; k < 3 && k < ev.p.length; ++k) slot.p[k] = f(clamp(num(ev.p[k], 0), 0, 1));
+      ls.effects.push(slot);
+    }
+  }
+  return ls;
+}
+
+const envObj = (e) => ({ a: e.attack, d: e.decay, s: e.sustain, r: e.release });
+const arpObj = (a) => ({ on: a.on, pattern: a.pattern, rate: a.rate, octaves: a.octaves, gate: a.gate });
+const fxObj = (e) => ({ type: EFFECTS[e.type], bypass: e.bypass, p: [...e.p] });
+function laneBlockObject(ls, withMuted) {
+  const o = {};
+  if (withMuted && ls.muted) o.muted = true;
+  if (ls.ownSound) { o.cutoff = ls.cutoff; o.resonance = ls.resonance; if (ls.env.custom) Object.assign(o, envObj(ls.env)); }
+  if (ls.ownPan) o.pan = ls.pan;
+  if (ls.ownArp) o.arp = arpObj(ls.arp);
+  if (ls.ownFx) o.effects = ls.effects.map(fxObj);
+  return o;
+}
 
 // Accepts the parsed JSON of a .dawproj; returns a song, or null when it is not a project.
 export function parseProject(root) {
   if (!root || typeof root !== 'object' || Array.isArray(root) || !('tracks' in root)) return null;
-  const song = { bpm: num(root.bpm, 0) > 0 ? clamp(root.bpm, 40, 240) : 120, master: 1, tracks: [], markers: [] };
+  const song = newSong();
+  song.bpm = num(root.bpm, 0) > 0 ? clamp(root.bpm, 40, 240) : 120;
+  song.tracks = [];
+  if (Array.isArray(root.timeSig) && root.timeSig.length === 2) {
+    const n = toInt(root.timeSig[0]), d = toInt(root.timeSig[1]);
+    if (n >= 1 && n <= 16 && [2, 4, 8, 16].includes(d)) { song.timeSigNum = n; song.timeSigDen = d; }
+  }
+  song.keyLock = 'keyLock' in root ? clamp(toInt(root.keyLock), -1, 23) : -1;   // files without a key: off
   if ('master' in root) song.master = f(clamp(num(root.master, 1), 0, 1));
   const legacyCutoff = unit(root.cutoff, 0.65), legacyRes = unit(root.resonance, 0.1);   // version 1: one filter for the whole song
-  const readEnv = (e) => ({ custom: true, attack: f(clamp(num(e.a, 0.01), 0.001, 8)), decay: f(clamp(num(e.d, 0.2), 0.001, 8)),
-    sustain: f(clamp(num(e.s, 0.7), 0, 1)), release: f(clamp(num(e.r, 0.3), 0.001, 8)) });
-  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
   for (const tv of Array.isArray(root.tracks) ? root.tracks : []) {
     if (song.tracks.length >= MAX_TRACKS) break;
@@ -173,20 +248,25 @@ export function parseProject(root) {
     tr.pan = 'pan' in tvv ? f(clamp(num(tvv.pan, 0), -1, 1)) : 0;
     tr.mute = !!tvv.mute;
     tr.collapsed = !!tvv.collapsed;
-    tr.colour = clamp(Math.trunc(num(tvv.colour, -1)), -1, 7);
-    if (isObj(tvv.arp)) {
-      const a = tvv.arp;
-      tr.arp = { on: !!a.on, pattern: clamp(Math.trunc(num(a.pattern, 0)), 0, ARP_PATTERNS - 1), rate: clamp(Math.trunc(num(a.rate, 2)), 0, ARP_RATES - 1),
-        octaves: clamp(Math.trunc(num(a.octaves, 1)), 1, 3), gate: f(clamp(num(a.gate, 0.6), 0.1, 1)) };
+    if (Array.isArray(tvv.drumOrder) && tvv.drumOrder.length === 16) {
+      const o = tvv.drumOrder.map((v) => toInt(v));
+      const seen = new Set(o);
+      if (seen.size === 16 && Math.min(...seen) === 0 && Math.max(...seen) === 15) tr.drumOrder = o;
     }
-    if (isObj(tvv.env)) tr.env = readEnv(tvv.env);
+    tr.minLanes = clamp(toInt(tvv.lanes, 1), 1, 16);
+    tr.colour = clamp(toInt(tvv.colour, -1), -1, 7);
+    tr.autoSlot = clamp(toInt(tvv.autoSlot, -1), -1, 7);
+    if (isObj(tvv.arp)) tr.arp = readArpObj(tvv.arp);
+    if (isObj(tvv.env)) tr.env = readEnvObj(tvv.env);
     for (const ev of Array.isArray(tvv.envStash) ? tvv.envStash : []) {
-      const name = str(ev?.instrument);
-      const k = INSTRUMENTS.indexOf(name);
-      if (k >= 0) tr.envStash.push({ instrument: k, env: readEnv(ev) });
+      const k = INSTRUMENTS.indexOf(str(ev?.instrument));
+      if (k >= 0) tr.envStash.push({ instrument: k, env: readEnvObj(ev) });
     }
-    for (const pv of Array.isArray(tvv.volumeAuto) ? tvv.volumeAuto : [])
-      if (Array.isArray(pv) && pv.length >= 2) tr.volumeAuto.push({ beat: num(pv[0], 0), value: f(clamp(num(pv[1], 1), 0, 1)) });
+    tr.volumeAuto = readLine(tvv.volumeAuto);
+    if (Array.isArray(tvv.laneAuto))
+      for (const lv of tvv.laneAuto) { tr.laneAuto.push(readLine(lv)); if (tr.laneAuto.length >= MAX_LANES) break; }
+    if (Array.isArray(tvv.laneSet))
+      for (const lv of tvv.laneSet) { tr.laneSet.push(readLaneBlock(lv)); if (tr.laneSet.length >= MAX_LANES) break; }
     for (const ev of Array.isArray(tvv.effects) ? tvv.effects : []) {
       if (tr.effects.length >= MAX_EFFECTS) break;
       const type = EFFECTS.indexOf(str(ev?.type));
@@ -200,14 +280,22 @@ export function parseProject(root) {
       tr.effects.push(slot);
     }
     for (const cv of Array.isArray(tvv.clips) ? tvv.clips : []) {
-      const c = { start: Math.max(0, num(cv?.start, 0)), length: Math.max(1, num(cv?.length, 4)), loop: Math.max(0, num(cv?.loop, 0)), lane: 0, notes: [] };
+      const c = newClip(Math.max(0, num(cv?.start, 0)), Math.max(1, num(cv?.length, 4)));
+      c.name = str(cv?.name);
+      c.loop = Math.max(0, num(cv?.loop, 0));
+      c.lane = clamp(toInt(cv?.lane, 0), 0, 64);
+      c.muted = !!cv?.muted;
+      c.arp = !!cv?.arp;
+      if (isObj(cv?.sound)) { c.over = readLaneBlock(cv.sound); c.over.muted = false; }
       for (const nv of Array.isArray(cv?.notes) ? cv.notes : [])
-        if (Array.isArray(nv) && nv.length >= 4)
-          c.notes.push({ start: Math.max(0, num(nv[0], 0)), length: Math.max(0.0625, num(nv[1], 0)),
-            pitch: clamp(Math.trunc(num(nv[2], 0)), 0, 127), velocity: f(clamp(num(nv[3], 0), 0, 1)) });
+        if (Array.isArray(nv) && nv.length >= 4) {
+          const n = newNote(Math.max(0, num(nv[0], 0)), Math.max(0.0625, num(nv[1], 0)), clamp(Math.trunc(num(nv[2], 0)), 0, 127), f(clamp(num(nv[3], 0), 0, 1)));
+          n.muted = nv.length >= 5 && toInt(nv[4]) !== 0;
+          c.notes.push(n);
+        }
       tr.clips.push(c);
     }
-    tidyTakes(tr);
+    tidyTakes(tr);   // lanes are recomputed from the overlaps
     song.tracks.push(tr);
   }
   if (song.tracks.length === 0) song.tracks.push(newTrack());
@@ -215,42 +303,61 @@ export function parseProject(root) {
     for (const mv of root.markers)
       if (song.markers.length < MAX_MARKERS && Array.isArray(mv) && mv.length >= 2) song.markers.push({ beat: Math.max(0, num(mv[0], 0)), name: str(mv[1]) });
   song.markers.sort((a, b) => a.beat - b.beat);   // stable
+  if (Array.isArray(root.sections))
+    for (const sv of root.sections)
+      if (song.sections.length < MAX_SECTIONS && Array.isArray(sv) && sv.length >= 5) {
+        const start = Math.max(0, num(sv[1], 0));
+        const first = clamp(toInt(sv[3]), 0, song.tracks.length - 1);
+        song.sections.push({ name: str(sv[0]), start, end: Math.max(start + 1, num(sv[2], 0)), firstTrack: first,
+          lastTrack: clamp(toInt(sv[4]), first, song.tracks.length - 1), collapsed: sv.length >= 6 && !!sv[5] });
+      }
   return song;
 }
 
 // Song -> the object that is written as .dawproj JSON (same keys and omissions as ProjectFile::toJson).
 export function projectToObject(song) {
-  const envObj = (e) => ({ a: e.attack, d: e.decay, s: e.sustain, r: e.release });
-  return {
-    version: 2, bpm: song.bpm, master: song.master,
-    tracks: song.tracks.map((t) => {
-      const o = { name: t.name, instrument: fileInstrumentName(t.instrument) };
-      if (t.instrument === INSTRUMENT_VST) { o.vstId = t.vstId; o.vstName = t.vstName; o.vstState = t.vstState; }
-      Object.assign(o, { cutoff: t.cutoff, resonance: t.resonance, volume: t.volume, pan: t.pan, mute: t.mute });
-      if (t.collapsed) o.collapsed = true;
-      if (t.colour >= 0) o.colour = t.colour;
-      if (t.env.custom) o.env = envObj(t.env);
-      if (t.envStash.length) o.envStash = t.envStash.map((s) => ({ instrument: fileInstrumentName(s.instrument), ...envObj(s.env) }));
-      const a = t.arp;
-      if (a.on || a.pattern !== 0 || a.rate !== 2 || a.octaves !== 1 || a.gate !== f(0.6))
-        o.arp = { on: a.on, pattern: a.pattern, rate: a.rate, octaves: a.octaves, gate: a.gate };
-      if (t.volumeAuto.length) o.volumeAuto = t.volumeAuto.map((p) => [p.beat, p.value]);
-      o.effects = t.effects.map((e) => {
-        const eo = { type: EFFECTS[e.type] };
-        if (e.type === EFFECT_VST) { eo.vstId = e.vstId; eo.vstName = e.vstName; eo.vstState = e.vstState; }
-        eo.bypass = e.bypass; eo.p = [...e.p];
-        return eo;
-      });
-      o.clips = t.clips.map((c) => {
-        const co = { start: c.start, length: c.length };
-        if (c.loop > 0) co.loop = c.loop;
-        co.notes = c.notes.map((n) => [n.start, n.length, n.pitch, n.velocity]);
-        return co;
-      });
-      return o;
-    }),
-    ...(song.markers.length ? { markers: song.markers.map((m) => [m.beat, m.name]) } : {}),
-  };
+  const root = { version: 2, bpm: song.bpm };
+  if (song.timeSigNum !== 4 || song.timeSigDen !== 4) root.timeSig = [song.timeSigNum, song.timeSigDen];
+  root.master = song.master;
+  root.keyLock = song.keyLock;
+  root.tracks = song.tracks.map((t) => {
+    const o = { name: t.name, instrument: fileInstrumentName(t.instrument) };
+    if (t.instrument === INSTRUMENT_VST) { o.vstId = t.vstId; o.vstName = t.vstName; o.vstState = t.vstState; }
+    Object.assign(o, { cutoff: t.cutoff, resonance: t.resonance, volume: t.volume, pan: t.pan, mute: t.mute });
+    if (t.collapsed) o.collapsed = true;
+    if (t.drumOrder?.length === 16) o.drumOrder = [...t.drumOrder];
+    if (t.minLanes > 1) o.lanes = t.minLanes;
+    if (t.colour >= 0) o.colour = t.colour;
+    if (t.autoSlot >= 0) o.autoSlot = t.autoSlot;
+    if (t.env.custom) o.env = envObj(t.env);
+    if (t.envStash.length) o.envStash = t.envStash.map((s) => ({ instrument: fileInstrumentName(s.instrument), ...envObj(s.env) }));
+    const a = t.arp;
+    if (a.on || a.pattern !== 0 || a.rate !== 2 || a.octaves !== 1 || a.gate !== f(0.6)) o.arp = arpObj(a);
+    if (t.volumeAuto.length) o.volumeAuto = t.volumeAuto.map((p) => [p.beat, p.value]);
+    if (t.laneAuto?.length) o.laneAuto = t.laneAuto.map((line) => line.map((p) => [p.beat, p.value]));
+    if (t.laneSet?.length) o.laneSet = t.laneSet.map((ls) => laneBlockObject(ls, true));
+    o.effects = t.effects.map((e) => {
+      const eo = { type: EFFECTS[e.type] };
+      if (e.type === EFFECT_VST) { eo.vstId = e.vstId; eo.vstName = e.vstName; eo.vstState = e.vstState; }
+      eo.bypass = e.bypass; eo.p = [...e.p];
+      return eo;
+    });
+    o.clips = t.clips.map((c) => {
+      const co = { start: c.start, length: c.length };
+      if (c.name) co.name = c.name;
+      if (c.loop > 0) co.loop = c.loop;
+      if (c.muted) co.muted = true;
+      if (c.arp) co.arp = true;
+      if (clipOverrides(c)) co.sound = laneBlockObject(c.over, false);
+      if (c.lane > 0) co.lane = c.lane;
+      co.notes = c.notes.map((n) => (n.muted ? [n.start, n.length, n.pitch, n.velocity, 1] : [n.start, n.length, n.pitch, n.velocity]));
+      return co;
+    });
+    return o;
+  });
+  if (song.markers.length) root.markers = song.markers.map((m) => [m.beat, m.name]);
+  if (song.sections.length) root.sections = song.sections.map((sc) => [sc.name, sc.start, sc.end, sc.firstTrack, sc.lastTrack, sc.collapsed]);
+  return root;
 }
 
 export const serializeProject = (song) => JSON.stringify(projectToObject(song), null, 2);
@@ -274,6 +381,34 @@ export const moveClip = (song, from, clip, to, newStart, lane = -1) => !validCli
   target.push(moved);
   return done(s, to, target.length - 1);
 });
+
+// Moves several clips together: `delta` beats sideways, `dTrack` tracks down, `dLane` lanes down. Nothing moves if a clip would leave
+// the tracks or go above the first lane. Result: { song, placed: [[track, clip], ...] } in the order given, or null.
+export function moveClipsTo(song, sel, delta, dTrack, dLane) {
+  if (!sel.length) return null;
+  let minStart = 1e18;
+  for (const [t, i] of sel) {
+    if (!validClip(song, t, i) || !validTrack(song, t + dTrack)) return null;
+    if (song.tracks[t].clips[i].lane + dLane < 0) return null;
+    minStart = Math.min(minStart, song.tracks[t].clips[i].start);
+  }
+  delta = Math.max(delta, -minStart);
+  const s = structuredClone(song);
+  if (dTrack === 0) {
+    for (const [t, i] of sel) { const c = s.tracks[t].clips[i]; c.start += delta; c.lane += dLane; }
+    return { song: s, placed: sel.map(([t, i]) => [t, i]) };
+  }
+  const order = [...sel].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : b[1] - a[1]));   // highest clip numbers first
+  const taken = order.map(([t, i]) => { const [c] = s.tracks[t].clips.splice(i, 1); return [[t, i], c]; });
+  const placed = sel.map(() => [-1, -1]);
+  for (const [[t, i], c] of taken) {
+    c.start += delta; c.lane += dLane;
+    const dst = s.tracks[t + dTrack].clips;
+    dst.push(c);
+    sel.forEach(([st, si], k) => { if (st === t && si === i) placed[k] = [t + dTrack, dst.length - 1]; });
+  }
+  return { song: s, placed };
+}
 
 // Moves several clips sideways by the same distance (never before the song start). sel = [[track, clip], ...]
 export const moveClipsBy = (song, sel, delta) => !sel.some(([t, i]) => validClip(song, t, i)) ? null : edit(song, (s) => {
@@ -308,15 +443,50 @@ export const duplicateClip = (song, t, i) => !validClip(song, t, i) ? null : edi
 });
 
 // Puts a copy of `clip` on a track at `beat` (rounded to a quarter), after an existing clip, never on top of one.
-export const pasteClip = (song, clip, track, beat) => !validTrack(song, track) ? null : edit(song, (s) => {
+export const pasteClip = (song, clip, track, beat, lane = 0) => !validTrack(song, track) ? null : edit(song, (s) => {
   const copy = structuredClone(clip);
-  copy.lane = 0;
+  copy.lane = Math.max(0, lane);
   copy.start = Math.max(0, Math.round(beat * 4) / 4);
   const clips = s.tracks[track].clips;
-  copy.start = freeClipStart(clips, copy.start, copy.length, -1, true, 0);
+  copy.start = freeClipStart(clips, copy.start, copy.length, -1, true, copy.lane);
   clips.push(copy);
   return done(s, track, clips.length - 1);
 });
+
+// Puts copies of several clips ([[track, clip], ...] = clip objects with the track they came from) back with the same distances between
+// them and on their own lanes, starting at `beat`; when that would run into clips on the same lane, the whole group moves on to just
+// behind them. Result: { song, placed: [[track, clip], ...] } or null.
+export function pasteClips(song, group, beat) {
+  let lo = 1e18;
+  for (const [t, c] of group) if (validTrack(song, t)) lo = Math.min(lo, c.start);
+  if (lo > 1e17) return null;
+  let shift = Math.max(0, Math.round(beat * 4) / 4);
+  for (let pass = 0; pass < 400; ++pass) {
+    let moved = false;
+    for (const [t, c] of group) {
+      if (!validTrack(song, t)) continue;
+      const st = c.start - lo + shift;
+      for (const o of song.tracks[t].clips)
+        if (o.lane === c.lane && st < o.start + o.length - EPS && st + c.length > o.start + EPS) {
+          shift = o.start + o.length - (c.start - lo);
+          moved = true;
+          break;
+        }
+      if (moved) break;
+    }
+    if (!moved) break;
+  }
+  const s = structuredClone(song);
+  const placed = [];
+  for (const [t, c] of group) {
+    if (!validTrack(s, t)) continue;
+    const copy = structuredClone(c);
+    copy.start = c.start - lo + shift;
+    s.tracks[t].clips.push(copy);
+    placed.push([t, s.tracks[t].clips.length - 1]);
+  }
+  return { song: s, placed };
+}
 
 // The clip of a track under `beat` (the one on the lowest lane if several overlap), or -1.
 export function clipAt(song, t, beat) {
@@ -328,14 +498,15 @@ export function clipAt(song, t, beat) {
 }
 
 // Splits a clip at `beat` (rounded to a quarter). A looped clip is baked first. The left half keeps the index, the right is appended.
+// Both halves keep the clip's settings (muted, ARP, own sound, lane); the title stays on the left.
 // Cuts clips[i] at `beat` in place (see splitClip). Returns false when the cut is not inside the clip.
 function splitInPlace(clips, i, beat) {
   bakeLoop(clips[i]);
   const orig = clips[i];
   const cut = Math.round((beat - orig.start) * 4) / 4;
   if (cut <= 0 || cut >= orig.length) return false;
-  const left = { start: orig.start, length: cut, loop: 0, lane: orig.lane, notes: [] };
-  const right = { start: orig.start + cut, length: orig.length - cut, loop: 0, lane: orig.lane, notes: [] };
+  const left = { ...structuredClone(orig), notes: [], loop: 0, start: orig.start, length: cut };
+  const right = { ...structuredClone(orig), notes: [], loop: 0, name: '', start: orig.start + cut, length: orig.length - cut };
   for (const n of orig.notes) {
     const end = n.start + n.length;
     if (end <= cut) left.notes.push({ ...n });
@@ -347,6 +518,50 @@ function splitInPlace(clips, i, beat) {
   return true;
 }
 export const splitClip = (song, t, i, beat) => !validClip(song, t, i) ? null : edit(song, (s) => splitInPlace(s.tracks[t].clips, i, beat) ? done(s, t, i) : null);
+
+// Scales a clip in time by `factor` (> 1 slower, < 1 faster): notes and clip length; the length is rounded up to whole bars (at least one).
+// Null when the next clip on the lane is in the way.
+export const stretchClip = (song, t, i, factor) => !validClip(song, t, i) || !(factor > 0) ? null : edit(song, (s) => {
+  const clips = s.tracks[t].clips, c = clips[i];
+  const bar = barBeats(s);
+  const wanted = Math.max(bar, Math.ceil(c.length * factor / bar - 1e-9) * bar);
+  const [a, b] = clampClipExtent(clips, i, c.start, c.start + wanted);
+  if (b - a < wanted - EPS) return null;
+  for (const n of c.notes) { n.start *= factor; n.length = Math.max(1 / 64, n.length * factor); }
+  c.length = wanted;
+  return done(s, t, i);
+});
+
+export const canCombine = (song, sel) => sel.length >= 2 && sel.every(([t, i]) => validClip(song, t, i) && t === sel[0][0]);
+
+// Joins several clips of one track into one clip that spans them all; the earliest clip stays (name, lane); looped clips are baked first.
+export const combineClips = (song, sel) => !canCombine(song, sel) ? null : edit(song, (s) => {
+  const t = sel[0][0], clips = s.tracks[t].clips;
+  const order = [...sel].sort((a, b) => clips[a[1]].start - clips[b[1]].start);   // (stable)
+  const keep = order[0][1];
+  let lo = 1e18, hi = 0;
+  for (const [, i] of order) { bakeLoop(clips[i]); lo = Math.min(lo, clips[i].start); hi = Math.max(hi, clips[i].start + clips[i].length); }
+  const joined = { ...structuredClone(clips[keep]), notes: [], start: lo, length: hi - lo };
+  for (const [, i] of order) for (const n of clips[i].notes) joined.notes.push({ ...n, start: n.start + clips[i].start - lo });
+  joined.notes.sort((a, b) => a.start - b.start);   // (stable)
+  clips[keep] = joined;
+  let newIndex = keep;
+  const gone = order.slice(1).map(([, i]) => i).sort((a, b) => b - a);
+  for (const g of gone) { clips.splice(g, 1); if (g < keep) --newIndex; }
+  return done(s, t, newIndex);
+});
+
+// Removes a take lane together with its clips; the lanes below move up (with their settings and volume lines). False for the only lane.
+export const deleteLane = (song, t, lane) => !validTrack(song, t) || laneCountOf(song.tracks[t]) <= 1 || lane < 0 || lane >= laneCountOf(song.tracks[t]) ? null : edit(song, (s) => {
+  const tr = s.tracks[t];
+  const n = laneCountOf(tr);
+  tr.clips = tr.clips.filter((c) => c.lane !== lane);
+  for (const c of tr.clips) if (c.lane > lane) --c.lane;
+  tr.minLanes = Math.max(1, Math.min(tr.minLanes, n - 1));
+  if (lane < tr.laneAuto.length) tr.laneAuto.splice(lane, 1);
+  if (lane < tr.laneSet.length) tr.laneSet.splice(lane, 1);
+  return true;
+});
 
 export const deleteClips = (song, sel) => !sel.some(([t, i]) => validClip(song, t, i)) ? null : edit(song, (s) => {
   const order = [...sel].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : b[1] - a[1]));   // highest clip numbers first
@@ -360,11 +575,36 @@ export const transposeTrack = (song, t, semitones) => !validTrack(song, t) || !s
 });
 
 export const addTrack = (song) => song.tracks.length >= MAX_TRACKS ? null : edit(song, (s) => {
-  s.tracks.push(newTrack('Track ' + (s.tracks.length + 1)));
+  // The first free number: after deleting a track, names stay unique.
+  let n = s.tracks.length + 1;
+  while (s.tracks.some((o) => o.name === 'Track ' + n)) ++n;
+  s.tracks.push(newTrack('Track ' + n));
   return done(s, s.tracks.length - 1);
 });
 
-export const removeTrack = (song, t) => song.tracks.length <= 1 || !validTrack(song, t) ? null : edit(song, (s) => { s.tracks.splice(t, 1); return true; });
+// Removes a track (the last one stays). Sections lose the track (and vanish when it was their only one); those below move up.
+export const removeTrack = (song, t) => song.tracks.length <= 1 || !validTrack(song, t) ? null : edit(song, (s) => {
+  s.tracks.splice(t, 1);
+  for (const sec of s.sections) {
+    if (sec.firstTrack > t) --sec.firstTrack;
+    if (sec.lastTrack >= t) --sec.lastTrack;
+  }
+  s.sections = s.sections.filter((sec) => sec.firstTrack <= sec.lastTrack);
+  return true;
+});
+
+// Moves a track to another position in the list; sections follow their tracks (they cover the range the tracks now span).
+export const moveTrack = (song, from, to) => !validTrack(song, from) || !validTrack(song, to) || from === to ? null : edit(song, (s) => {
+  const [tr] = s.tracks.splice(from, 1);
+  s.tracks.splice(to, 0, tr);
+  const newIndex = (i) => (i === from ? to : from < to ? (i > from && i <= to ? i - 1 : i) : (i >= to && i < from ? i + 1 : i));
+  for (const sec of s.sections) {
+    let lo = 1 << 20, hi = -1;
+    for (let i = sec.firstTrack; i <= sec.lastTrack; ++i) { lo = Math.min(lo, newIndex(i)); hi = Math.max(hi, newIndex(i)); }
+    sec.firstTrack = lo; sec.lastTrack = hi;
+  }
+  return true;
+});
 
 // Generic property change on a track / the song (cutoff, volume, name, mute, effects, ...). `change(trackCopy)` mutates a copy.
 export const changeTrack = (song, t, change) => !validTrack(song, t) ? null : edit(song, (s) => { change(s.tracks[t]); return done(s, t); });
@@ -441,19 +681,33 @@ export function sectionAt(song, beat) {
   return end - start >= 1 ? { start, end, marker: found } : null;
 }
 
-// Repeats the section [start, end) `times` more times right after itself; everything from `end` on moves right.
+// Cuts every clip of a track that crosses `beat` in two (all lanes), so sections start and end on clip borders.
+function splitAllAt(tr, beat) {
+  for (let i = 0; i < tr.clips.length; ++i) {
+    const c = tr.clips[i];
+    if (beat > c.start + EPS && beat < c.start + c.length - EPS) splitInPlace(tr.clips, i, beat);
+  }
+}
+
+// Repeats the section [start, end) `times` more times right after itself. Everything from `end` on (clips, volume lines, markers)
+// moves right by the section length * times. Clips crossing the borders are cut first.
 export const repeatSection = (song, start, end, times) => {
   start = snapMarker(start); end = snapMarker(end);
   const len = end - start;
   if (len < 1 || !Number.isInteger(times) || times < 1 || times > 16) return null;
   return edit(song, (s) => {
-    s.tracks.forEach((tr, t) => {
-      for (const beat of [start, end])
-        for (let i = 0; i < tr.clips.length; ++i) {
-          const c = tr.clips[i];
-          if (beat > c.start + EPS && beat < c.start + c.length - EPS) splitInPlace(tr.clips, i, beat);
+    for (const tr of s.tracks) { splitAllAt(tr, start); splitAllAt(tr, end); }
+    const repeatLine = (line) => {
+      const pts = [];
+      for (const p of line) {
+        if (p.beat >= end) pts.push({ beat: p.beat + len * times, value: p.value });
+        else {
+          pts.push(p);
+          if (p.beat >= start) for (let k = 1; k <= times; ++k) pts.push({ beat: p.beat + len * k, value: p.value });
         }
-    });
+      }
+      return pts.sort((a, b) => a.beat - b.beat);
+    };
     for (const tr of s.tracks) {
       const copies = [];
       for (const c of tr.clips) {
@@ -462,15 +716,8 @@ export const repeatSection = (song, start, end, times) => {
           for (let k = 1; k <= times; ++k) copies.push({ ...structuredClone(c), start: c.start + len * k });
       }
       tr.clips.push(...copies);
-      const pts = [];
-      for (const p of tr.volumeAuto) {
-        if (p.beat >= end) pts.push({ beat: p.beat + len * times, value: p.value });
-        else {
-          pts.push(p);
-          if (p.beat >= start) for (let k = 1; k <= times; ++k) pts.push({ beat: p.beat + len * k, value: p.value });
-        }
-      }
-      tr.volumeAuto = pts.sort((a, b) => a.beat - b.beat);
+      tr.volumeAuto = repeatLine(tr.volumeAuto);
+      tr.laneAuto = tr.laneAuto.map(repeatLine);
       tidyTakes(tr);
     }
     let marks = [];
@@ -486,3 +733,121 @@ export const repeatSection = (song, start, end, times) => {
     return true;
   });
 };
+
+// Removes the time range [start, end) from the song: clips are cut at the borders, what lies inside goes away, everything after moves
+// left by the length of the range (clips, volume lines, markers, sections).
+export const removeRange = (song, start, end) => {
+  const len = end - start;
+  if (len < 1e-6 || start < 0) return null;
+  return edit(song, (s) => {
+    for (const tr of s.tracks) { splitAllAt(tr, start); splitAllAt(tr, end); }
+    const fixLine = (line) => {
+      const pts = [];
+      for (const p of line) {
+        if (p.beat >= end) pts.push({ beat: p.beat - len, value: p.value });
+        else if (p.beat < start) pts.push(p);
+      }
+      return pts;
+    };
+    for (const tr of s.tracks) {
+      tr.clips = tr.clips.filter((c) => !(c.start >= start - EPS && c.start + c.length <= end + EPS));
+      for (const c of tr.clips) if (c.start >= end - EPS) c.start -= len;
+      tr.volumeAuto = fixLine(tr.volumeAuto);
+      tr.laneAuto = tr.laneAuto.map(fixLine);
+      tidyTakes(tr);
+    }
+    const marks = [];
+    for (const m of s.markers) {
+      if (m.beat >= end - EPS) marks.push({ beat: m.beat - len, name: m.name });
+      else if (m.beat <= start + EPS) marks.push(m);   // (a marker inside the range goes with it)
+    }
+    s.markers = marks;
+    const secs = [];
+    for (const sc of s.sections) {
+      if (sc.start >= end - EPS) { sc.start -= len; sc.end -= len; }
+      else if (sc.end > start + EPS) {   // overlaps the range: it shrinks by what was removed from it
+        sc.start = Math.min(sc.start, start);
+        sc.end = sc.end > end ? sc.end - len : start;
+      }
+      if (sc.end - sc.start > 0.5) secs.push(sc);
+    }
+    s.sections = secs;
+    return true;
+  });
+};
+
+// ---- sections (named rectangles over the timeline) --------------------------------------------------------------
+
+// The rectangle around the highlighted clips; it may only become a section when every clip inside is highlighted. null if not.
+export function sectionArea(song, sel) {
+  if (!sel.length) return null;
+  let s0 = 1e18, e0 = -1, t0 = 1 << 20, t1 = -1;
+  for (const [t, i] of sel) {
+    if (!validClip(song, t, i)) return null;
+    const c = song.tracks[t].clips[i];
+    s0 = Math.min(s0, c.start); e0 = Math.max(e0, c.start + c.length); t0 = Math.min(t0, t); t1 = Math.max(t1, t);
+  }
+  for (let t = t0; t <= t1; ++t)
+    for (let i = 0; i < song.tracks[t].clips.length; ++i) {
+      const c = song.tracks[t].clips[i];
+      if (c.start < e0 - EPS && c.start + c.length > s0 + EPS && !sel.some(([st, si]) => st === t && si === i)) return null;
+    }
+  return { start: s0, end: e0, firstTrack: t0, lastTrack: t1 };
+}
+
+function freeSectionName(song) {
+  for (let n = 0; ; ++n) {
+    const name = String.fromCharCode(65 + (n % 26)) + (n >= 26 ? String(Math.trunc(n / 26) + 1) : '');
+    if (!song.sections.some((o) => o.name === name)) return name;
+  }
+}
+
+// The clips inside a section's rectangle (all that overlap it in time, on its tracks): [[track, clip], ...].
+export function clipsInSection(song, sec) {
+  const out = [];
+  for (let t = Math.max(0, sec.firstTrack); t <= sec.lastTrack && t < song.tracks.length; ++t)
+    song.tracks[t].clips.forEach((c, i) => { if (c.start < sec.end - EPS && c.start + c.length > sec.start + EPS) out.push([t, i]); });
+  return out;
+}
+
+// Makes a section of the highlighted clips (named with the first free letter). Result: { song, section } or null.
+export function createSection(song, sel) {
+  if (song.sections.length >= MAX_SECTIONS) return null;
+  const area = sectionArea(song, sel);
+  if (!area) return null;
+  const s = structuredClone(song);
+  s.sections.push({ ...area, name: freeSectionName(s), collapsed: false });
+  return { song: s, section: s.sections.length - 1 };
+}
+
+// Copies a section and its clips right behind it, as a new section with the next free name. Result: { song, section } or null.
+export function duplicateSection(song, k) {
+  if (!(k >= 0 && k < song.sections.length) || song.sections.length >= MAX_SECTIONS) return null;
+  const s = structuredClone(song);
+  const sec = { ...s.sections[k] };
+  const len = sec.end - sec.start;
+  const copies = clipsInSection(s, sec).map(([t, i]) => [t, structuredClone(s.tracks[t].clips[i])]);
+  for (const [t, c] of copies) { c.start += len; s.tracks[t].clips.push(c); }
+  sec.start += len; sec.end += len; sec.collapsed = false; sec.name = freeSectionName(s);
+  s.sections.push(sec);
+  return { song: s, section: s.sections.length - 1 };
+}
+
+export const deleteSection = (song, i) => !(i >= 0 && i < song.sections.length) ? null : edit(song, (s) => { s.sections.splice(i, 1); return true; });
+export const renameSection = (song, i, name) => !(i >= 0 && i < song.sections.length) || song.sections[i].name === name ? null
+  : edit(song, (s) => { s.sections[i].name = name; return true; });
+
+// Moves a section and all its clips sideways (never before the song start).
+export function moveSection(song, k, delta) {
+  if (!(k >= 0 && k < song.sections.length)) return null;
+  const sel = clipsInSection(song, song.sections[k]);
+  let minStart = song.sections[k].start;
+  for (const [t, i] of sel) minStart = Math.min(minStart, song.tracks[t].clips[i].start);
+  delta = Math.max(delta, -minStart);
+  if (delta === 0) return null;
+  return edit(song, (s) => {
+    for (const [t, i] of sel) s.tracks[t].clips[i].start = Math.max(0, s.tracks[t].clips[i].start + delta);
+    s.sections[k].start += delta; s.sections[k].end += delta;
+    return true;
+  });
+}

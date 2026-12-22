@@ -53,6 +53,16 @@ const webOps = {
   marker: (s, b) => M.addMarker(s, b, 'Section ' + Math.trunc(b)), movemarker: (s, i, b) => M.moveMarker(s, i, b),
   delmarker: (s, i) => M.deleteMarker(s, i), repeat: (s, a, b, n) => M.repeatSection(s, a, b, n),
   paste: (s, st, sc, t, b) => (s.tracks[st]?.clips[sc] ? M.pasteClip(s, s.tracks[st].clips[sc], t, b) : null),
+  combine: (s, t, ...clips) => M.combineClips(s, clips.map((i) => [t, i])),
+  deletelane: (s, t, l) => M.deleteLane(s, t, l), removerange: (s, a, b) => M.removeRange(s, a, b), stretch: (s, t, i, x) => M.stretchClip(s, t, i, x),
+  movetrack: (s, a, b) => M.moveTrack(s, a, b), moveto: (s, t, i, d, dt, dl) => M.moveClipsTo(s, [[t, i]], d, dt, dl),
+  pasteclips: (s, beat, ...p) => {
+    const group = [];
+    for (let k = 0; k + 1 < p.length; k += 2) if (s.tracks[p[k]]?.clips[p[k + 1]]) group.push([p[k], s.tracks[p[k]].clips[p[k + 1]]]);
+    return M.pasteClips(s, group, beat);
+  },
+  section: (s, ...p) => { const sel = []; for (let k = 0; k + 1 < p.length; k += 2) sel.push([p[k], p[k + 1]]); return M.createSection(s, sel); },
+  dupsection: (s, k) => M.duplicateSection(s, k), delsection: (s, k) => M.deleteSection(s, k), movesection: (s, k, d) => M.moveSection(s, k, d),
 };
 const sequences = [
   ['split:0:0:2.6', 'split:0:1:9', 'dup:0:0', 'move:0:0:1:3'],
@@ -62,6 +72,16 @@ const sequences = [
   ['marker:0', 'marker:8', 'marker:20.3', 'marker:8', 'repeat:0:8:2', 'repeat:8:20:1', 'movemarker:1:30', 'delmarker:0', 'repeat:5:5.5:1', 'repeat:2:9:0'],
   ['marker:3', 'marker:6.1', 'split:0:0:2.6', 'repeat:3:6:3', 'repeat:0:100:16', 'repeat:0:4:17', 'movemarker:0:3'],
   ['move:3:0:3:2', 'move:4:1:5:0', 'dup:4:0', 'dup:4:0', 'delete:5:99', 'removetrack:7', 'addtrack', 'addtrack', 'addtrack'],
+  // lanes, clip settings, sections (the newer desktop features)
+  ['combine:0:0:1:2', 'combine:1:0:1', 'combine:0:0:5', 'dup:0:0'],
+  ['deletelane:0:1', 'deletelane:0:0', 'deletelane:3:0', 'deletelane:0:9'],
+  ['removerange:4:8', 'removerange:0:2.5', 'removerange:20:30', 'removerange:5:5', 'removerange:100:104'],
+  ['stretch:0:0:2', 'stretch:0:1:0.5', 'stretch:1:0:3', 'stretch:2:0:0.25', 'stretch:9:0:2', 'stretch:3:1:1.5'],
+  ['movetrack:0:3', 'movetrack:5:1', 'movetrack:2:2', 'removetrack:2', 'addtrack'],
+  ['moveto:1:0:5:0:0', 'moveto:1:1:-100:1:0', 'moveto:2:0:0:0:1', 'moveto:2:1:2:-1:2', 'moveto:0:1:3:0:-3', 'moveto:7:0:1:1:0'],
+  ['pasteclips:30:0:0:1:0', 'pasteclips:2:2:1:3:2', 'pasteclips:0:0:2:0:0', 'section:1:0:1:1', 'dupsection:0', 'movesection:0:3', 'delsection:1', 'movesection:1:-100'],
+  ['section:0:0:0:1:0:2', 'section:0:0:1:0', 'dupsection:2', 'movesection:2:7', 'removetrack:1', 'movetrack:0:2', 'removerange:2:6'],
+  ['split:0:0:3', 'split:0:1:10', 'split:0:2:19', 'removerange:0:4', 'repeat:4:8:2'],
 ];
 for (const ops of sequences) {
   const base = path.join(root, 'tests/fixtures/all_features.dawproj');
@@ -82,8 +102,8 @@ for (const ops of sequences) {
 }
 
 // ---- edits and undo on a small song
-const clip = (start, length, notes = []) => ({ start, length, loop: 0, lane: 0, notes });
-const note = (start, length, pitch = 60) => ({ start, length, pitch, velocity: 0.8 });
+const clip = (start, length, notes = []) => ({ ...M.newClip(start, length), notes });
+const note = (start, length, pitch = 60) => M.newNote(start, length, pitch, 0.8);
 let s0 = M.newSong();
 s0.tracks[0].clips = [clip(0, 4, [note(0, 1), note(2, 2)]), clip(8, 4)];
 const frozen = JSON.stringify(s0);
@@ -115,6 +135,20 @@ check(M.addTrack(s0).song.tracks.length === 2 && M.removeTrack(s0, 0) === null, 
 let big = s0; for (let i = 0; i < M.MAX_TRACKS - 1; ++i) big = M.addTrack(big).song;
 check(M.addTrack(big) === null, 'track limit');
 check(JSON.stringify(s0) === frozen, 'edits never change the old song');
+
+// split keeps the clip's settings; empty lanes stay; stretch
+{
+  const c0 = clip(0, 8, [note(1, 1)]);
+  c0.name = 'Intro'; c0.arp = true; c0.muted = true; c0.over.ownPan = true; c0.over.pan = 0.4;
+  const song = M.newSong(); song.tracks[0].clips = [c0];
+  const sp = M.splitClip(song, 0, 0, 4);
+  const [L, R] = sp.song.tracks[0].clips;
+  check(L.name === 'Intro' && R.name === '' && L.arp && R.arp && L.muted && R.muted && R.over.ownPan && R.over.pan === 0.4, 'split keeps the clip settings');
+  check(M.stretchClip(song, 0, 0, 2).song.tracks[0].clips[0].length === 16 && M.stretchClip(song, 0, 0, 0.25).song.tracks[0].clips[0].length === 4, 'stretch rounds to whole bars');
+  const lanes = M.newTrack(); lanes.minLanes = 3; lanes.clips = [clip(0, 4)];
+  M.tidyTakes(lanes);
+  check(M.laneCountOf(lanes) === 3 && M.newTakeLane(lanes) === 1, 'empty lanes stay; new take goes to the first empty lane');
+}
 
 // takes: overlapping clips get their own lanes
 const t = M.newTrack(); t.clips = [clip(0, 4), clip(2, 4), clip(3, 1)];
