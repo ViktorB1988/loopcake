@@ -1,0 +1,359 @@
+// The timeline view: draws the song on a canvas and turns mouse and keyboard input into model edits (web/model.mjs).
+// The song itself lives in `app.history`; during a drag the timeline shows a preview song and commits it on mouse up.
+import * as M from '../model.mjs';
+import { C, trackColour, pitchColour, alpha } from './palette.mjs';
+import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
+
+const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
+
+export class Timeline {
+  // app: { history, engine?, commit(result, label, mergeKey), position() -> beats, playing() }
+  constructor(canvas, app) {
+    this.canvas = canvas; this.app = app; this.view = new View();
+    this.sel = [];            // selected clips [[track, clip], ...]
+    this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
+    this.markerHit = null;
+    this.setSong(app.history.current);
+    this.attach();
+  }
+  get song() { return this.preview ?? this.app.history.current; }
+  setSong(song) { this.view.song = song; this.preview = null; this.view.clampScroll(); this.redraw(); }
+  setSelection(sel) { this.sel = sel; this.redraw(); }
+  isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
+
+  resize() {
+    const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
+    this.view.width = r.width; this.view.height = r.height; this.dpr = dpr;
+    this.view.clampScroll(); this.redraw();
+  }
+  redraw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; this.draw(); }); } }
+
+  // ---- drawing --------------------------------------------------------------------------------------------------
+  draw() {
+    const v = this.view, ctx = this.canvas.getContext('2d'), song = this.song;
+    v.song = song; v.clampScroll();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.width, v.height);
+    ctx.font = '12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    // tracks (clipped below the ruler)
+    ctx.save(); ctx.beginPath(); ctx.rect(0, RULER_H, v.width, v.height - RULER_H); ctx.clip();
+    song.tracks.forEach((tr, t) => this.drawTrack(ctx, t, tr));
+    this.drawAddTrack(ctx);
+    this.drawSections(ctx);
+    ctx.restore();
+    this.drawRuler(ctx);
+    this.drawPlayhead(ctx);
+    if (this.marquee) {
+      const m = this.marquee;
+      ctx.fillStyle = alpha(C.accent, 0.15); ctx.strokeStyle = C.accent; ctx.lineWidth = 1;
+      ctx.fillRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); ctx.strokeRect(m.x0 + .5, m.y0 + .5, m.x1 - m.x0, m.y1 - m.y0);
+    }
+    this.drawScrollbar(ctx);
+  }
+
+  drawTrack(ctx, t, tr) {
+    const v = this.view, top = v.trackTop(t), h = v.blockH(t), lh = v.laneH(t);
+    if (top > v.height || top + h < RULER_H) return;
+    const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t);
+    // lane backgrounds + grid
+    for (let l = 0; l < lanes; ++l) {
+      const y = top + l * lh;
+      ctx.fillStyle = tr.mute ? C.muteWash : (this.app.armed === t ? C.laneArmed : C.lane);
+      ctx.fillRect(v.headerW, y, v.width - v.headerW, lh - 1);
+    }
+    this.drawGrid(ctx, top, h);
+    // clips
+    tr.clips.forEach((c, i) => this.drawClip(ctx, t, i, c, col));
+    // header
+    ctx.fillStyle = C.deep; ctx.fillRect(0, top, v.headerW, h - 1);
+    ctx.fillStyle = col; ctx.fillRect(0, top, 6, h - 1);
+    ctx.fillStyle = tr.mute ? C.dim : C.text; ctx.textAlign = 'left';
+    ctx.fillText((coll ? '\u25b8 ' : '\u25be ') + (tr.name || 'Track ' + (t + 1)), 14, top + 15);
+    if (!coll) {
+      ctx.fillStyle = C.dim; ctx.fillText(M.INSTRUMENTS[tr.instrument] ?? '', 14, top + 33);
+      if (lanes > 1) ctx.fillText(lanes + ' take lanes', 14, top + 49);
+    }
+    // arm / mute chips
+    this.chip(ctx, v.headerW - 56, top + 5, 22, 'R', this.app.armed === t, C.recording);
+    this.chip(ctx, v.headerW - 30, top + 5, 22, 'M', tr.mute, C.armedMark);
+    if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.edge, 0.7); for (let l = 1; l < lanes; ++l) ctx.fillRect(v.headerW, top + l * lh - 1, v.width, 1); }
+  }
+  chip(ctx, x, y, size, label, on, colour) {
+    ROUND(ctx, x, y, size, size - 4, 4); ctx.fillStyle = on ? colour : C.control; ctx.fill();
+    ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.fillText(label, x + size / 2, y + (size - 4) / 2 + 1); ctx.textAlign = 'left';
+  }
+
+  drawGrid(ctx, top, h) {
+    const v = this.view, bb = v.barBeats, first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
+    const subs = v.ppb >= 80 ? 4 : v.ppb >= 28 ? 2 : 1;
+    for (let b = first; b <= last; ++b) {
+      for (let s = subs; --s >= 0;) {   // finest lines first so the beat line draws over them
+        if (!s) break;
+        ctx.fillStyle = alpha(C.gridSub, 0.35); ctx.fillRect(Math.round(v.beatToX(b + s / subs)), top, 1, h - 1);
+      }
+      const bar = b % bb === 0;
+      if (!bar && v.ppb < 12) continue;
+      ctx.fillStyle = bar ? alpha(C.gridBar, 0.55) : alpha(C.gridBeat, 0.4);
+      ctx.fillRect(Math.round(v.beatToX(b)), top, 1, h - 1);
+    }
+  }
+
+  drawClip(ctx, t, i, c, col) {
+    const v = this.view, r = v.clipRect(t, i);
+    if (r.x > v.width || r.x + r.w < v.headerW) return;
+    const sel = this.isSel(t, i), muted = c.muted;
+    ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height); ctx.clip();
+    ROUND(ctx, r.x, r.y, r.w, r.h, 6);
+    ctx.fillStyle = alpha(col, muted ? 0.25 : sel ? 0.9 : 0.62); ctx.fill();
+    ctx.strokeStyle = sel ? C.text : alpha(col, 0.95); ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
+    // mini note preview
+    let lo = 127, hi = 0, any = false;
+    M.forEachClipNote(c, (_a, _l, n) => { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); any = true; });
+    if (any) {
+      ctx.beginPath(); ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2); ctx.clip();
+      const span = Math.max(11, hi - lo + 1), room = r.h - (c.name ? 20 : 8), nh = Math.max(2, Math.min(5, room / span));
+      M.forEachClipNote(c, (abs, len, n) => {
+        const x = v.beatToX(abs), w = Math.max(2, len * v.ppb - 1);
+        if (x + w < v.headerW || x > v.width) return;
+        const y = r.y + 4 + (c.name ? 14 : 0) + (hi - n.pitch) * (room / span);
+        ctx.fillStyle = n.muted ? alpha(C.text, 0.3) : alpha(pitchColour(n.pitch), 0.35 + 0.65 * n.velocity);
+        ctx.fillRect(x, y, w, nh);
+      });
+    }
+    ctx.restore();
+    if (c.name || c.loop > 0 || c.arp) {
+      ctx.save(); ctx.beginPath(); ctx.rect(r.x + 2, r.y, Math.max(0, r.w - 4), 16); ctx.clip();
+      ctx.fillStyle = C.deep; ctx.textAlign = 'left';
+      ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || ''), r.x + 7, r.y + 9);
+      ctx.restore();
+    }
+  }
+
+  drawSections(ctx) {
+    const v = this.view;
+    this.song.sections.forEach((s) => {
+      const x0 = v.beatToX(s.start), x1 = v.beatToX(s.end), y0 = v.trackTop(Math.max(0, s.firstTrack)), y1 = v.trackTop(s.lastTrack) + v.blockH(s.lastTrack);
+      ctx.strokeStyle = alpha(C.accent, 0.7); ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0, y1 - y0 - 2); ctx.setLineDash([]);
+    });
+  }
+
+  drawAddTrack(ctx) {
+    const v = this.view, y = v.trackTop(v.song.tracks.length) + 4;
+    ROUND(ctx, 10, y, v.headerW - 20, 24, 6); ctx.fillStyle = C.control; ctx.fill();
+    ctx.fillStyle = C.dim; ctx.textAlign = 'center'; ctx.fillText('+ Add track', v.headerW / 2, y + 12); ctx.textAlign = 'left';
+  }
+
+  drawRuler(ctx) {
+    const v = this.view, song = this.song, bb = v.barBeats;
+    ctx.fillStyle = C.deep; ctx.fillRect(0, 0, v.width, RULER_H);
+    ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, 0, v.width - v.headerW, RULER_H); ctx.clip();
+    const first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
+    const barStep = Math.max(1, Math.ceil(46 / (v.ppb * bb)));   // label every n-th bar when zoomed out
+    ctx.textAlign = 'left'; ctx.fillStyle = C.dim;
+    for (let b = first; b <= last; ++b) {
+      const x = Math.round(v.beatToX(b)), bar = b % bb === 0, n = Math.floor(b / bb) + 1;
+      if (bar) {
+        if ((n - 1) % barStep) continue;
+        ctx.fillStyle = C.gridBar; ctx.fillRect(x, 6, 1, RULER_H - 6);
+        ctx.fillStyle = C.text; ctx.fillText(String(n), x + 4, 21);
+      } else if (v.ppb >= 28) {
+        ctx.fillStyle = C.gridBeat; ctx.fillRect(x, RULER_H - 8, 1, 8);
+        if (v.ppb >= 52) { ctx.fillStyle = C.dim; ctx.fillText(`${n}.${(b % bb) + 1}`, x + 3, 21); }
+      }
+    }
+    song.markers.forEach((m) => {
+      const x = v.beatToX(m.beat);
+      ctx.fillStyle = C.armedMark; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x, 8); ctx.fill();
+      ctx.fillStyle = C.armedMark; ctx.fillText(m.name, x + 9, 8);
+    });
+    song.sections.forEach((s) => {
+      const x0 = v.beatToX(s.start), x1 = v.beatToX(s.end);
+      ctx.fillStyle = alpha(C.accent, 0.35); ctx.fillRect(x0, RULER_H - 4, x1 - x0, 4);
+      ctx.fillStyle = C.accent; ctx.fillText(s.name, x0 + 4, RULER_H - 11);
+    });
+    ctx.restore();
+    ctx.fillStyle = C.deep; ctx.fillRect(0, 0, v.headerW, RULER_H);
+    ctx.fillStyle = C.dim; ctx.fillText(`${song.bpm} bpm  ${song.timeSigNum}/${song.timeSigDen}`, 12, RULER_H / 2);
+    ctx.fillStyle = C.edge; ctx.fillRect(0, RULER_H - 1, v.width, 1);
+  }
+
+  drawPlayhead(ctx) {
+    const v = this.view, x = v.beatToX(this.app.position());
+    if (x < v.headerW - 1 || x > v.width) return;
+    ctx.fillStyle = C.playhead; ctx.fillRect(Math.round(x), 0, 2, v.height);
+    ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x + 1, 8); ctx.fill();
+  }
+
+  drawScrollbar(ctx) {
+    const v = this.view, total = v.contentHeight(), vis = v.height - RULER_H;
+    if (total <= vis) return;
+    const th = Math.max(24, vis * vis / total), ty = RULER_H + (vis - th) * (v.scrollY / v.maxScrollY());
+    ROUND(ctx, v.width - SCROLL_W + 3, ty, 6, th, 3); ctx.fillStyle = alpha(C.gridBar, 0.5); ctx.fill();
+  }
+
+  // ---- input ----------------------------------------------------------------------------------------------------
+  attach() {
+    const c = this.canvas;
+    c.addEventListener('pointerdown', (e) => this.down(e));
+    c.addEventListener('pointermove', (e) => this.move(e));
+    c.addEventListener('pointerup', (e) => this.up(e));
+    c.addEventListener('pointercancel', () => this.cancel());
+    c.addEventListener('dblclick', (e) => this.dbl(e));
+    c.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    new ResizeObserver(() => this.resize()).observe(c);
+  }
+  pos(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+
+  down(e) {
+    const { x, y } = this.pos(e), v = this.view, song = this.app.history.current;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.canvas.focus();
+    if (y < RULER_H && x >= v.headerW) {                                   // ruler: move the playhead
+      this.drag = { kind: 'seek' };
+      return this.app.seek(v.snap(v.xToBeat(x), e.altKey));
+    }
+    if (x < v.headerW) return this.headerDown(x, y, e);
+    const hit = v.hitClip(x, y);
+    if (!hit) {
+      const t = v.trackAt(y);
+      if (t === -2 && x < v.headerW) return;
+      this.drag = { kind: 'marquee', x0: x, y0: y, add: e.shiftKey, base: e.shiftKey ? this.sel : [] };
+      if (!e.shiftKey) this.sel = [];
+      this.marquee = { x0: x, y0: y, x1: x, y1: y };
+      return this.redraw();
+    }
+    const { t, i } = hit, edge = v.edgeOf(t, i, x);
+    if (e.shiftKey) {
+      this.sel = this.isSel(t, i) ? this.sel.filter(([a, b]) => !(a === t && b === i)) : [...this.sel, [t, i]];
+      this.app.selectionChanged?.(); return this.redraw();
+    }
+    if (!this.isSel(t, i)) this.sel = [[t, i]];
+    this.app.selectionChanged?.();
+    const c = song.tracks[t].clips[i];
+    if (edge) this.drag = { kind: 'trim', edge, t, i, song, start: c.start, end: c.start + c.length, moved: false };
+    else this.drag = { kind: 'move', song, sel: this.sel.map((p) => [...p]), x0: x, y0: y, beat0: v.xToBeat(x), t, i, moved: false, track0: t };
+    this.redraw();
+  }
+
+  headerDown(x, y, e) {
+    const v = this.view, t = v.trackAt(y);
+    if (t === -2) return this.app.addTrack();
+    if (t < 0) return;
+    const top = v.trackTop(t);
+    if (y - top < 24 && x > v.headerW - 58 && x < v.headerW - 32) return this.app.toggleArm(t);
+    if (y - top < 24 && x >= v.headerW - 32) return this.app.edit(M.changeTrack(this.app.history.current, t, (tr) => { tr.mute = !tr.mute; }), 'Mute');
+    if (x > v.headerW - 8) return;
+    this.app.edit(M.changeTrack(this.app.history.current, t, (tr) => { tr.collapsed = !tr.collapsed; }), 'Collapse');
+  }
+
+  move(e) {
+    const { x, y } = this.pos(e), v = this.view, d = this.drag;
+    if (!d) return this.hoverAt(x, y);
+    if (d.kind === 'seek') return this.app.seek(v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey));
+    if (d.kind === 'marquee') {
+      this.marquee = { x0: Math.min(d.x0, x), y0: Math.min(d.y0, y), x1: Math.max(d.x0, x), y1: Math.max(d.y0, y) };
+      const inside = v.clipsIn(this.marquee);
+      this.sel = [...d.base, ...inside.filter(([t, i]) => !d.base.some(([a, b]) => a === t && b === i))];
+      return this.redraw();
+    }
+    if (d.kind === 'move') {
+      if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
+      d.moved = true;
+      const delta = v.snap(v.xToBeat(x), e.altKey) - v.snap(d.beat0, e.altKey);
+      const dT = Math.max(0, Math.min(d.song.tracks.length - 1, v.trackAt(y) < 0 ? d.track0 : v.trackAt(y))) - d.track0;
+      const tn = d.track0 + dT, dL = v.laneAt(tn, y) - d.song.tracks[d.t].clips[d.i].lane;
+      const r = M.moveClipsTo(d.song, d.sel, delta, dT, dL);
+      if (r && !this.collides(r.song, r.placed)) { this.preview = r.song; this.sel = r.placed; this.dropOK = true; }
+      else this.dropOK = false;
+      return this.redraw();
+    }
+    if (d.kind === 'trim') {
+      d.moved = true;
+      const b = v.snap(v.xToBeat(x), e.altKey);
+      const r = d.edge === 'r' ? M.trimClip(d.song, d.t, d.i, d.start, Math.max(d.start + 1, b)) : M.trimClip(d.song, d.t, d.i, Math.min(b, d.end - 1), d.end);
+      if (r) { this.preview = r.song; this.dropOK = true; }
+      return this.redraw();
+    }
+  }
+  collides(song, placed) {   // two clips on the same lane overlapping in time: refuse the drop
+    for (const [t] of placed) {
+      const cl = song.tracks[t].clips;
+      for (let a = 0; a < cl.length; ++a) for (let b = a + 1; b < cl.length; ++b) if (cl[a].lane === cl[b].lane && M.clipsOverlap(cl[a], cl[b])) return true;
+    }
+    return false;
+  }
+
+  up() {
+    const d = this.drag; this.drag = null;
+    if (d?.kind === 'marquee') { this.marquee = null; this.app.selectionChanged?.(); return this.redraw(); }
+    if ((d?.kind === 'move' || d?.kind === 'trim') && d.moved && this.preview) {
+      const song = this.preview; this.preview = null;
+      if (this.dropOK) this.app.commit(song, d.kind === 'move' ? 'Move clips' : 'Trim clip');
+      this.setSong(this.app.history.current);
+    } else this.preview = null;
+    this.redraw();
+  }
+  cancel() { this.drag = null; this.marquee = null; this.preview = null; this.redraw(); }
+
+  hoverAt(x, y) {
+    const v = this.view; let cur = 'default';
+    const hit = x >= v.headerW && y >= RULER_H ? v.hitClip(x, y) : null;
+    if (hit) cur = v.edgeOf(hit.t, hit.i, x) ? 'ew-resize' : 'grab';
+    else if (y < RULER_H && x >= v.headerW) cur = 'pointer';
+    else if (x < v.headerW && y >= RULER_H) cur = 'pointer';
+    if (cur !== this.cursor) { this.cursor = cur; this.canvas.style.cursor = cur; }
+  }
+
+  dbl(e) {   // double click on an empty lane: a new empty clip of one bar
+    const { x, y } = this.pos(e), v = this.view;
+    if (x < v.headerW || y < RULER_H || v.hitClip(x, y)) return;
+    const t = v.trackAt(y); if (t < 0) return;
+    const bb = v.barBeats, start = Math.floor(v.xToBeat(x) / bb) * bb;
+    const r = M.pasteClip(this.app.history.current, M.newClip(0, bb), t, start, v.laneAt(t, y));
+    if (r) { this.app.commit(r.song, 'New clip'); this.sel = [[r.track, r.clip]]; this.app.selectionChanged?.(); }
+  }
+
+  wheel(e) {
+    e.preventDefault();
+    const { x } = this.pos(e), v = this.view;
+    if (e.ctrlKey || e.metaKey) v.zoomAt(Math.exp(-e.deltaY * 0.0025), x);
+    else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) v.viewStart += (e.deltaX || e.deltaY) / v.ppb;
+    else v.scrollY += e.deltaY;
+    v.clampScroll(); this.redraw();
+  }
+
+  // Keyboard commands on the selection; returns true when the key was used.
+  key(e) {
+    const song = this.app.history.current, k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    const valid = this.sel.filter(([t, i]) => song.tracks[t]?.clips[i]);
+    if (k === 'delete' || k === 'backspace') {
+      const r = M.deleteClips(song, valid); if (!r) return false;
+      this.app.commit(r.song, 'Delete clips'); this.sel = []; return true;
+    }
+    if (ctrl && k === 'a') { this.sel = song.tracks.flatMap((tr, t) => tr.clips.map((_c, i) => [t, i])); this.redraw(); return true; }
+    if (ctrl && k === 'd' && valid.length) {
+      let s = song; const placed = [];
+      for (const [t, i] of [...valid].sort((a, b) => a[0] - b[0] || b[1] - a[1])) { const r = M.duplicateClip(s, t, i); if (r) { s = r.song; placed.push([r.track, r.clip]); } }
+      this.app.commit(s, 'Duplicate clips'); this.sel = placed; return true;
+    }
+    if (k === 's' && !ctrl && valid.length) {                               // split at the playhead
+      let s = song, n = 0;
+      for (const [t, i] of [...valid].sort((a, b) => a[0] - b[0] || b[1] - a[1])) { const r = M.splitClip(s, t, i, this.app.position()); if (r) { s = r.song; ++n; } }
+      if (!n) return false;
+      this.app.commit(s, 'Split clips'); this.sel = []; return true;
+    }
+    if (k === 'm' && !ctrl && valid.length) {                               // mute / unmute clips
+      const on = !valid.every(([t, i]) => song.tracks[t].clips[i].muted); let s = song;
+      for (const [t, i] of valid) s = M.changeTrack(s, t, (tr) => { tr.clips[i].muted = on; })?.song ?? s;
+      this.app.commit(s, 'Mute clips'); return true;
+    }
+    if (k === 'l' && !ctrl && valid.length) {                               // loop on/off
+      let s = song; for (const [t, i] of valid) s = M.toggleLoop(s, t, i)?.song ?? s;
+      this.app.commit(s, 'Loop clips'); return true;
+    }
+    return false;
+  }
+}

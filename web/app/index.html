@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Loopcake</title>
+<style>
+ html,body{height:100%;margin:0;background:#2b1f38;color:#fbeef8;font:14px system-ui,sans-serif}
+ body{display:flex;flex-direction:column}
+ #bar{display:flex;gap:6px;align-items:center;padding:6px 10px;background:#1f1629;border-bottom:1px solid #5a4670;flex-wrap:wrap}
+ #bar b{color:#ff85bd;margin-right:8px;font-size:16px}
+ button{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:4px 12px;cursor:pointer}
+ button:hover:not(:disabled){background:#5a4670} button:disabled{opacity:.4;cursor:default} button.on{background:#ff85bd;color:#1f1629}
+ label.file{cursor:pointer} input[type=file]{display:none} #pos{font-variant-numeric:tabular-nums;min-width:90px;color:#b9a3c4}
+ #status{margin-left:auto;color:#b9a3c4} #status.err{color:#ff6b6b}
+ canvas{flex:1;width:100%;min-height:0;outline:none;touch-action:none}
+</style></head><body>
+<div id="bar">
+ <b>Loopcake</b>
+ <button id="start">Start audio</button>
+ <button id="play" disabled>Play</button>
+ <button id="rewind" disabled>&#9198;</button>
+ <span id="pos">1.1</span>
+ <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
+ <button id="zin">+</button><button id="zout">&minus;</button>
+ <button id="demo">Demo song</button>
+ <label class="file"><button onclick="this.nextElementSibling.click()">Open&hellip;</button><input id="file" type="file" accept=".dawproj,.json"></label>
+ <button id="save">Save</button>
+ <span id="status">Click a clip to select, drag to move, drag its edge to trim. S splits at the playhead, Delete removes, Ctrl+D duplicates, double-click an empty lane makes a clip.</span>
+</div>
+<canvas id="tl" tabindex="0"></canvas>
+<script type="module" src="app.mjs"></script>
+</body></html>

@@ -1,0 +1,99 @@
+// Loopcake web app: ties the timeline view to the song history and the engine.
+import { EngineClient } from '../host/engine-client.mjs';
+import * as M from '../model.mjs';
+import { writeSnapshot } from '../snapshot.mjs';
+import { Timeline } from './timeline.mjs';
+
+const $ = (id) => document.getElementById(id);
+let engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0;
+
+const history = new M.History(M.parseProject(demoProject()));
+const app = {
+  history, armed: 0,
+  position: () => (engine ? engine.beats : lastBeats),
+  commit(song, label) { history.commit(song); afterEdit(); },
+  edit(r, label) { if (r) this.commit(r.song, label); },
+  seek(beat) { lastBeats = beat; engine?.setPosition(beat); timeline.redraw(); },
+  addTrack() { const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
+  toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); },
+  selectionChanged() {},
+};
+const timeline = new Timeline($('tl'), app);
+window.loopcake = { app, timeline };     // for debugging and tests
+
+function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
+function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
+async function sync() {      // hand the song to the engine (playback position survives)
+  if (!engine) return;
+  const seq = ++loadSeq, at = engine.beats;
+  const n = await engine.loadSong(writeSnapshot(history.current));
+  if (n < 0 && seq === loadSeq) setStatus('The engine rejected the song', true);
+  else if (playing === false) engine.setPosition(at);
+}
+function afterEdit() { timeline.setSong(history.current); buttons(); sync(); }
+function replaceSong(song, label) {
+  history.reset(song); timeline.sel = []; app.armed = Math.min(app.armed, song.tracks.length - 1);
+  timeline.view.viewStart = 0; timeline.view.scrollY = 0; lastBeats = 0;
+  afterEdit(); setStatus(label);
+}
+
+// ---- transport
+$('start').onclick = async () => {
+  try {
+    ctx = new AudioContext({ latencyHint: 'interactive' }); await ctx.resume();
+    engine = await EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' });
+  } catch (e) { return setStatus('Audio engine: ' + e.message, true); }
+  engine.onError = (e) => setStatus(e.message, true);
+  engine.onStatus = () => { timeline.redraw(); showPos(); };
+  engine.setArmed(app.armed);
+  for (const id of ['play', 'rewind']) $(id).disabled = false;
+  $('start').disabled = true;
+  await sync(); setStatus('Audio engine running.');
+};
+function showPos() {
+  const b = app.position(), bb = history.current.timeSigNum * 4 / history.current.timeSigDen;
+  $('pos').textContent = `${Math.floor(b / bb) + 1}.${Math.floor(b % bb) + 1}`;
+}
+function togglePlay() {
+  if (!engine) return;
+  playing = !playing; playing ? engine.setPlaying(true) : engine.stop();
+  $('play').textContent = playing ? 'Stop' : 'Play'; $('play').classList.toggle('on', playing);
+}
+$('play').onclick = togglePlay;
+$('rewind').onclick = () => app.seek(0);
+$('undo').onclick = () => { if (history.undo()) { timeline.sel = []; afterEdit(); } };
+$('redo').onclick = () => { if (history.redo()) { timeline.sel = []; afterEdit(); } };
+$('zin').onclick = () => { timeline.view.zoomAt(1.4, timeline.view.headerW + 200); timeline.redraw(); };
+$('zout').onclick = () => { timeline.view.zoomAt(1 / 1.4, timeline.view.headerW + 200); timeline.redraw(); };
+$('demo').onclick = () => replaceSong(M.parseProject(demoProject()), 'Demo song');
+$('file').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const song = M.loadProject(await f.text());
+  song ? replaceSong(song, 'Opened ' + f.name) : setStatus(f.name + ' is not a Loopcake project', true);
+};
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([M.serializeProject(history.current)], { type: 'application/json' }));
+  a.download = 'song.dawproj'; a.click(); URL.revokeObjectURL(a.href); history.markSaved();
+};
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
+  else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
+  else if (k === ' ') { e.preventDefault(); togglePlay(); }
+  else if (timeline.key(e)) e.preventDefault();
+});
+timeline.resize(); buttons(); showPos();
+
+function demoProject() {
+  const clips = (n, fn) => Array.from({ length: n }, (_, bar) => ({ start: bar * 4, length: 4, notes: fn(bar, bar % 2 ? 53 : 57) }));
+  const hat = [0.5, 1.5, 2.5, 3.5].map((s) => [s, 0.25, 42, 0.5]);
+  return { version: 2, bpm: 110, master: 0.9, tracks: [
+    { name: 'Chords', instrument: 'synth', volume: 0.7, colour: 0, clips: clips(8, (b, r) => [[0, 3.5, r, 0.7], [0, 3.5, r + 3, 0.7], [0, 3.5, r + 7, 0.7]]) },
+    { name: 'Drums', instrument: 'drums', volume: 0.8, colour: 2, clips: clips(8, () => [[0, 0.25, 36, 1], [1, 0.25, 38, 0.9], [2, 0.25, 36, 1], [3, 0.25, 38, 0.9], ...hat]) },
+    { name: 'Bass', instrument: 'bass', volume: 0.8, colour: 5, clips: clips(8, (b, r) => [[0, 1, r - 24, 0.9], [2, 1, r - 24, 0.9], [3, 0.5, r - 17, 0.8]]) },
+    { name: 'Keys', instrument: 'piano', volume: 0.6, colour: 7, clips: clips(4, (b, r) => [[0.5, 0.5, r + 12, 0.6], [1.5, 0.5, r + 15, 0.6], [2.5, 1, r + 19, 0.6]]).map((c) => ({ ...c, start: c.start + 8 })) },
+    { name: 'Empty', instrument: 'synth', colour: 3, clips: [] },
+  ] };
+}
