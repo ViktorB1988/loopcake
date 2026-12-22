@@ -18,6 +18,8 @@ assert.deepEqual(n.map((x) => [x.pitch, x.start, x.length]), [[52, 0, 1]]);
 // still held at the end is closed at endBeat; unmatched note-off ignored
 n = notesFromEvents(flat(ev(6, 0x90, 64, 64), ev(1, 0x80, 99, 0)), opt);
 assert.deepEqual(n.map((x) => [x.pitch, x.start, x.length]), [[64, 6, 2]]);
+// a broken offset (NaN) must not produce broken notes
+assert.ok(notesFromEvents(flat(ev(1, 0x90, 60, 127), ev(2, 0x80, 60, 0)), { ...opt, offsetSeconds: NaN })[0].start === 1);
 // clip: starts at the take start, length covers the take; first take on lane 0, second on a new lane
 const song = newSong();
 let r = addRecordedClip(song, 0, notesFromEvents(flat(ev(1, 0x90, 60, 100), ev(1.5, 0x80, 60, 0)), opt), { startBeat: 0, endBeat: 4 });

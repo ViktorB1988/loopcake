@@ -7,6 +7,7 @@ const f32 = Math.fround;
 // Returns notes in absolute beats. Keys let go during the count-in are dropped; keys still down at the take's start begin there; keys still down at the
 // end are closed at endBeat.
 export function notesFromEvents(events, { bpm, sampleRate, offsetSeconds = 0, startBeat, endBeat }) {
+  if (!Number.isFinite(offsetSeconds)) offsetSeconds = 0;
   const spb = 60 / bpm * sampleRate, off = offsetSeconds * bpm / 60;
   const held = new Map(), notes = [];
   for (let i = 0; i + 3 < events.length; i += 4) {
@@ -25,7 +26,7 @@ export function notesFromEvents(events, { bpm, sampleRate, offsetSeconds = 0, st
     }
   }
   for (const [pitch, h] of held) notes.push({ start: h.start, length: Math.max(0.0625, endBeat - h.start), pitch, velocity: h.velocity / 127 });
-  return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+  return notes.filter((n) => Number.isFinite(n.start) && Number.isFinite(n.length)).sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 
 // Puts the notes into a new clip on `track`: it starts at the take's start (or at the first note when a clip already covers that spot),

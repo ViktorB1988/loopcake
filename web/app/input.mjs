@@ -7,7 +7,7 @@ export class Input {
   constructor({ onMidi, keyboardEl, statusEl }) {
     this.onMidi = onMidi; this.kbd = keyboardEl; this.statusEl = statusEl;
     this.octave = 4; this.keysOn = false; this.down = new Map();   // computer key -> pitch
-    this.shown = new Set();
+    this.shown = new Set(); this.count = 0;   // note-ons seen from any source (for diagnosing)
     this.midiText = 'MIDI: not started';
     this.buildKeyboard(); this.attachKeys();
   }
@@ -27,7 +27,7 @@ export class Input {
   }
   fromDevice(m) {
     const [s, a = 0, b = 0] = m.data, c = s & 0xf0;
-    if (c === 0x90 || c === 0x80) { this.light(a, c === 0x90 && b > 0); this.onMidi(s & 0xf0, a, b, m.timeStamp); }
+    if (c === 0x90 || c === 0x80) { if (c === 0x90 && b > 0) this.count++; this.light(a, c === 0x90 && b > 0); this.onMidi(s & 0xf0, a, b, m.timeStamp); }
   }
 
   // ---- computer keys
@@ -49,7 +49,7 @@ export class Input {
     }, true);
     window.addEventListener('blur', () => this.releaseAll());
   }
-  play(pitch, on, vel = 100, ts) { this.light(pitch, on); this.onMidi(on ? 0x90 : 0x80, pitch, on ? vel : 0, ts ?? performance.now()); }
+  play(pitch, on, vel = 100, ts) { if (on) this.count++; this.light(pitch, on); this.onMidi(on ? 0x90 : 0x80, pitch, on ? vel : 0, ts ?? performance.now()); }
   releaseAll() { for (const [k, p] of this.down) this.play(p, false); this.down.clear(); }
 
   // ---- on-screen keyboard (3 octaves from C3)

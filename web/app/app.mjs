@@ -55,7 +55,7 @@ $('start').onclick = async () => {
   engine.onError = (e) => setStatus(e.message, true);
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
-  engine.onStatus = () => { timeline.redraw(); roll.redraw(); showPos(); };
+  engine.onStatus = () => { if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); showPos(); };
   engine.setArmed(app.armed);
   for (const id of ['play', 'rewind', 'rec', 'metro']) $(id).disabled = false;
   $('kbwrap').style.display = 'flex'; timeline.resize(); input.startMidi();
@@ -81,7 +81,7 @@ function startRecording() {
   if (!engine || playing) return;
   if (app.armed < 0) return setStatus('Arm a track first (the R button in its header).', true);
   const startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
-  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm };
+  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count };
   roll.close();
   engine.startRecording(startBeat, 3);
   playing = true; $('play').textContent = 'Stop'; $('play').classList.add('on'); $('rec').classList.add('on');
@@ -91,12 +91,17 @@ function finishRecording() {
   const r = rec, endBeat = Math.max(r.startBeat, engine.beats);
   setTimeout(() => {            // the engine hands over the last block's events a moment after stopping
     if (rec === r) rec = null;
-    const offset = engine.outputLatency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
+    const latency = Number.isFinite(engine.outputLatency) ? engine.outputLatency : (ctx.outputLatency > 0 ? ctx.outputLatency : ctx.baseLatency || 0);   // (a stale cached engine-client has no outputLatency)
+    const offset = latency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
     const notes = notesFromEvents(r.events, { bpm: r.bpm, sampleRate: ctx.sampleRate, offsetSeconds: offset, startBeat: r.startBeat, endBeat });
     const res = addRecordedClip(history.current, r.track, notes, { startBeat: r.startBeat, endBeat, quantize: +$('rq').value });
-    if (!res) return setStatus('Nothing was played.');
+    if (!res) {
+      const seen = input.count - r.inputs;
+      return setStatus(seen === 0 ? 'Nothing was played: no key or MIDI note reached the app. ' + input.midiText + '. Press Keys to use the computer keyboard.'
+        : `Nothing was kept: ${seen} notes were played but the engine recorded ${r.events.length / 4} events (is track ${r.track + 1} armed? is the song loaded?).`, true);
+    }
     app.commit(res.song, 'Record');
-    timeline.setSelection([[res.track, res.clip]]);
+    timeline.setSelection([[res.track, res.clip]]); timeline.reveal(res.track, res.clip);
     setStatus(`Recorded ${notes.length} notes (compensated ${(offset * 1000).toFixed(0)} ms of latency).`);
   }, 200);
 }

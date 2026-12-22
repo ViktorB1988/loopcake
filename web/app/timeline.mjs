@@ -19,6 +19,19 @@ export class Timeline {
   get song() { return this.preview ?? this.app.history.current; }
   setSong(song) { this.view.song = song; this.preview = null; this.view.clampScroll(); this.redraw(); }
   setSelection(sel) { this.sel = sel; this.redraw(); }
+  // Scrolls so that a clip is in view (both ways).
+  reveal(t, i) {
+    const v = this.view, c = v.song.tracks[t]?.clips[i]; if (!c) return;
+    if (c.start < v.viewStart || c.start > v.viewStart + v.visibleBeats() - 1) v.viewStart = Math.max(0, c.start - 1);
+    const top = v.trackTop(t) + v.scrollY - RULER_H, h = v.blockH(t), vis = v.height - RULER_H;
+    if (top < v.scrollY) v.scrollY = top; else if (top + h > v.scrollY + vis) v.scrollY = top + h - vis;
+    v.clampScroll(); this.redraw();
+  }
+  // Page-flips the view when the playhead runs off the right edge (or is left of it).
+  follow(beat) {
+    const v = this.view;
+    if (beat > v.viewStart + v.visibleBeats() - 0.5 || beat < v.viewStart) { v.viewStart = Math.max(0, beat - 1); this.redraw(); }
+  }
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
 
   resize() {
