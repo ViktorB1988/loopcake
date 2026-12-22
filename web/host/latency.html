@@ -84,7 +84,9 @@ async function onsetTimings() {
   log(`    note event -> first sample on the audio clock (engine queue latency 8 ms + block granularity), ms:\n    ${sa ? fmt(sa, 'ms') : 'no onset detected (is the audio device running?)'}`);
   if (wall.length) log(`    same, as seen on the main thread (adds message passing and timer polling, not the device), ms:\n    ${fmt(stats(wall), 'ms')}`);
   const outLat = (ctx.outputLatency ?? 0) * 1000;
-  if (sa) log(`    estimate key -> speaker: ${(sa.median + outLat).toFixed(1)} ms (median onset ${sa.median.toFixed(1)} + reported output latency ${outLat.toFixed(1)}; MIDI USB and OS input not included)`);
+  // The first number (onset on the audio clock) is measured against the clock of what is being heard, so it already contains the device's output latency:
+  // onset - heard-clock = output latency + the path to the next block. Adding the output latency again would count it twice.
+  if (sa && wall.length) log(`    estimate key -> speaker: ${(stats(wall).median + outLat).toFixed(1)} ms (main-thread path ${stats(wall).median.toFixed(1)} + reported output latency ${outLat.toFixed(1)}; MIDI USB and OS input not included)\n    check: median onset ${sa.median.toFixed(1)} ms should be about output latency + path = ${(outLat + stats(wall).median).toFixed(1)} ms`);
   return { baseLatencyMs: ctx.baseLatency * 1000, outputLatencyMs: outLat, onset: sa };
 }
 
