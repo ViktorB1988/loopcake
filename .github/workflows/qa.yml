@@ -1,0 +1,28 @@
+# Automated checks for pushes to the QA branch. Runs on GitHub's servers and does not block development on main.
+name: QA
+
+on:
+  push:
+    branches: [QA]
+  workflow_dispatch:      # also startable by hand from the Actions tab
+
+jobs:
+  web-quick:
+    name: Web app quick tests (Node only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check of every web module
+        run: |
+          set -e
+          for f in web/*.mjs web/app/*.mjs web/host/*.mjs web/host/worklet.js; do node --check "$f"; echo "ok $f"; done
+      - name: Timeline geometry
+        run: node web/test_geometry.mjs
+      - name: Piano roll geometry
+        run: node web/test_roll_geometry.mjs
+      - name: Recording (events to notes and clip)
+        run: node web/test_record.mjs
