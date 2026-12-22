@@ -95,6 +95,9 @@ private:
     bool stepPending = false;
     void startRecording(bool silent = false);
     void handleRecordKey();
+    int recCutLane = -1;       // lane of the clips cut (S) from the running recording: all of them stay on one lane (-1: not chosen yet)
+    bool cutRecordingClip();   // S while recording: what was played so far becomes a clip, recording goes on
+    void stretchSelectedClips(double factor);
     void pollRecordHold();
     juce::uint32 rKeyDownMs = 0, recBtnDownMs = 0;
     bool recLongFired = false;

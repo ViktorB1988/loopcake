@@ -248,6 +248,9 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         case Instrument::raveStab:   case Instrument::acidPluck:
         case Instrument::reeseBass:  case Instrument::fmBass:   case Instrument::moogBass: case Instrument::wobbleBass:
         case Instrument::rumbleBass: case Instrument::pluckBass:
+        case Instrument::clarinet:   case Instrument::oboe:     case Instrument::bassoon:  case Instrument::saxophone:
+        case Instrument::trumpet:    case Instrument::trombone: case Instrument::frenchHorn: case Instrument::recorder: case Instrument::panFlute:
+        case Instrument::xylophone:  case Instrument::woodBlock: case Instrument::templeBlock: case Instrument::logDrum: case Instrument::claves:
         case Instrument::aurora:     case Instrument::tapePad:  case Instrument::cathedral: case Instrument::frozen:
         case Instrument::nebula:     case Instrument::musicBox: case Instrument::wind:      case Instrument::waves:
             tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
@@ -290,6 +293,20 @@ void MainComponent::openInstrumentPicker(int t)
         { "Chip lead", "25 % pulse wave, 8-bit game sound", "chip chiptune 8-bit game pulse square", (int) Instrument::chip, "Leads and winds" },
         { "Brass", "Saw section whose filter opens after the attack", "brass trumpet horn section stab", (int) Instrument::brass, "Leads and winds" },
         { "Flute", "Soft sine with breath noise and vibrato", "flute wind breath recorder woodwind", (int) Instrument::flute, "Leads and winds" },
+        { "Clarinet", "Hollow, woody reed (odd harmonics)", "clarinet wood woodwind reed hollow orchestra", (int) Instrument::clarinet, "Wood and brass" },
+        { "Oboe", "Nasal, penetrating double reed", "oboe wood woodwind reed nasal orchestra", (int) Instrument::oboe, "Wood and brass" },
+        { "Bassoon", "Low, reedy and warm", "bassoon wood woodwind reed low orchestra", (int) Instrument::bassoon, "Wood and brass" },
+        { "Saxophone", "Reedy sax with delayed vibrato and a little growl", "sax saxophone alto tenor jazz wood brass reed", (int) Instrument::saxophone, "Wood and brass" },
+        { "Trumpet", "Bright brass that blats open on every note", "trumpet brass horn bright fanfare", (int) Instrument::trumpet, "Wood and brass" },
+        { "Trombone", "Darker, slower brass", "trombone brass slide horn dark", (int) Instrument::trombone, "Wood and brass" },
+        { "French horn", "Mellow, round brass with a soft attack", "french horn brass mellow round orchestra", (int) Instrument::frenchHorn, "Wood and brass" },
+        { "Recorder", "Pure, simple wooden flute with a little chiff", "recorder wood flute woodwind pure simple", (int) Instrument::recorder, "Wood and brass" },
+        { "Pan flute", "Airy flute with plenty of breath", "pan flute panpipes breath airy wood woodwind", (int) Instrument::panFlute, "Wood and brass" },
+        { "Xylophone", "Bright wooden bars with a quick 'tok'", "xylophone wood mallet bars percussion marimba wooden", (int) Instrument::xylophone, "Wooden percussion" },
+        { "Wood block", "Short, hollow wooden knock", "wood block woodblock knock percussion click wooden", (int) Instrument::woodBlock, "Wooden percussion" },
+        { "Temple block", "Rounder, lower wooden thump", "temple block wood thump percussion hollow wooden", (int) Instrument::templeBlock, "Wooden percussion" },
+        { "Log drum", "Round slit-drum tone that drops in pitch", "log drum slit drum wood tongue amapiano percussion wooden", (int) Instrument::logDrum, "Wooden percussion" },
+        { "Claves", "Two hard sticks: a very short tick", "claves sticks wood tick percussion wooden", (int) Instrument::claves, "Wooden percussion" },
         { "Strings", "Warm detuned pad with a slow attack", "strings pad ensemble warm ambient orchestra", (int) Instrument::strings, "Pads and strings" },
         { "Warm pad", "Slow, dark and wide pad", "pad warm ambient soft atmosphere", (int) Instrument::warmPad, "Pads and strings" },
         { "Drone", "Deep, slowly breathing low drone", "drone ambient dark low sustain atmosphere", (int) Instrument::drone, "Ambient" },

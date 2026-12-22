@@ -480,8 +480,28 @@ int main()
         const auto cfg = slotCfg(t, laneSlots);
         CHECK(cfg.ownPan && !cfg.ownArp);
     }
+    // Removing a bar: clips inside go away, clips across it are cut, everything after moves left.
+    {
+        Song s; s.tracks.resize(1);
+        const double bar = s.barBeats();
+        Clip a; a.start = 0; a.length = bar * 3; { Note n; n.start = 0.0; n.length = 1.0; a.notes.push_back(n); Note m; m.start = bar * 2.0; m.length = 1.0; a.notes.push_back(m); }
+        Clip b; b.start = bar * 4; b.length = bar; { Note n; n.start = 0.0; n.length = 1.0; b.notes.push_back(n); }
+        s.tracks[0].clips = { a, b };
+        s.markers.push_back({ bar * 3, "x" });
+        CHECK(SongEdit::removeRange(s, bar, bar * 2));           // bar 2 goes
+        double total = 0.0;
+        for (const auto& c : s.tracks[0].clips) total += c.length;
+        CHECK(std::abs(total - bar * 3) < 1.0e-9);               // 4 bars of clips minus the removed bar
+        double lastStart = 0.0;
+        for (const auto& c : s.tracks[0].clips) lastStart = std::max(lastStart, c.start);
+        CHECK(lastStart == bar * 3);                             // the later clip moved left by one bar
+        CHECK(s.markers[0].beat == bar * 2);
+    }
     // The extra bass sounds all make a finite, audible tone.
-    for (Instrument inst : { Instrument::reeseBass, Instrument::fmBass, Instrument::moogBass, Instrument::wobbleBass, Instrument::rumbleBass, Instrument::pluckBass })
+    for (Instrument inst : { Instrument::reeseBass, Instrument::fmBass, Instrument::moogBass, Instrument::wobbleBass, Instrument::rumbleBass, Instrument::pluckBass,
+                             Instrument::clarinet, Instrument::oboe, Instrument::bassoon, Instrument::saxophone, Instrument::trumpet, Instrument::trombone,
+                             Instrument::frenchHorn, Instrument::recorder, Instrument::panFlute,
+                             Instrument::xylophone, Instrument::woodBlock, Instrument::templeBlock, Instrument::logDrum, Instrument::claves })
     {
         engine::Core core;
         core.prepare(44100.0);

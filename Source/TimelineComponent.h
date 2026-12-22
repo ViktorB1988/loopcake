@@ -95,6 +95,7 @@ public:
     std::function<void(int track, int semitones)> onTransposeTrack;   // move all notes of the track (adjust key)
     std::function<void()> onAddTrack;
     std::function<void(double beat)> onAddMarker;           // right-click on the ruler
+    std::function<void(int bar)> onRemoveBar;               // right-click on the ruler: remove that bar (0-based index)
     std::function<void(int marker, double beat)> onMoveMarker;   // a marker flag was dragged
     std::function<void(int marker)> onRenameMarker;
     std::function<void(int marker)> onDeleteMarker;

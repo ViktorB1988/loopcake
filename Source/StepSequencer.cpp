@@ -688,11 +688,21 @@ void StepSequencer::mouseDown(const juce::MouseEvent& e)
     }
     else
     {
+        // A short click on an empty step does nothing: a note is only added when the press is held a moment (then dragging paints more).
         hasSel = false;
-        addNote(row, step);
-        if (clip() != nullptr)
-            audition(rows[(size_t) row].pitch);
-        drag = Drag::add;
+        drag = Drag::pending;
+        const int serial = ++pressSerial;
+        juce::Timer::callAfterDelay(350, [safe = juce::Component::SafePointer<StepSequencer>(this), serial, row, step]
+        {
+            if (safe == nullptr || safe->pressSerial != serial || safe->drag != Drag::pending || safe->clip() == nullptr)
+                return;
+            safe->buildRows();
+            safe->addNote(row, step);
+            if (safe->clip() != nullptr)
+                safe->audition(safe->rows[(size_t) row].pitch);
+            safe->drag = Drag::add;
+            safe->repaint();
+        });
     }
     repaint();
 }
@@ -726,6 +736,12 @@ void StepSequencer::mouseDrag(const juce::MouseEvent& e)
     }
     if (drag == Drag::none || drag == Drag::velocity)
         return;
+    if (drag == Drag::pending)
+    {
+        if (rowAt((float) e.y) != lastRow || stepAt((float) e.x) != lastStep)
+            drag = Drag::none;   // the mouse left the step before the long press: nothing is added
+        return;
+    }
     const int row = rowAt((float) e.y), step = stepAt((float) e.x);
     if (row < 0 || step < 0 || (row == lastRow && step == lastStep))
         return;
@@ -846,6 +862,7 @@ void StepSequencer::mouseUp(const juce::MouseEvent&)
         setMouseCursor(juce::MouseCursor::NormalCursor);
         return;
     }
+    ++pressSerial;   // (a pending long press is over)
     if (drag == Drag::reorder && reordering)
         changed();   // publishes the new pad order
     if (drag != Drag::none && dirtyDuringDrag)

@@ -523,7 +523,7 @@ void MainComponent::saveSession(bool force)
 void MainComponent::restoreLastSession()
 {
     std::vector<OpenProject> restored;
-    int active = 0;
+    int active = 0, activeRestored = -1;
     if (const auto root = juce::JSON::parse(sessionFile()); root.isObject())
     {
         active = (int) root.getProperty("active", 0);
@@ -544,10 +544,12 @@ void MainComponent::restoreLastSession()
                 p.committed = p.song;
                 restored.push_back(std::move(p));
                 if (i == active)
-                    active = (int) restored.size() - 1;
-                else if (i < active)
-                    --active;
+                    activeRestored = (int) restored.size() - 1;   // (the position among the tabs that came back)
             }
+        if (activeRestored >= 0)
+            active = activeRestored;
+        else
+            active = (int) restored.size() - 1;   // the tab that was open is gone: the last one
     }
     if (!restored.empty())
     {

@@ -723,4 +723,61 @@ namespace SongEdit
         s.markers = std::move(marks);
         return true;
     }
+
+    // Removes the time range [start, end) from the song: clips are cut at the borders, what lies inside goes away, everything after moves
+    // left by the length of the range (clips, volume lines, markers, sections).
+    inline bool removeRange(Song& s, double start, double end)
+    {
+        const double len = end - start, eps = 1.0e-9;
+        if (len < 1.0e-6 || start < 0.0)
+            return false;
+        for (int t = 0; t < (int) s.tracks.size(); ++t)
+        {
+            splitAllAt(s.tracks[(size_t) t], t, s, start);
+            splitAllAt(s.tracks[(size_t) t], t, s, end);
+        }
+        for (auto& tr : s.tracks)
+        {
+            tr.clips.erase(std::remove_if(tr.clips.begin(), tr.clips.end(),
+                                          [&](const Clip& c) { return c.start >= start - eps && c.start + c.length <= end + eps; }), tr.clips.end());
+            for (auto& c : tr.clips)
+                if (c.start >= end - eps)
+                    c.start -= len;
+            auto fixLine = [&](std::vector<AutoPoint>& line)
+            {
+                std::vector<AutoPoint> pts;
+                for (auto p : line)
+                {
+                    if (p.beat >= end) { p.beat -= len; pts.push_back(p); }
+                    else if (p.beat < start) pts.push_back(p);
+                }
+                line = std::move(pts);
+            };
+            fixLine(tr.volumeAuto);
+            for (auto& line : tr.laneAuto)
+                fixLine(line);
+            tidyTakes(tr);
+        }
+        std::vector<Marker> marks;
+        for (auto m : s.markers)
+        {
+            if (m.beat >= end - eps) { m.beat -= len; marks.push_back(m); }
+            else if (m.beat <= start + eps) marks.push_back(m);   // (a marker inside the range goes with it)
+        }
+        s.markers = std::move(marks);
+        std::vector<Section> secs;
+        for (auto sc : s.sections)
+        {
+            if (sc.start >= end - eps) { sc.start -= len; sc.end -= len; }
+            else if (sc.end > start + eps)   // overlaps the range: it shrinks by what was removed from it
+            {
+                sc.start = std::min(sc.start, start);
+                sc.end = sc.end > end ? sc.end - len : start;
+            }
+            if (sc.end - sc.start > 0.5)
+                secs.push_back(sc);
+        }
+        s.sections = std::move(secs);
+        return true;
+    }
 }

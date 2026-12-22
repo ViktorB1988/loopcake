@@ -172,6 +172,11 @@ private:
     static constexpr double snaps[] = { 1.0, 0.5, 0.25, 0.125 };
     static constexpr const char* snapNames[] = { "1/4", "1/8", "1/16", "1/32" };
     int snapIndex = 2;
+    juce::TextButton barsLess { "- bar" }, barsMore { "+ bar" };
+    void stretchClip(double factor);   // all notes and the clip itself get longer / shorter (the clip plays slower / faster)
+    double highlightBeat = -1.0;       // clip-relative start of the beat whose ruler menu is open (-1: none)
+    void removeBeat(double from);   // takes one beat (starting at 'from', clip-relative) out of the clip; the later notes move left
+    void changeBars(int delta);   // the clip gets one bar longer / shorter
     juce::TextButton snapButton, quantizeNotesButton { "Quantize" }, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, arpMoreButton { juce::String::fromUTF8("\xE2\x96\xBE") }, othersButton { "Show other clips" };
     int contextMode = 1;   // 0 = nothing faint behind the notes, 1 = the track's other clips, 2 = other clips and the other tracks
     void updateContextButton();
@@ -193,6 +198,9 @@ private:
     bool dirty = false;
     std::vector<std::pair<int, Note>> original;   // selected notes at drag start
     std::vector<std::pair<int, Note>> others;     // unselected notes at drag start (for ripple)
+    double dragLen = -1.0;                        // length of the clip when the drag began (it grows when notes are pushed past its end)
+    std::vector<double> guides;                   // beats where an edge of a dragged note lines up with an edge of another note (drawn as lines)
+    void updateGuides(bool starts, bool ends);
     double downBeat = 0.0, anchorStart = 0.0;   // anchorStart: start of the note that was grabbed
     static constexpr double viewPad = 12.0;   // beats you can scroll past either end of the clip (to see the neighbouring clips)
     double snapAbs(double relBeat) const;     // nearest grid line, counted from the song's beat 0 (not from the clip start)

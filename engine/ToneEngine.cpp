@@ -17,6 +17,17 @@ namespace
     template <typename T> T jlimit(T lo, T hi, T v) { return v < lo ? lo : (hi < v ? hi : v); }
 
     constexpr double twoPi = 6.283185307179586;
+
+    // A sound made of the first harmonics of one pitch (amp[0] = the fundamental). Harmonics that would pass the Nyquist limit are left out.
+    double additive(double& phase, double inc, const double* amp, int n)
+    {
+        const double theta = twoPi * phase;
+        double s = 0.0;
+        for (int k = 1; k <= n && k * inc < 0.45; ++k)
+            s += amp[k - 1] * std::sin(k * theta);
+        phase = wrap(phase + inc);
+        return s;
+    }
 }
 
 Env instrumentDefaultEnv(Instrument kind, float decay)
@@ -73,6 +84,20 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::wobbleBass: return env(0.005f, 0.2f, 0.9f, 0.12f);
         case Instrument::rumbleBass: return env(0.003f, 0.3f + 0.8f * decay, 0.0f, 0.25f);
         case Instrument::pluckBass:  return env(0.001f, 0.0f, 1.0f, 0.15f);
+        case Instrument::clarinet:   return env(0.05f, 0.1f, 0.9f, 0.12f);
+        case Instrument::oboe:       return env(0.04f, 0.1f, 0.9f, 0.12f);
+        case Instrument::bassoon:    return env(0.06f, 0.1f, 0.9f, 0.15f);
+        case Instrument::saxophone:  return env(0.04f, 0.1f, 0.9f, 0.12f);
+        case Instrument::trumpet:    return env(0.03f, 0.1f, 0.85f, 0.10f);
+        case Instrument::trombone:   return env(0.07f, 0.1f, 0.85f, 0.15f);
+        case Instrument::frenchHorn: return env(0.12f, 0.15f, 0.85f, 0.25f);
+        case Instrument::recorder:   return env(0.05f, 0.1f, 0.9f, 0.10f);
+        case Instrument::panFlute:   return env(0.06f, 0.1f, 0.9f, 0.15f);
+        case Instrument::xylophone:  return env(0.001f, 0.25f + 0.8f * decay, 0.0f, 0.10f);
+        case Instrument::woodBlock:  return env(0.001f, 0.06f + 0.2f * decay, 0.0f, 0.03f);
+        case Instrument::templeBlock:return env(0.001f, 0.18f + 0.5f * decay, 0.0f, 0.05f);
+        case Instrument::logDrum:    return env(0.001f, 0.4f + 1.0f * decay, 0.0f, 0.15f);
+        case Instrument::claves:     return env(0.001f, 0.05f + 0.15f * decay, 0.0f, 0.02f);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -394,6 +419,113 @@ float ToneVoice::nextSample(float tone)
             const double breath = (rng.nextFloat() * 2.0f - 1.0f) * (0.03 + 0.05 * tone);
             return (float) (s * 0.7 + breath);
         }
+        case Instrument::clarinet:
+        {
+            static const double amp[9] = { 1.0, 0.02, 0.5, 0.02, 0.25, 0.02, 0.12, 0.0, 0.06 };   // odd harmonics only: hollow, woody
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 5.2 * age) * std::min(1.0, age);
+            return (float) (additive(ph[0], inc * vib, amp, 9) * 0.55 + (rng.nextFloat() * 2.0f - 1.0f) * 0.015);
+        }
+        case Instrument::oboe:
+        {
+            static const double amp[8] = { 1.0, 0.9, 0.7, 0.5, 0.4, 0.25, 0.15, 0.1 };   // strong middle harmonics: nasal
+            const double vib = 1.0 + 0.005 * std::sin(twoPi * 5.6 * age) * std::min(1.0, age * 1.5);
+            return (float) (additive(ph[0], inc * vib, amp, 8) * 0.45);
+        }
+        case Instrument::bassoon:
+        {
+            static const double amp[8] = { 1.0, 0.8, 0.6, 0.45, 0.3, 0.2, 0.12, 0.08 };
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 4.8 * age) * std::min(1.0, age);
+            return (float) (additive(ph[0], inc * vib, amp, 8) * 0.5);
+        }
+        case Instrument::saxophone:
+        {
+            const double vib = 1.0 + 0.006 * std::sin(twoPi * 5.5 * age) * std::clamp((age - 0.25) * 2.0, 0.0, 1.0);   // vibrato comes in after the start
+            const double growl = 1.0 - 0.12 * (0.5 + 0.5 * std::sin(twoPi * 26.0 * age));
+            const double s = 0.6 * sawOf(ph[0], inc * vib) + 0.4 * std::sin(twoPi * ph[1]);
+            ph[0] = wrap(ph[0] + inc * vib);
+            ph[1] = wrap(ph[1] + inc * vib * 2.0);
+            return (float) (s * growl * 0.7 + (rng.nextFloat() * 2.0f - 1.0f) * 0.03);
+        }
+        case Instrument::trumpet:
+        {
+            static const double amp[10] = { 0.5, 0.9, 1.0, 0.9, 0.7, 0.55, 0.4, 0.3, 0.2, 0.15 };   // bright: the middle harmonics lead
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 5.4 * age) * std::clamp((age - 0.3) * 2.0, 0.0, 1.0);
+            return (float) (additive(ph[0], inc * vib, amp, 10) * 0.4);
+        }
+        case Instrument::trombone:
+        {
+            static const double amp[8] = { 1.0, 0.9, 0.7, 0.5, 0.35, 0.25, 0.15, 0.1 };
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 5.0 * age) * std::clamp((age - 0.3) * 2.0, 0.0, 1.0);
+            return (float) (additive(ph[0], inc * vib, amp, 8) * 0.5);
+        }
+        case Instrument::frenchHorn:
+        {
+            static const double amp[6] = { 1.0, 0.7, 0.45, 0.25, 0.12, 0.06 };   // mellow: the upper harmonics are weak
+            const double vib = 1.0 + 0.002 * std::sin(twoPi * 4.8 * age) * std::clamp((age - 0.3) * 2.0, 0.0, 1.0);
+            return (float) (additive(ph[0], inc * vib, amp, 6) * 0.6);
+        }
+        case Instrument::recorder:
+        {
+            static const double amp[3] = { 1.0, 0.08, 0.03 };   // nearly a sine, a little chiff at the start
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 5.0 * age) * std::clamp((age - 0.4) * 2.0, 0.0, 1.0);
+            const double breath = (rng.nextFloat() * 2.0f - 1.0f) * (0.012 + 0.03 * std::exp(-age * 10.0));
+            return (float) (additive(ph[0], inc * vib, amp, 3) * 0.7 + breath);
+        }
+        case Instrument::panFlute:
+        {
+            static const double amp[2] = { 1.0, 0.1 };
+            const double vib = 1.0 + 0.003 * std::sin(twoPi * 4.6 * age) * std::min(1.0, age);
+            const double breath = (rng.nextFloat() * 2.0f - 1.0f) * (0.05 + 0.08 * tone) * (1.0 + 3.0 * std::exp(-age * 6.0));   // airy
+            return (float) (additive(ph[0], inc * vib, amp, 2) * 0.65 + breath);
+        }
+        case Instrument::xylophone:
+        {
+            // A wooden bar: the fundamental plus partials at 3x and about 6x that die away much faster (that is the "tok").
+            const double th = twoPi * ph[0];
+            const double up = 0.3 + 0.9 * tone;
+            const double s = std::sin(th) + up * 0.55 * std::exp(-age * 18.0) * std::sin(3.0 * th) + up * 0.3 * std::exp(-age * 35.0) * std::sin(6.1 * th)
+                           + (rng.nextFloat() * 2.0f - 1.0f) * 0.15 * std::exp(-age * 120.0);   // the click of the mallet
+            ph[0] = wrap(ph[0] + inc);
+            return (float) (s * 0.5);
+        }
+        case Instrument::woodBlock:
+        {
+            // Two short, hollow resonances plus a click.
+            const double a = std::sin(twoPi * ph[0]) * std::exp(-age * 45.0);
+            const double b = 0.6 * std::sin(twoPi * ph[1]) * std::exp(-age * 80.0);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * (2.4 + 0.5 * tone));
+            return (float) ((a + b + (rng.nextFloat() * 2.0f - 1.0f) * 0.2 * std::exp(-age * 200.0)) * 0.9);
+        }
+        case Instrument::templeBlock:
+        {
+            // Lower and rounder than the wood block: a hollow thump whose pitch sinks a little.
+            const double bendF = 1.0 + 0.06 * std::exp(-age * 40.0);
+            const double a = std::sin(twoPi * ph[0]) * std::exp(-age * 16.0);
+            const double b = 0.35 * std::sin(twoPi * ph[1]) * std::exp(-age * 30.0);
+            ph[0] = wrap(ph[0] + inc * bendF);
+            ph[1] = wrap(ph[1] + inc * 1.58 * bendF);
+            return (float) ((a + b) * 0.9);
+        }
+        case Instrument::logDrum:
+        {
+            // A slit drum: a round tone that drops in pitch at the start, with a hollow overtone.
+            const double bendF = 1.0 + 0.09 * std::exp(-age * 28.0);
+            const double a = std::sin(twoPi * ph[0]) * (0.7 + 0.3 * std::exp(-age * 3.0));
+            const double b = (0.15 + 0.35 * tone) * std::sin(twoPi * ph[1]) * std::exp(-age * 9.0);
+            ph[0] = wrap(ph[0] + inc * bendF);
+            ph[1] = wrap(ph[1] + inc * 2.0 * bendF);
+            return (float) ((a + b) * 0.7);
+        }
+        case Instrument::claves:
+        {
+            // Two hard sticks: a very short, high "tick".
+            const double a = std::sin(twoPi * ph[0]) * std::exp(-age * 80.0);
+            const double b = 0.5 * std::sin(twoPi * ph[1]) * std::exp(-age * 140.0);
+            ph[0] = wrap(ph[0] + inc * 2.0);
+            ph[1] = wrap(ph[1] + inc * 5.2);
+            return (float) ((a + b) * 0.9);
+        }
         case Instrument::drone:
         {
             // Two detuned saws an octave down plus a quiet fifth; the breathing comes from the filter in renderNextBlock.
@@ -630,12 +762,15 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
                        || kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise
                        || kind == Instrument::wind || kind == Instrument::waves || kind == Instrument::steam || kind == Instrument::crackle
                        || kind == Instrument::reeseBass || kind == Instrument::fmBass || kind == Instrument::moogBass
-                       || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass;
+                       || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass
+                       || kind == Instrument::clarinet || kind == Instrument::oboe || kind == Instrument::bassoon || kind == Instrument::saxophone
+                       || kind == Instrument::trumpet || kind == Instrument::trombone || kind == Instrument::frenchHorn;
     if (filtered)
     {
         const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass || kind == Instrument::acidSquare
                           || kind == Instrument::reeseBass || kind == Instrument::fmBass || kind == Instrument::moogBass
-                          || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass;
+                          || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass
+                          || kind == Instrument::bassoon || kind == Instrument::trombone || kind == Instrument::frenchHorn;
         const float base = lowKind ? 120.0f : 300.0f;
         float cutoff = base * std::pow(60.0f, tone);
         float q = 0.7f + 0.5f * tone;
@@ -694,6 +829,20 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
         }
         else if (kind == Instrument::rumbleBass)
             cutoff = jlimit(80.0f, 700.0f, cutoff);
+        else if (kind == Instrument::clarinet)
+            cutoff = jlimit(500.0f, 4500.0f, cutoff);
+        else if (kind == Instrument::oboe)
+            cutoff = jlimit(900.0f, 6000.0f, cutoff);
+        else if (kind == Instrument::bassoon)
+            cutoff = jlimit(300.0f, 2200.0f, cutoff * 1.5f);
+        else if (kind == Instrument::saxophone)
+            cutoff = jlimit(600.0f, 5000.0f, cutoff) * (0.5f + 0.5f * (1.0f - (float) std::exp(-age * 12.0)));
+        else if (kind == Instrument::trumpet)
+            cutoff = jlimit(700.0f, 8000.0f, cutoff) * (0.2f + 0.8f * (1.0f - (float) std::exp(-age * 14.0)));   // a quick "blat" as the note opens
+        else if (kind == Instrument::trombone)
+            cutoff = jlimit(300.0f, 3500.0f, cutoff * 1.5f) * (0.3f + 0.7f * (1.0f - (float) std::exp(-age * 6.0)));
+        else if (kind == Instrument::frenchHorn)
+            cutoff = jlimit(250.0f, 2200.0f, cutoff * 1.5f) * (0.35f + 0.65f * (1.0f - (float) std::exp(-age * 4.0)));
         else if (kind == Instrument::brass)
             cutoff *= 0.25f + 0.75f * (1.0f - (float) std::exp(-age * 9.0));               // opens up after the attack
         else if (kind == Instrument::warmPad)

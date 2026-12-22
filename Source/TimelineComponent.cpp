@@ -1533,9 +1533,16 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         {
             const double beat = xToBeat((float) e.x);
             juce::PopupMenu menu;
+            const int bar = juce::jmax(0, (int) std::floor(beat / song.barBeats() + 1.0e-9));
             menu.addItem(1, "Add section marker here");
+            menu.addSeparator();
+            menu.addItem(2, "Remove bar " + juce::String(bar + 1) + " (later bars move left)");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
-                [this, beat](int r) { if (r == 1 && onAddMarker) onAddMarker(beat); });
+                [this, beat, bar](int r)
+                {
+                    if (r == 1 && onAddMarker) onAddMarker(beat);
+                    else if (r == 2 && onRemoveBar) onRemoveBar(bar);
+                });
             return;
         }
     }

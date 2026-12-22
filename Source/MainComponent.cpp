@@ -371,6 +371,21 @@ MainComponent::MainComponent()
     };
     timeline.onAddTrack = [this] { addTrack(); };
     timeline.onAddMarker = [this](double beat) { addMarkerAt(beat); };
+    timeline.onRemoveBar = [this](int bar)
+    {
+        if (tracksLocked())
+            return;
+        const double len = song.barBeats();
+        if (!SongEdit::removeRange(song, bar * len, (bar + 1) * len))
+            return;
+        timeline.selectedClip = -1;   // clip numbers change
+        timeline.extraSel.clear();
+        clearClipSolo();
+        if (pianoRollOpen)
+            closePianoRoll();
+        publishSong();
+        timeline.repaint();
+    };
     timeline.onMoveMarker = [this](int i, double beat) { moveMarker(i, beat); };
     timeline.onRenameMarker = [this](int i) { renameMarker(i); };
     timeline.onDeleteMarker = [this](int i) { deleteMarker(i); };
@@ -924,7 +939,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (c == '0')                                                         timeline.zoomBy(0.0);
     else if (c == 'k' || c == 'K')                                             addMarkerAt(sequencer.getPositionBeats());
     else if (c == 'd' || c == 'D')                                             duplicateSelectedClip();
-    else if (c == 's' || c == 'S')                                             splitSelectedClip();
+    else if (c == 's' || c == 'S')                                             { if (!cutRecordingClip()) splitSelectedClip(); }
     else if (k == juce::KeyPress::homeKey || k == juce::KeyPress::endKey)
     {
         // Start / end of the active track's material (whole song start if the track is empty).

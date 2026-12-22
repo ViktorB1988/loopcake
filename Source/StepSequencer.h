@@ -107,8 +107,9 @@ private:
     static constexpr double unitBeats[4] = { 0.125, 0.25, 0.5, 1.0 };
     double unit() const { return unitBeats[gridIndex]; }       // one column, in beats
     int perBeat() const { return juce::jmax(1, (int) std::lround(1.0 / unit())); }   // columns per beat
-    enum class Drag { none, add, erase, velocity, seek, move, reorder } drag = Drag::none;
+    enum class Drag { none, add, erase, velocity, seek, move, reorder, pending } drag = Drag::none;   // pending: pressed on an empty step, waiting for the long press that adds a note
     int lastRow = -1, lastStep = -1;
+    int pressSerial = 0;
     bool dirtyDuringDrag = false;
     int moveIndex = -1, grabOffset = 0;   // grabOffset: steps between the clicked cell and the start of the dragged note
     void showNoteMenu(const juce::MouseEvent&);

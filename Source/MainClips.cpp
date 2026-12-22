@@ -145,6 +145,14 @@ void MainComponent::showClipMenu()
                         melodic && hi >= lo && lo + o * 12 >= 0 && hi + o * 12 <= 127);
         m.addSubMenu("Transpose octave", oct, melodic && hi >= lo);
     }
+    {
+        juce::PopupMenu st;
+        st.addItem(1100, "Stretch x2 (notes twice as long, plays slower)");
+        st.addItem(1101, "Stretch x1.5");
+        st.addItem(1102, "Shrink x0.75");
+        st.addItem(1103, "Shrink x0.5 (notes half as long, plays faster)");
+        m.addSubMenu("Stretch / shrink clip", st);
+    }
     m.addSeparator();
     m.addItem(17, "Copy");
     m.addItem(16, "Cut");
@@ -154,7 +162,12 @@ void MainComponent::showClipMenu()
     m.addItem(15, "Delete");
     m.showMenuAsync(juce::PopupMenu::Options(), [this, sel](int id)
     {
-        if (id >= 1000)
+        if (id >= 1100)
+        {
+            static const double factors[] = { 2.0, 1.5, 0.75, 0.5 };
+            stretchSelectedClips(factors[juce::jlimit(0, 3, id - 1100)]);
+        }
+        else if (id >= 1000)
         {
             if (tracksLocked())
                 return;
@@ -171,6 +184,50 @@ void MainComponent::showClipMenu()
         else if (id != 0)
             appMenu.menuItemSelected(id, 0);
     });
+}
+
+// Every highlighted clip: notes (starts and lengths) and the clip itself are scaled; the clip length stays a whole number of bars.
+void MainComponent::stretchSelectedClips(double factor)
+{
+    if (tracksLocked())
+        return;
+    const double bar = song.barBeats();
+    bool any = false, blocked = false;
+    for (const auto& [t, i] : timeline.allSelected())
+    {
+        if (!SongEdit::validClip(song, t, i))
+            continue;
+        auto& clips = song.tracks[(size_t) t].clips;
+        auto& c = clips[(size_t) i];
+        const double wanted = juce::jmax(bar, std::ceil(c.length * factor / bar - 1.0e-9) * bar);
+        double s = c.start, e = c.start + wanted;
+        clampClipExtent(clips, i, s, e);
+        if (e - s < wanted - 1.0e-9)
+        {
+            blocked = true;   // the next clip is in the way
+            continue;
+        }
+        for (auto& n : c.notes)
+        {
+            n.start *= factor;
+            n.length = juce::jmax(1.0 / 64.0, n.length * factor);
+        }
+        c.length = wanted;
+        any = true;
+    }
+    if (any)
+    {
+        publishSong();
+        if (pianoRollOpen)
+            pianoRoll.reload();
+        timeline.repaint();
+    }
+    if (blocked)
+        {
+        statusMessage = "Some clips were not changed: the next clip is in the way.";
+        statusMessageUntilMs = juce::Time::getMillisecondCounter() + 5000;
+        repaint();
+    }
 }
 
 void MainComponent::refreshRollIfShowing(int t, int clip)

@@ -28,9 +28,11 @@ enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugi
                         acidSquare, acidLead, squelch, acidStab, raveStab, acidPluck,
                         aurora, tapePad, cathedral, frozen, nebula, musicBox,          // more ambient
                         whiteNoise, pinkNoise, brownNoise, wind, waves, steam, crackle,
-                        reeseBass, fmBass, moogBass, wobbleBass, rumbleBass, pluckBass };   // more bass sounds (the last one is `lastInstrument`)   // noise family   // acid family   // ambient sounds
+                        reeseBass, fmBass, moogBass, wobbleBass, rumbleBass, pluckBass,
+                        clarinet, oboe, bassoon, saxophone, trumpet, trombone, frenchHorn, recorder, panFlute,    // wood and brass
+                        xylophone, woodBlock, templeBlock, logDrum, claves };   // wooden percussion (the last one is `lastInstrument`)
 
-constexpr Instrument lastInstrument = Instrument::pluckBass;
+constexpr Instrument lastInstrument = Instrument::claves;
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -92,6 +94,20 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::wobbleBass: return "Wobble bass";
         case Instrument::rumbleBass: return "Rumble bass";
         case Instrument::pluckBass:  return "Pluck bass";
+        case Instrument::clarinet:   return "Clarinet";
+        case Instrument::oboe:       return "Oboe";
+        case Instrument::bassoon:    return "Bassoon";
+        case Instrument::saxophone:  return "Saxophone";
+        case Instrument::trumpet:    return "Trumpet";
+        case Instrument::trombone:   return "Trombone";
+        case Instrument::frenchHorn: return "French horn";
+        case Instrument::recorder:   return "Recorder";
+        case Instrument::panFlute:   return "Pan flute";
+        case Instrument::xylophone:  return "Xylophone";
+        case Instrument::woodBlock:  return "Wood block";
+        case Instrument::templeBlock:return "Temple block";
+        case Instrument::logDrum:    return "Log drum";
+        case Instrument::claves:     return "Claves";
     }
     return "Synth";
 }

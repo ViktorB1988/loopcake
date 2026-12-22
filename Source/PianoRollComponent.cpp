@@ -75,6 +75,16 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     othersButton.setTooltip("What is shown faintly behind the notes to line things up: nothing, the track's other clips, or other clips and other tracks");
     othersButton.onClick = [this] { setContextMode((contextMode + 1) % 3); };
     addAndMakeVisible(othersButton);
+    for (auto* b : { &barsLess, &barsMore })
+    {
+        b->setWantsKeyboardFocus(false);
+        b->setMouseClickGrabsKeyboardFocus(false);
+        addAndMakeVisible(*b);
+    }
+    barsLess.setTooltip("Make the clip one bar shorter");
+    barsLess.onClick = [this] { changeBars(-1); };
+    barsMore.setTooltip("Make the clip one bar longer");
+    barsMore.onClick = [this] { changeBars(+1); };
     updateContextButton();
 
     closeGapToggle.setWantsKeyboardFocus(false);
@@ -99,7 +109,7 @@ void PianoRollComponent::updateContextButton()
 void PianoRollComponent::applyColours()
 {
     // The buttons in the top right are outlined in the tool colour; a switched-on one is filled.
-    for (auto* btn : { &snapButton, &quantizeNotesButton, &equalButton, &gapButton, &othersButton, &arpButton, &arpMoreButton })
+    for (auto* btn : { &snapButton, &quantizeNotesButton, &equalButton, &gapButton, &othersButton, &barsLess, &barsMore, &arpButton, &arpMoreButton })
     {
         btn->setComponentID("tool");   // outlined; filled while switched on
         btn->setColour(juce::TextButton::textColourOffId, Palette::toolButton);
@@ -164,6 +174,73 @@ void PianoRollComponent::setGroup(const std::vector<std::pair<int, int>>& member
     }
 }
 
+void PianoRollComponent::stretchClip(double factor)
+{
+    auto* c = clip();
+    if (c == nullptr || group.active || factor <= 0.0)
+        return;
+    const double bar = song.barBeats();
+    const double wanted = juce::jmax(bar, std::ceil(c->length * factor / bar - 1.0e-9) * bar);   // whole bars
+    double s = c->start, e = c->start + wanted;
+    clampClipExtent(song.tracks[(size_t) trackIndex].clips, clipIndex, s, e);
+    if (e - s < wanted - 1.0e-9)
+        return;   // the next clip is in the way
+    for (auto& n : c->notes)
+    {
+        n.start *= factor;
+        n.length = juce::jmax(1.0 / 64.0, n.length * factor);
+    }
+    c->length = wanted;
+    finishEdit();
+    updateScrollBar();
+    repaint();
+}
+
+void PianoRollComponent::removeBeat(double from)
+{
+    auto* c = clip();
+    if (c == nullptr || group.active)
+        return;
+    const double len = 1.0, s0 = from, e0 = s0 + len;
+    if (c->length < 2.0 * len - 1.0e-9 || s0 < -1.0e-9 || e0 > c->length + 1.0e-9)
+        return;
+    std::vector<Note> kept;
+    for (auto n : c->notes)
+    {
+        if (n.start >= s0 - 1.0e-9 && n.start < e0 - 1.0e-9)
+            continue;   // starts inside the removed beat
+        if (n.start >= e0 - 1.0e-9)
+            n.start -= len;
+        else if (n.start + n.length > s0 + 1.0e-9)
+            n.length = s0 - n.start;   // reaches into the removed beat: cut at its start
+        kept.push_back(n);
+    }
+    c->notes = kept;
+    c->length -= len;
+    selection.clear();
+    finishEdit();
+    updateScrollBar();
+    repaint();
+}
+
+void PianoRollComponent::changeBars(int delta)
+{
+    auto* c = clip();
+    if (c == nullptr || group.active)
+        return;   // (not while several clips are edited together)
+    const double wanted = juce::jmax(song.barBeats(), c->length + song.barBeats() * delta);
+    if (std::abs(wanted - c->length) < 1.0e-9)
+        return;
+    double s = c->start, e = c->start + wanted;
+    clampClipExtent(song.tracks[(size_t) trackIndex].clips, clipIndex, s, e);
+    if (e - s < wanted - 1.0e-9)
+        return;   // the next clip is in the way
+    c->length = wanted;
+    finishEdit();
+    updateScrollBar();
+    repaint();
+}
+
 void PianoRollComponent::reload()
 {
     if (group.active)
@@ -186,6 +263,8 @@ void PianoRollComponent::resized()
     arpButton.setBounds(getWidth() - 566, 1, 46, toolH - 3);
     arpMoreButton.setBounds(getWidth() - 518, 1, 20, toolH - 3);   // sits right next to ARP like one split button
     othersButton.setBounds(getWidth() - 714, 1, 140, toolH - 3);
+    barsMore.setBounds(getWidth() - 784, 1, 62, toolH - 3);
+    barsLess.setBounds(getWidth() - 852, 1, 62, toolH - 3);
     hScroll.setBounds(keyW(), getHeight() - sbH, juce::jmax(0, getWidth() - keyW()), sbH);
     updateScrollBar();
 }
@@ -554,6 +633,35 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
 {
     auto* c = clip();
     if (c == nullptr) return;
+    if (e.x >= keyW() && e.y >= toolH && e.y < rulerH && !group.active)   // the bar numbers: take a bar out
+    {
+        const double abs = std::floor(c->start + beatAt((float) e.x) + 1.0e-9);   // the beat under the mouse (song position)
+        const double from = abs - c->start;
+        const double barLen = song.barBeats();
+        const juce::String label = juce::String((int) std::floor(abs / barLen) + 1) + "." + juce::String((int) std::floor(std::fmod(abs, barLen)) + 1);
+        highlightBeat = from;
+        repaint();
+        juce::PopupMenu m;
+        m.addItem(1, "Remove beat " + label + " (later notes move left)", c->length >= 2.0 - 1.0e-9 && from >= -1.0e-9 && from + 1.0 <= c->length + 1.0e-9);
+        m.addSeparator();
+        m.addItem(11, "Stretch clip x2 (notes twice as long, plays slower)");
+        m.addItem(12, "Stretch clip x1.5");
+        m.addItem(13, "Shrink clip x0.75");
+        m.addItem(14, "Shrink clip x0.5 (notes half as long, plays faster)");
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
+                        [safe = juce::Component::SafePointer<PianoRollComponent>(this), from](int r)
+                        {
+                            if (safe == nullptr) return;
+                            safe->highlightBeat = -1.0;
+                            safe->repaint();
+                            if (r == 1) safe->removeBeat(from);
+                            else if (r == 11) safe->stretchClip(2.0);
+                            else if (r == 12) safe->stretchClip(1.5);
+                            else if (r == 13) safe->stretchClip(0.75);
+                            else if (r == 14) safe->stretchClip(0.5);
+                        });
+        return;
+    }
     const int hit = e.x >= keyW() && e.y >= rulerH ? hitNote((float) e.x, (float) e.y) : -1;
     if (hit >= 0 && !selection.count(hit))
     {
@@ -606,6 +714,7 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
     m.addItem(42, "Paste\tCtrl+V", !noteClipboard.empty());
     m.addSeparator();
     m.addItem(3, "Select all", any);
+    m.addItem(8, "Select all from the position line onward", any);
     m.addItem(4, "Delete", !selection.empty());
     m.addSeparator();
     m.addItem(5, "Quantize" + scope, any);
@@ -624,6 +733,17 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
                                 {
                                     safe->selection.clear();
                                     for (int i = 0; i < (int) cl->notes.size(); ++i) safe->selection.insert(i);
+                                    safe->repaint();
+                                }
+                                break;
+                            case 8:
+                                if (auto* cl = safe->clip())
+                                {
+                                    const double head = safe->sequencer.getPositionBeats() - cl->start;
+                                    safe->selection.clear();
+                                    for (int i = 0; i < (int) cl->notes.size(); ++i)
+                                        if (cl->notes[(size_t) i].start >= head - 1.0e-6)
+                                            safe->selection.insert(i);
                                     safe->repaint();
                                 }
                                 break;
@@ -915,6 +1035,19 @@ void PianoRollComponent::paint(juce::Graphics& g)
             }
         }
 
+        if (!guides.empty())   // snapping lines: a dragged note lines up with the start / end of another note
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.75f));
+            for (double b : guides)
+            {
+                const float gx = std::floor(xOf(b)) + 0.5f;
+                if (gx < (float) keyW() || gx > (float) w)
+                    continue;
+                const float dash[2] = { 4.0f, 3.0f };
+                g.drawDashedLine(juce::Line<float>(gx, (float) rulerH, gx, (float) velTop()), dash, 2, 1.0f);
+            }
+        }
+
         if (drag == Drag::rubber)
         {
             const auto rr = juce::Rectangle<float>(rubberStart, rubberEnd);
@@ -939,6 +1072,11 @@ void PianoRollComponent::paint(juce::Graphics& g)
     juce::Graphics::ScopedSaveState rulerState(g);
     g.setColour(rollBg);
     g.fillRect(keyW(), 0, w - keyW(), rulerH);                    // toolbar strip + ruler background
+    if (highlightBeat >= 0.0)                                      // the beat whose menu is open
+    {
+        g.setColour(accent.withAlpha(0.35f));
+        g.fillRect(xOf(highlightBeat), (float) toolH, juce::jmax(2.0f, xOf(highlightBeat + 1.0) - xOf(highlightBeat)), (float) (rulerH - toolH));
+    }
     g.reduceClipRegion(keyW(), toolH, w - keyW(), rulerH - toolH);
     g.addTransform(juce::AffineTransform::translation(0.0f, (float) toolH));
     g.setFont(Palette::fs(12.0f));
@@ -996,7 +1134,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     if (pickingTemplate || pickingGap)
     {
         // A filled banner across the toolbar: impossible to overlook.
-        const auto banner = juce::Rectangle<float>(0.0f, 0.0f, (float) othersButton.getX() - 8.0f, (float) toolH).reduced(1.0f);
+        const auto banner = juce::Rectangle<float>(0.0f, 0.0f, (float) barsLess.getX() - 8.0f, (float) toolH).reduced(1.0f);
         const float pulse = 0.5f + 0.5f * std::sin((float) juce::Time::getMillisecondCounterHiRes() * 0.006f);
         g.setColour(Palette::toolButton.brighter(0.12f * pulse));
         g.fillRoundedRectangle(banner, 6.0f);
@@ -1313,6 +1451,7 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
             drag = Drag::stretch;
         if (drag == Drag::stretch)
             setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);   // Ctrl + drag: all selected notes move apart / together, their relative gaps stay the same
+        dragLen = c->length;
         downBeat = beatAt((float) e.x);
         anchorStart = c->notes[(size_t) hit].start;
         downPitch = lastPitch = pitchAt((float) e.y);
@@ -1423,6 +1562,7 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
             t.length = n.length - dBeat;
         }
         dirty = true;
+        updateGuides(true, false);
         repaint();
         return;
     }
@@ -1495,6 +1635,7 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
             }
         }
         dirty = true;
+        updateGuides(drag == Drag::move, true);
     }
     else if (drag == Drag::rubber)
     {
@@ -1509,8 +1650,40 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
     repaint();
 }
 
+// Looks for edges (starts and / or ends) of the dragged notes that line up with an edge of a note that is not being dragged.
+void PianoRollComponent::updateGuides(bool starts, bool ends)
+{
+    guides.clear();
+    auto* c = clip();
+    if (c == nullptr)
+        return;
+    auto add = [this](double b)
+    {
+        for (double g : guides)
+            if (std::abs(g - b) < 1.0e-6)
+                return;
+        guides.push_back(b);
+    };
+    for (int j = 0; j < (int) c->notes.size(); ++j)
+    {
+        if (selection.count(j) > 0 || outsideClip(c->notes[(size_t) j], *c))
+            continue;
+        const auto& o = c->notes[(size_t) j];
+        for (int i : selection)
+        {
+            if (i < 0 || i >= (int) c->notes.size())
+                continue;
+            const auto& n = c->notes[(size_t) i];
+            const double ns = n.start, ne = n.start + n.length, os = o.start, oe = o.start + o.length;
+            if (starts && (std::abs(ns - os) < 1.0e-6 || std::abs(ns - oe) < 1.0e-6)) add(ns);
+            if (ends && (std::abs(ne - os) < 1.0e-6 || std::abs(ne - oe) < 1.0e-6)) add(ne);
+        }
+    }
+}
+
 void PianoRollComponent::mouseUp(const juce::MouseEvent& e)
 {
+    guides.clear();
     if (panning)
     {
         panning = false;
@@ -1524,6 +1697,22 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& e)
         onAudition(auditionPitch, false);
     auditionPitch = -1;
 
+    if (dirty && !group.active && dragLen > 0.0)
+    {
+        // Notes that were lengthened or pushed (Ripple) past the end of the clip: when the mouse is released the clip gets the bars they need.
+        if (auto* c = clip())
+        {
+            double end = 0.0;
+            for (const auto& [i, n0] : original)
+                if (i < (int) c->notes.size())
+                    end = juce::jmax(end, c->notes[(size_t) i].start + c->notes[(size_t) i].length);
+            for (const auto& [i, n0] : others)
+                if (i < (int) c->notes.size())
+                    end = juce::jmax(end, c->notes[(size_t) i].start + c->notes[(size_t) i].length);
+            c->length = juce::jmax(c->length, std::ceil(end / song.barBeats() - 1.0e-9) * song.barBeats());
+        }
+    }
+    dragLen = -1.0;
     if (reordering)
         finishEdit();   // publishes the new pad order (one undo step)
     reordering = false;
