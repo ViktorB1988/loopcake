@@ -63,19 +63,24 @@ export class EngineClient {
   setPosition(beats) { this.#send({ type: 'position', beats }); }
   panic() { this.#send({ type: 'panic' }); }
 
-  // Recording with a count-in: three clicks, then the take starts at beat 0.
-  startRecording() {
+  // Recording with a count-in: `countIn` clicks, then the take starts at `startBeat`.
+  startRecording(startBeat = 0, countIn = 3) {
     this.#send({ type: 'set', recording: true, playing: false });
-    this.#send({ type: 'position', beats: -3 });
-    this.#send({ type: 'set', countInEnd: 0, playing: true });
+    this.#send({ type: 'position', beats: startBeat - countIn });
+    this.#send({ type: 'set', countInEnd: countIn > 0 ? startBeat : -1e9, playing: true });
   }
   stop() { this.#send({ type: 'set', playing: false, recording: false }); }
 
+  // What the player hears lags what the worklet renders by this much (seconds). Chrome reports it; elsewhere the base latency is the best guess.
+  get outputLatency() { return this.ctx.outputLatency > 0 ? this.ctx.outputLatency : (this.ctx.baseLatency || 0); }
+
   // Live note events. `timeStamp` is the DOMHighResTimeStamp of the input event (performance.now() scale); default: now.
+  // `at` is on the clock the worklet renders on, which runs ahead of `getOutputTimestamp().contextTime` (the heard clock) by the output
+  // latency; stamping with the heard clock would make every note arrive "late" and play at the next block, jittering by up to a block.
   midi(status, d1, d2, timeStamp = performance.now()) {
     let at = this.ctx.currentTime;
     const ts = this.ctx.getOutputTimestamp?.();
-    if (ts && ts.performanceTime > 0) at = ts.contextTime + (timeStamp - ts.performanceTime) / 1000;
+    if (ts && ts.performanceTime > 0) at = ts.contextTime + (timeStamp - ts.performanceTime) / 1000 + this.outputLatency;
     else at += (timeStamp - performance.now()) / 1000;
     this.#send({ type: 'midi', at, status, d1, d2 });
   }

@@ -1,0 +1,74 @@
+// Live input: Web MIDI devices, the computer keyboard as a piano and an on-screen keyboard. All of them end in `onMidi(status, d1, d2, timeStamp)`.
+import { noteForKey } from './keymap.mjs';
+
+const BLACK = [1, 3, 6, 8, 10];
+
+export class Input {
+  constructor({ onMidi, keyboardEl, statusEl }) {
+    this.onMidi = onMidi; this.kbd = keyboardEl; this.statusEl = statusEl;
+    this.octave = 4; this.keysOn = false; this.down = new Map();   // computer key -> pitch
+    this.shown = new Set();
+    this.midiText = 'MIDI: not started';
+    this.buildKeyboard(); this.attachKeys();
+  }
+  setStatus(t) { this.midiText = t; if (this.statusEl) this.statusEl.textContent = t; }
+
+  async startMidi() {
+    if (!navigator.requestMIDIAccess) return this.setStatus('MIDI: not supported by this browser (computer keys and the on-screen keyboard still work)');
+    try {
+      const acc = await navigator.requestMIDIAccess();
+      const hook = () => {
+        const names = [];
+        acc.inputs.forEach((inp) => { names.push(inp.name); inp.onmidimessage = (m) => this.fromDevice(m); });
+        this.setStatus(names.length ? 'MIDI: ' + names.join(', ') : 'MIDI: no device found');
+      };
+      hook(); acc.onstatechange = hook;
+    } catch (e) { this.setStatus('MIDI: ' + (e.message || 'access denied')); }
+  }
+  fromDevice(m) {
+    const [s, a = 0, b = 0] = m.data, c = s & 0xf0;
+    if (c === 0x90 || c === 0x80) { this.light(a, c === 0x90 && b > 0); this.onMidi(s & 0xf0, a, b, m.timeStamp); }
+  }
+
+  // ---- computer keys
+  attachKeys() {
+    window.addEventListener('keydown', (e) => {
+      if (!this.keysOn || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z') { this.octave = Math.max(0, this.octave - 1); return e.preventDefault(); }
+      if (k === 'x') { this.octave = Math.min(8, this.octave + 1); return e.preventDefault(); }
+      const p = noteForKey(k, this.octave);
+      if (p < 0 || this.down.has(k)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      this.down.set(k, p); this.play(p, true, 100, e.timeStamp);
+    }, true);
+    window.addEventListener('keyup', (e) => {
+      const k = e.key.toLowerCase(), p = this.down.get(k);
+      if (p === undefined) return;
+      this.down.delete(k); this.play(p, false, 0, e.timeStamp);
+    }, true);
+    window.addEventListener('blur', () => this.releaseAll());
+  }
+  play(pitch, on, vel = 100, ts) { this.light(pitch, on); this.onMidi(on ? 0x90 : 0x80, pitch, on ? vel : 0, ts ?? performance.now()); }
+  releaseAll() { for (const [k, p] of this.down) this.play(p, false); this.down.clear(); }
+
+  // ---- on-screen keyboard (3 octaves from C3)
+  buildKeyboard() {
+    if (!this.kbd) return;
+    this.kbd.innerHTML = ''; this.keyEls = new Map();
+    const FIRST = 48, LAST = 84, whites = [];
+    for (let p = FIRST; p <= LAST; ++p) if (!BLACK.includes(p % 12)) whites.push(p);
+    const w = 100 / whites.length;
+    const mk = (p, black, left) => {
+      const el = document.createElement('div'); el.className = 'pk' + (black ? ' black' : '');
+      el.style.left = left + '%'; el.style.width = (black ? w * 0.6 : w) + '%'; el.dataset.p = p;
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); this.play(p, true, Math.round(60 + 60 * (e.offsetY / el.clientHeight)), e.timeStamp); });
+      const up = (e) => { if (this.shown.has(p)) this.play(p, false, 0, e.timeStamp); };
+      el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      this.kbd.appendChild(el); this.keyEls.set(p, el);
+    };
+    whites.forEach((p, i) => mk(p, false, i * w));
+    whites.forEach((p, i) => { if (BLACK.includes((p + 1) % 12) && p + 1 <= LAST) mk(p + 1, true, (i + 1) * w - w * 0.3); });
+  }
+  light(p, on) { on ? this.shown.add(p) : this.shown.delete(p); this.keyEls?.get(p)?.classList.toggle('on', on); }
+}

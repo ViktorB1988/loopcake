@@ -4,9 +4,11 @@ import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
 import { Timeline } from './timeline.mjs';
 import { Roll } from './roll.mjs';
+import { Input } from './input.mjs';
+import { notesFromEvents, addRecordedClip } from './record.mjs';
 
 const $ = (id) => document.getElementById(id);
-let engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0;
+let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0;
 
 const history = new M.History(M.parseProject(demoProject()));
 const app = {
@@ -23,7 +25,9 @@ const app = {
 };
 const timeline = new Timeline($('tl'), app);
 const roll = new Roll($('roll'), app);
-window.loopcake = { app, timeline, roll };     // for debugging and tests
+const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => engine?.midi(st, a, b, ts) });
+const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
+window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
 function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
 function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
@@ -49,9 +53,12 @@ $('start').onclick = async () => {
     engine = await EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' });
   } catch (e) { return setStatus('Audio engine: ' + e.message, true); }
   engine.onError = (e) => setStatus(e.message, true);
+  engine.setMidiLatency(QUEUE_LATENCY);
+  engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
   engine.onStatus = () => { timeline.redraw(); roll.redraw(); showPos(); };
   engine.setArmed(app.armed);
-  for (const id of ['play', 'rewind']) $(id).disabled = false;
+  for (const id of ['play', 'rewind', 'rec', 'metro']) $(id).disabled = false;
+  $('kbwrap').style.display = 'flex'; timeline.resize(); input.startMidi();
   $('start').disabled = true;
   await sync(); setStatus('Audio engine running.');
 };
@@ -59,11 +66,45 @@ function showPos() {
   const b = app.position(), bb = history.current.timeSigNum * 4 / history.current.timeSigDen;
   $('pos').textContent = `${Math.floor(b / bb) + 1}.${Math.floor(b % bb) + 1}`;
 }
+function stopTransport() {
+  if (!engine || !playing) return;
+  playing = false; engine.stop();
+  $('play').textContent = 'Play'; $('play').classList.remove('on'); $('rec').classList.remove('on');
+  if (rec) finishRecording();
+}
 function togglePlay() {
   if (!engine) return;
-  playing = !playing; playing ? engine.setPlaying(true) : engine.stop();
-  $('play').textContent = playing ? 'Stop' : 'Play'; $('play').classList.toggle('on', playing);
+  if (playing) return stopTransport();
+  playing = true; engine.setPlaying(true); $('play').textContent = 'Stop'; $('play').classList.add('on');
 }
+function startRecording() {
+  if (!engine || playing) return;
+  if (app.armed < 0) return setStatus('Arm a track first (the R button in its header).', true);
+  const startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
+  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm };
+  roll.close();
+  engine.startRecording(startBeat, 3);
+  playing = true; $('play').textContent = 'Stop'; $('play').classList.add('on'); $('rec').classList.add('on');
+  setStatus('Recording on track ' + (rec.track + 1) + ' after a 3-beat count-in. Stop to keep the take.');
+}
+function finishRecording() {
+  const r = rec, endBeat = Math.max(r.startBeat, engine.beats);
+  setTimeout(() => {            // the engine hands over the last block's events a moment after stopping
+    if (rec === r) rec = null;
+    const offset = engine.outputLatency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
+    const notes = notesFromEvents(r.events, { bpm: r.bpm, sampleRate: ctx.sampleRate, offsetSeconds: offset, startBeat: r.startBeat, endBeat });
+    const res = addRecordedClip(history.current, r.track, notes, { startBeat: r.startBeat, endBeat, quantize: +$('rq').value });
+    if (!res) return setStatus('Nothing was played.');
+    app.commit(res.song, 'Record');
+    timeline.setSelection([[res.track, res.clip]]);
+    setStatus(`Recorded ${notes.length} notes (compensated ${(offset * 1000).toFixed(0)} ms of latency).`);
+  }, 200);
+}
+$('rec').onclick = () => (playing ? stopTransport() : startRecording());
+$('metro').onclick = () => { $('metro').classList.toggle('on'); engine?.setMetronome($('metro').classList.contains('on')); };
+$('keys').onclick = () => { input.keysOn = !input.keysOn; $('keys').classList.toggle('on', input.keysOn); if (!input.keysOn) input.releaseAll(); showOctave(); };
+function showOctave() { $('octave').textContent = input.keysOn ? 'Computer keys A W S E D F T G Y H U J K O L P ; (Z/X octave ' + input.octave + ')' : 'Press Keys to play with the computer keyboard'; }
+setInterval(showOctave, 500);
 $('play').onclick = togglePlay;
 $('rewind').onclick = () => app.seek(0);
 $('undo').onclick = () => { if (history.undo()) { timeline.sel = []; afterEdit(); } };

@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { notesFromEvents, addRecordedClip } from './app/record.mjs';
+import { noteForKey } from './app/keymap.mjs';
+import { newSong, newClip } from './model.mjs';
+const SR = 48000, bpm = 120, spb = 60 / bpm * SR;   // 24000 samples per beat
+const ev = (beat, status, pitch, vel) => [beat * spb, status, pitch, vel];
+const flat = (...e) => e.flat();
+const opt = { bpm, sampleRate: SR, startBeat: 0, endBeat: 8 };
+// plain note
+let n = notesFromEvents(flat(ev(1, 0x90, 60, 127), ev(2, 0x80, 60, 0)), opt);
+assert.deepEqual(n, [{ start: 1, length: 1, pitch: 60, velocity: 1 }]);
+// latency offset moves notes earlier: 0.1 s at 120 bpm = 0.2 beats
+n = notesFromEvents(flat(ev(1, 0x90, 60, 127), ev(2, 0x90, 60, 0)), { ...opt, offsetSeconds: 0.1 });
+assert.ok(Math.abs(n[0].start - 0.8) < 1e-9 && Math.abs(n[0].length - 1) < 1e-9);
+// count-in: released key dropped, held key starts at the take start
+n = notesFromEvents(flat(ev(-2, 0x90, 50, 100), ev(-1, 0x80, 50, 0), ev(-0.5, 0x90, 52, 100), ev(1, 0x80, 52, 0)), opt);
+assert.deepEqual(n.map((x) => [x.pitch, x.start, x.length]), [[52, 0, 1]]);
+// still held at the end is closed at endBeat; unmatched note-off ignored
+n = notesFromEvents(flat(ev(6, 0x90, 64, 64), ev(1, 0x80, 99, 0)), opt);
+assert.deepEqual(n.map((x) => [x.pitch, x.start, x.length]), [[64, 6, 2]]);
+// clip: starts at the take start, length covers the take; first take on lane 0, second on a new lane
+const song = newSong();
+let r = addRecordedClip(song, 0, notesFromEvents(flat(ev(1, 0x90, 60, 100), ev(1.5, 0x80, 60, 0)), opt), { startBeat: 0, endBeat: 4 });
+let c = r.song.tracks[0].clips[0];
+assert.equal(c.start, 0); assert.equal(c.length, 4); assert.equal(c.lane, 0); assert.equal(c.notes[0].start, 1);
+r = addRecordedClip(r.song, 0, [{ start: 2, length: 1, pitch: 62, velocity: 0.5 }], { startBeat: 0, endBeat: 4, quantize: 0.25 });
+assert.equal(r.song.tracks[0].clips[1].lane, 1);
+// start covered by an existing clip: the new clip starts at the first note
+const s2 = newSong(); s2.tracks[0].clips.push(newClip(0, 8));
+r = addRecordedClip(s2, 0, [{ start: 3, length: 1, pitch: 60, velocity: 1 }], { startBeat: 0, endBeat: 4 });
+assert.equal(r.song.tracks[0].clips[1].start, 3);
+assert.equal(addRecordedClip(song, 0, [], { startBeat: 0, endBeat: 4 }), null);
+assert.equal(noteForKey('a', 4), 60); assert.equal(noteForKey('K', 4), 72); assert.equal(noteForKey('q', 4), -1); assert.equal(noteForKey('a', 9), 120);
+console.log('ALL RECORD CHECKS PASSED');
