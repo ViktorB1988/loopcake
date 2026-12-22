@@ -10,7 +10,11 @@
  button:hover:not(:disabled){background:#5a4670} button:disabled{opacity:.4;cursor:default} button.on{background:#ff85bd;color:#1f1629}
  label.file{cursor:pointer} input[type=file]{display:none} #pos{font-variant-numeric:tabular-nums;min-width:90px;color:#b9a3c4}
  #status{margin-left:auto;color:#b9a3c4} #status.err{color:#ff6b6b}
- canvas{flex:1;width:100%;min-height:0;outline:none;touch-action:none}
+ canvas{display:block;width:100%;min-height:0;outline:none;touch-action:none}
+#tl{flex:1} #rollwrap{display:none;flex:0 0 280px;flex-direction:column;border-top:2px solid #ff85bd}
+ #rollbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#1f1629;color:#b9a3c4}
+ #roll{flex:1}
+ select{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:3px}
 </style></head><body>
 <div id="bar">
  <b>Loopcake</b>
@@ -26,5 +30,10 @@
  <span id="status">Click a clip to select, drag to move, drag its edge to trim. S splits at the playhead, Delete removes, Ctrl+D duplicates, double-click an empty lane makes a clip.</span>
 </div>
 <canvas id="tl" tabindex="0"></canvas>
+<div id="rollwrap"><div id="rollbar"><b id="rolltitle" style="color:#fbeef8">Notes</b>
+ Snap <select id="snap"><option value="0">1/4</option><option value="1">1/8</option><option value="2" selected>1/16</option><option value="3">1/32</option></select>
+ <button id="rquant">Quantize (Q)</button><button id="rclose">Close (Esc)</button>
+ <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
+ <canvas id="roll" tabindex="0"></canvas></div>
 <script type="module" src="app.mjs"></script>
 </body></html>

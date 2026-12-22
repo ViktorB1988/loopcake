@@ -3,6 +3,7 @@ import { EngineClient } from '../host/engine-client.mjs';
 import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
 import { Timeline } from './timeline.mjs';
+import { Roll } from './roll.mjs';
 
 const $ = (id) => document.getElementById(id);
 let engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0;
@@ -11,7 +12,9 @@ const history = new M.History(M.parseProject(demoProject()));
 const app = {
   history, armed: 0,
   position: () => (engine ? engine.beats : lastBeats),
-  commit(song, label) { history.commit(song); afterEdit(); },
+  commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); afterEdit(); },
+  openRoll(t, i) { $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
+  rollChanged() { const open = roll.isOpen; $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
   seek(beat) { lastBeats = beat; engine?.setPosition(beat); timeline.redraw(); },
   addTrack() { const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
@@ -19,7 +22,8 @@ const app = {
   selectionChanged() {},
 };
 const timeline = new Timeline($('tl'), app);
-window.loopcake = { app, timeline };     // for debugging and tests
+const roll = new Roll($('roll'), app);
+window.loopcake = { app, timeline, roll };     // for debugging and tests
 
 function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
 function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
@@ -30,8 +34,9 @@ async function sync() {      // hand the song to the engine (playback position s
   if (n < 0 && seq === loadSeq) setStatus('The engine rejected the song', true);
   else if (playing === false) engine.setPosition(at);
 }
-function afterEdit() { timeline.setSong(history.current); buttons(); sync(); }
+function afterEdit() { timeline.setSong(history.current); if (roll.isOpen) roll.sync(); buttons(); sync(); }
 function replaceSong(song, label) {
+  roll.close();
   history.reset(song); timeline.sel = []; app.armed = Math.min(app.armed, song.tracks.length - 1);
   timeline.view.viewStart = 0; timeline.view.scrollY = 0; lastBeats = 0;
   afterEdit(); setStatus(label);
@@ -44,7 +49,7 @@ $('start').onclick = async () => {
     engine = await EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' });
   } catch (e) { return setStatus('Audio engine: ' + e.message, true); }
   engine.onError = (e) => setStatus(e.message, true);
-  engine.onStatus = () => { timeline.redraw(); showPos(); };
+  engine.onStatus = () => { timeline.redraw(); roll.redraw(); showPos(); };
   engine.setArmed(app.armed);
   for (const id of ['play', 'rewind']) $(id).disabled = false;
   $('start').disabled = true;
@@ -82,8 +87,11 @@ window.addEventListener('keydown', (e) => {
   if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
   else if (k === ' ') { e.preventDefault(); togglePlay(); }
-  else if (timeline.key(e)) e.preventDefault();
+  else if (document.activeElement === $('roll') ? roll.key(e) : timeline.key(e)) e.preventDefault();
 });
+$('snap').onchange = (e) => { roll.view.snapIndex = +e.target.value; roll.redraw(); };
+$('rquant').onclick = () => roll.key({ key: 'q' });
+$('rclose').onclick = () => roll.close();
 timeline.resize(); buttons(); showPos();
 
 function demoProject() {

@@ -309,7 +309,9 @@ export class Timeline {
 
   dbl(e) {   // double click on an empty lane: a new empty clip of one bar
     const { x, y } = this.pos(e), v = this.view;
-    if (x < v.headerW || y < RULER_H || v.hitClip(x, y)) return;
+    if (x < v.headerW || y < RULER_H) return;
+    const hit = v.hitClip(x, y);
+    if (hit) { this.sel = [[hit.t, hit.i]]; return this.app.openRoll(hit.t, hit.i); }
     const t = v.trackAt(y); if (t < 0) return;
     const bb = v.barBeats, start = Math.floor(v.xToBeat(x) / bb) * bb;
     const r = M.pasteClip(this.app.history.current, M.newClip(0, bb), t, start, v.laneAt(t, y));
@@ -345,6 +347,7 @@ export class Timeline {
       if (!n) return false;
       this.app.commit(s, 'Split clips'); this.sel = []; return true;
     }
+    if (k === 'enter' && valid.length) { this.app.openRoll(valid[0][0], valid[0][1]); return true; }
     if (k === 'm' && !ctrl && valid.length) {                               // mute / unmute clips
       const on = !valid.every(([t, i]) => song.tracks[t].clips[i].muted); let s = song;
       for (const [t, i] of valid) s = M.changeTrack(s, t, (tr) => { tr.clips[i].muted = on; })?.song ?? s;
