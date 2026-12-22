@@ -6,7 +6,14 @@
 (note event -> engine -> first sample), and shows the reported device latency. Serve the repository root, open <code>/web/host/latency.html</code>, press the button.</p>
 <button id="go">Run the check</button>
 <pre id="out">not run yet</pre>
+<noscript>JavaScript is off.</noscript>
+<script>
+if (location.protocol === 'file:')
+  document.getElementById('out').textContent = 'This page cannot run from a file (the browser blocks modules and wasm there).\nStart the small web server: double-click web/serve.cmd (or run: python -m http.server 8777 in the repository folder),\nthen open http://localhost:8777/web/host/latency.html';
+document.getElementById('go').addEventListener('click', () => { if (!window.__moduleLoaded) document.getElementById('out').textContent += '\n(the page script did not load: open this page through the web server, see above)'; });
+</script>
 <script type="module">
+window.__moduleLoaded = true;
 import { EngineClient } from './engine-client.mjs';
 import { parseProject } from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
