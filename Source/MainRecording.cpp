@@ -360,6 +360,8 @@ void MainComponent::startRecording(bool silent)
 
     recTrack = armedTrack;
     recCutLane = -1;
+    recCutMade = false;
+    timeline.liveLaneOverride = -1;
     recLooping = false;
     recPasses = 0;
     recCommittedPasses = 0;
@@ -377,6 +379,12 @@ void MainComponent::startRecording(bool silent)
         }
     }
     recStartBeat = sequencer.getPositionBeats();
+    {
+        // A track that already has clips: this recording gets its own new take lane (also drawn live there); clips cut with S stay on it.
+        const auto& trk = song.tracks[(size_t) recTrack];
+        recCutLane = trk.clips.empty() ? 0 : newTakeLane(trk);
+        timeline.liveLaneOverride = recLooping ? -1 : recCutLane;
+    }
     heldAtRecStart.clear();   // a key that is already down when recording starts is recorded from the start
     for (int p = 0; p < 128; ++p)
         if (sequencer.isNoteHeld(p))
@@ -493,13 +501,20 @@ bool MainComponent::cutRecordingClip()
         clip.start = juce::jmax(0.0, startCovered ? first : juce::jmin(recStartBeat, first));
         clip.length = juce::jmax(1.0, juce::jmax(last, now) - clip.start);
         for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
-        if (recCutLane < 0)
-            recCutLane = tr.clips.empty() ? 0 : newTakeLane(tr);   // the first clip of this recording picks the lane, the later ones stay on it
+        for (const auto& o : tr.clips)   // a clip of the start lane is in the way: this recording moves to a new take lane (and stays there)
+            if (o.lane == recCutLane && o.start < clip.start + clip.length - 1.0e-9 && clip.start < o.start + o.length - 1.0e-9)
+            {
+                recCutLane = newTakeLane(tr);
+                break;
+            }
         clip.lane = recCutLane;
+        recCutMade = true;
+        timeline.liveLaneOverride = recCutLane;   // the running take is drawn on that lane as well
         tr.clips.push_back(std::move(clip));
         publishSong({}, true);
     }
     // Recording goes on: the next clip starts here; keys that are still down continue into it.
+    timeline.liveLaneOverride = recCutLane;
     recBuffer.clear();
     recStartBeat = now;
     heldAtRecStart.clear();
@@ -513,6 +528,7 @@ bool MainComponent::cutRecordingClip()
 void MainComponent::finalizeRecording()
 {
     finalizePending = false;
+    timeline.liveLaneOverride = -1;
     sequencer.drainRecorded(recBuffer);
 
     const double recLength = recLoopHi - recLoopLo;
@@ -549,6 +565,12 @@ void MainComponent::finalizeRecording()
             clip.start = recLoopLo;
             clip.length = recLength;
             for (auto n : pass) { n.start -= recLoopLo; clip.notes.push_back(n); }
+            if (pi == (size_t) recPasses)   // the pass that was still running when recording stopped: only as long as it was played
+            {
+                double last = 0.0;
+                for (const auto& n : clip.notes) last = juce::jmax(last, n.start + n.length);
+                clip.length = juce::jlimit(1.0, recLength, juce::jmax(last, recEndBeat - recLoopLo));
+            }
             if (!recClips.empty())
                 clip.lane = newTakeLane(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);
             recClips.push_back(std::move(clip));
@@ -574,7 +596,7 @@ void MainComponent::finalizeRecording()
         clip.start = juce::jmax(0.0, clip.start);
         clip.length = juce::jmax(1.0, juce::jmax(last, recEndBeat) - clip.start);   // and ends where recording was stopped
         for (auto n : notes) { n.start -= clip.start; clip.notes.push_back(n); }
-        if (recCutLane >= 0)
+        if (recCutMade)
             clip.lane = recCutLane;   // S was pressed during this recording: the rest stays on the same lane
         else if (!recClips.empty())
             clip.lane = newTakeLane(song.tracks[(size_t) juce::jmin(recTrack, (int) song.tracks.size() - 1)]);   // every recording gets its own lane

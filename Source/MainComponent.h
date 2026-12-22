@@ -96,6 +96,7 @@ private:
     void startRecording(bool silent = false);
     void handleRecordKey();
     int recCutLane = -1;       // lane of the clips cut (S) from the running recording: all of them stay on one lane (-1: not chosen yet)
+    bool recCutMade = false;   // S was pressed during this recording
     bool cutRecordingClip();   // S while recording: what was played so far becomes a clip, recording goes on
     void stretchSelectedClips(double factor);
     void pollRecordHold();

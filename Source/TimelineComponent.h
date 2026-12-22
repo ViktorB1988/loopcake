@@ -172,6 +172,7 @@ public:
     // Take being recorded right now (absolute beats), drawn in the armed track while recording.
     bool showLive = false;
     double liveStart = 0.0;
+    int liveLaneOverride = -1;   // >= 0: the take being recorded is drawn on this lane (S was pressed: it stays on the start lane)
     std::vector<Note> liveNotes;
 
     void followPlayhead();
@@ -270,6 +271,8 @@ private:
     // While recording on a track that already has clips, the take being recorded has its own lane from the start.
     int liveLane() const
     {
+        if (showLive && liveLaneOverride >= 0)
+            return liveLaneOverride;
         return showLive && armedTrack >= 0 && armedTrack < numTracks() && !isCollapsed(armedTrack) && !song.tracks[(size_t) armedTrack].clips.empty()
                    ? newTakeLane(song.tracks[(size_t) armedTrack]) : 0;
     }
