@@ -5,3 +5,5 @@ build_tests/
 web/spike/engine.wasm
 web/host/engine.wasm
 web/spike/render.wasm
+# personal details (Impressum, privacy policy): kept local, uploaded by web/deploy.cmd
+web/legal/

@@ -20,6 +20,7 @@
  .pk{position:absolute;top:0;height:100%;background:#fbeef8;border:1px solid #5a4670;border-radius:0 0 4px 4px;box-sizing:border-box}
  .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:#ff85bd}
  button.rec.on{background:#d9453f;color:#fff}
+ #foot{flex:0 0 auto;display:flex;justify-content:flex-end;gap:8px;padding:2px 10px;background:#1f1629;border-top:1px solid #5a4670}
 </style></head><body>
 <div id="bar">
  <b>Loopcake</b>
@@ -47,5 +48,9 @@
  <button id="rquant">Quantize (Q)</button><button id="rclose">Close (Esc)</button>
  <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
  <canvas id="roll" tabindex="0"></canvas></div>
+<div id="foot">
+ <a href="../legal/impressum.html" target="_blank" style="color:#b9a3c4;font-size:12px;margin-right:8px">Impressum</a>
+ <a href="../legal/datenschutz.html" target="_blank" style="color:#b9a3c4;font-size:12px;margin-right:8px">Datenschutz</a>
+</div>
 <script type="module" src="app.mjs"></script>
 </body></html>

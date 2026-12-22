@@ -12,9 +12,17 @@ if not exist host\engine.wasm (
 )
 
 scp model.mjs snapshot.mjs "%SERVER%:%DEST%/" || goto :failed
-scp app\index.html app\*.mjs "%SERVER%:%DEST%/app/" || goto :failed
-scp host\engine-client.mjs host\worklet.js host\engine.wasm "%SERVER%:%DEST%/host/" || goto :failed
+scp app/index.html app/*.mjs "%SERVER%:%DEST%/app/" || goto :failed
+scp host/engine-client.mjs host/worklet.js host/engine.wasm "%SERVER%:%DEST%/host/" || goto :failed
+rem legal\ holds personal details, so it is not in Git. It is uploaded once the [[...]] placeholders are filled in.
+if not exist legal\impressum.html goto :nolegal
+findstr /l "[[" legal\*.html >nul && goto :nolegal
+scp -r legal "%SERVER%:%DEST%/" || goto :failed
 echo Uploaded to %SERVER%
+exit /b 0
+
+:nolegal
+echo Uploaded to %SERVER%, but NOT the legal pages: create or fill in web\legal\ first.
 exit /b 0
 
 :failed
