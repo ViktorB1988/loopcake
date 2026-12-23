@@ -9,7 +9,7 @@ export class View {
     this.ppb = 40;            // pixels per beat
     this.viewStart = 0;       // beat at the left edge of the clip area
     this.scrollY = 0;
-    this.trackH = 64;         // height of a lane (View > Track height on the desktop: 40..140)
+    this.trackH = 104;        // height of a lane (View > Track height on the desktop: 40..140)
     this.headerW = MIN_HEADER_W;
     this.width = 900; this.height = 420;
     this.song = null;
@@ -65,6 +65,24 @@ export class View {
     const top = this.clipTop(t, c.lane);
     return { x: x0, y: top + 2, w: Math.max(2, x1 - x0), h: this.laneH(t) - 4 };
   }
+  // The sliders of a track header: volume and pan side by side, tone and decay below. None on folded tracks.
+  paramRects(t) {
+    if (this.isCollapsed(t) || this.laneH(t) < 100) return [];
+    const top = this.trackTop(t), full = this.headerW - 20;
+    return [
+      { key: 'volume', x: 10, y: top + 46, w: Math.round(full * 0.62), h: 10, min: 0, max: 1 },
+      { key: 'pan', x: 10 + Math.round(full * 0.68), y: top + 46, w: full - Math.round(full * 0.68), h: 10, min: -1, max: 1 },
+      { key: 'cutoff', x: 10, y: top + 62, w: full, h: 15, min: 0, max: 1 },
+      { key: 'resonance', x: 10, y: top + 81, w: full, h: 15, min: 0, max: 1 },
+    ];
+  }
+  hitParam(x, y) {
+    const t = this.trackAt(y);
+    const r = t < 0 ? null : this.paramRects(t).find((p) => x >= p.x - 3 && x <= p.x + p.w + 3 && y >= p.y - 2 && y <= p.y + p.h + 2);
+    return r ? { t, ...r } : null;
+  }
+  paramValue(r, x) { return r.min + (r.max - r.min) * Math.min(1, Math.max(0, (x - r.x) / r.w)); }
+
   // Topmost clip at a point: { t, i } or null
   hitClip(x, y) {
     if (x < this.headerW) return null;

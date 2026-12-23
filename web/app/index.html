@@ -4,12 +4,27 @@
 <style>
  html,body{height:100%;margin:0;background:#2b1f38;color:#fbeef8;font:14px system-ui,sans-serif}
  body{display:flex;flex-direction:column}
- #bar{display:flex;gap:6px;align-items:center;padding:6px 10px;background:#1f1629;border-bottom:1px solid #5a4670;flex-wrap:wrap}
- #bar b{color:#ff85bd;margin-right:8px;font-size:16px}
+ #menubar{display:flex;align-items:center;gap:2px;padding:2px 6px;background:#1f1629;border-bottom:1px solid #5a4670}
+ #menubar .title{color:#ff85bd;font-weight:bold;margin:0 12px 0 4px}
+ #menubar button{background:none;border:0;padding:3px 12px} #menubar button:hover,#menubar button.on{background:#473659;color:#fbeef8}
+ .menu{position:fixed;display:flex;flex-direction:column;min-width:240px;padding:4px;background:#1f1629;border:1px solid #6d5688;border-radius:8px;box-shadow:0 8px 24px #0008;z-index:20}
+ .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled){background:#473659}
+ .menu kbd{font:inherit;color:#8f7a9e} .menu hr{width:100%;border:0;border-top:1px solid #5a4670;margin:4px 0}
+ #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap}
+ #bar .side{flex:1;display:flex;align-items:center;gap:14px;min-width:200px} #bar .side.right{justify-content:flex-end}
+ #bar .mid{display:flex;gap:8px;align-items:center}
+ label{display:flex;align-items:center;gap:6px;color:#b9a3c4} input[type=range]{accent-color:#ff85bd;width:110px}
+ button.icon{min-width:44px;font-size:15px} button.rec i{display:inline-block;width:13px;height:13px;border-radius:50%;background:#d9453f;border:2px solid #fbeef855;vertical-align:-3px}
+ button.rec.on i{background:#fff} #start:disabled{display:none}
+ #bpm{width:3.4em;text-align:right;font:bold 20px system-ui,sans-serif;background:none;border:0;border-radius:6px;color:#fbeef8;appearance:textfield;-moz-appearance:textfield}
+ #bpm::-webkit-inner-spin-button{-webkit-appearance:none} #bpm:hover,#bpm:focus{background:#473659}
+ #roff{width:56px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px}
+ #tabs{display:flex;gap:4px;padding:3px 10px;border-top:1px solid #5a4670}
+ #tabs button{background:none;border:0;color:#b9a3c4;min-width:80px} #tabs button.on{background:#473659;color:#fbeef8}
  button{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:4px 12px;cursor:pointer}
  button:hover:not(:disabled){background:#5a4670} button:disabled{opacity:.4;cursor:default} button.on{background:#ff85bd;color:#1f1629}
- label.file{cursor:pointer} input[type=file]{display:none} #pos{font-variant-numeric:tabular-nums;min-width:90px;color:#b9a3c4}
- #status{margin-left:auto;color:#b9a3c4} #status.err{color:#ff6b6b}
+ input[type=file]{display:none} #pos{font:bold 20px system-ui,sans-serif;font-variant-numeric:tabular-nums;min-width:68px}
+ #status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #status.err{color:#ff6b6b}
  canvas{display:block;width:100%;min-height:0;outline:none;touch-action:none}
 #tl{flex:1} #rollwrap{display:none;flex:0 0 280px;flex-direction:column;border-top:2px solid #ff85bd}
  #rollbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#1f1629;color:#b9a3c4}
@@ -20,44 +35,61 @@
  .pk{position:absolute;top:0;height:100%;background:#fbeef8;border:1px solid #5a4670;border-radius:0 0 4px 4px;box-sizing:border-box}
  .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:#ff85bd}
  button.rec.on{background:#d9453f;color:#fff}
+ #arp{display:none;position:fixed;left:8px;width:300px;flex-direction:column;gap:8px;padding:10px;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
+ #arp label{display:flex;align-items:center;gap:8px;color:#b9a3c4} #arp label span{width:64px} #arp select,#arp input[type=range]{flex:1}
+ #arp input{accent-color:#ff85bd} #arp .hint{color:#b9a3c4;font-size:12px}
  #picker{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw - 16px);flex-direction:column;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
  #picker input{margin:8px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px;padding:5px 8px}
  #picker .list{overflow:auto;padding:0 4px 4px} #picker h3{margin:8px 8px 2px;font-size:11px;text-transform:uppercase;color:#ff85bd}
  #picker .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:4px 8px}
  #picker .item small{display:block;color:#b9a3c4} #picker .item:hover,#picker .item:focus{background:#473659} #picker .item.current{outline:1px solid #ff85bd}
  #picker .hint{padding:4px 10px 8px;color:#b9a3c4;font-size:12px}
- #foot{flex:0 0 auto;display:flex;justify-content:flex-end;gap:8px;padding:2px 10px;background:#1f1629;border-top:1px solid #5a4670}
+ #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:#1f1629;border-top:1px solid #5a4670;color:#8f7a9e;font-size:12px}
+ #foot a{color:#b9a3c4}
+ @media (max-width:1100px){#foot .shortcuts{display:none}}
 </style></head><body>
+<nav id="menubar"></nav>
 <div id="bar">
- <b>Loopcake</b>
- <button id="start">Start audio</button>
- <button id="play" disabled>Play</button>
- <button id="rewind" disabled>&#9198;</button>
- <span id="pos">1.1</span>
- <button id="rec" class="rec" disabled>Record</button>
- <button id="metro" disabled>Click</button>
- <button id="keys">Keys</button>
- Quantize rec <select id="rq"><option value="0">off</option><option value="1">1/4</option><option value="0.5">1/8</option><option value="0.25" selected>1/16</option><option value="0.125">1/32</option></select>
- Offset <input id="roff" type="number" value="0" step="5" style="width:56px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px"> ms
- <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
- <button id="zin">+</button><button id="zout">&minus;</button>
- <button id="demo">Demo song</button>
- <label class="file"><button onclick="this.nextElementSibling.click()">Open&hellip;</button><input id="file" type="file" accept=".dawproj,.json"></label>
- <button id="save">Save</button>
- <span id="status">Click a clip to select, drag to move, drag its edge to trim. S splits at the playhead, Delete removes, Ctrl+D duplicates, double-click an empty lane makes a clip.</span>
+ <div class="side">
+  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
+ </div>
+ <div class="mid">
+  <button id="start">Start audio</button>
+  <button id="play" class="icon" disabled title="Play / stop (Space)">&#9654;</button>
+  <button id="rec" class="rec icon" disabled title="Record on the armed track"><i></i></button>
+  <button id="metro" disabled>Metronome</button>
+ </div>
+ <div class="side right">
+  <label id="bpmwrap" title="Tempo"><input id="bpm" type="number" min="40" max="240" step="1"><small>BPM</small></label>
+  <span id="pos">001:1</span>
+  <label id="quant" title="Recorded notes are moved to this grid">Quantize <select id="rq"><option value="0">off</option><option value="1">1/4</option><option value="0.5">1/8</option><option value="0.25" selected>1/16</option><option value="0.125">1/32</option></select></label>
+ </div>
+</div>
+<div hidden>
+ <button id="rewind" disabled></button><button id="undo" disabled></button><button id="redo" disabled></button>
+ <button id="zin"></button><button id="zout"></button><button id="demo"></button><button id="save"></button>
+ <input id="file" type="file" accept=".dawproj,.json">
 </div>
 <canvas id="tl" tabindex="0"></canvas>
-<div id="kbwrap"><span id="midistat">MIDI: not started</span><div id="kb"></div><span id="octave"></span></div>
 <div id="rollwrap"><div id="rollbar"><b id="rolltitle" style="color:#fbeef8">Notes</b>
  Snap <select id="snap"><option value="0">1/4</option><option value="1">1/8</option><option value="2" selected>1/16</option><option value="3">1/32</option></select>
  <button id="rquant">Quantize (Q)</button><button id="rclose">Close (Esc)</button>
  <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
  <canvas id="roll" tabindex="0"></canvas></div>
-<div id="picker" role="dialog" aria-label="Instruments"></div>
-<div id="foot">
- <a href="https://github.com/ViktorB1988/loopcake" target="_blank" rel="noopener" title="Free software under the GPLv3" style="color:#b9a3c4;font-size:12px;margin-right:8px">Source (GPLv3)</a>
- <a href="../legal/impressum.html" target="_blank" style="color:#b9a3c4;font-size:12px;margin-right:8px">Impressum</a>
- <a href="../legal/datenschutz.html" target="_blank" style="color:#b9a3c4;font-size:12px;margin-right:8px">Datenschutz</a>
+<div id="kbwrap">
+ <button id="keys" title="Play with the computer keyboard">Keys</button><span id="octave"></span><div id="kb"></div>
+ <label title="Extra delay correction for recording">Offset <input id="roff" type="number" value="0" step="5"> ms</label>
 </div>
+<div id="tabs"><button id="tabnotes">Notes</button><button id="tabkb">Keyboard</button></div>
+<div id="foot">
+ <span id="midistat">MIDI: not started</span>
+ <span id="status">Press Start audio. Click a clip to select, double-click it to edit its notes.</span>
+ <span class="shortcuts">Space play &nbsp; S split &nbsp; Del delete &nbsp; Ctrl+D copy &nbsp; Ctrl+Z undo</span>
+ <a href="https://github.com/ViktorB1988/loopcake" target="_blank" rel="noopener" title="Free software under the GPLv3">Source (GPLv3)</a>
+ <a href="../legal/impressum.html" target="_blank">Impressum</a>
+ <a href="../legal/datenschutz.html" target="_blank">Datenschutz</a>
+</div>
+<div id="picker" role="dialog" aria-label="Instruments"></div>
+<div id="arp" role="dialog" aria-label="Arpeggiator"></div>
 <script type="module" src="app.mjs"></script>
 </body></html>

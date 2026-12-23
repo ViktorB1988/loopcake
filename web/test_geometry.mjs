@@ -8,6 +8,14 @@ song.tracks.push(newTrack('B'));
 song.tracks[0].clips.push(newClip(0, 4), { ...newClip(8, 4), lane: 1 });
 song.tracks[1].clips.push(newClip(4, 8));
 const v = new View(); v.song = song; v.width = 1000; v.height = 500;
+// header sliders (full-height lanes only)
+const vol = v.paramRects(0)[0], res = v.paramRects(1)[3];
+assert.deepEqual(v.hitParam(vol.x + 1, vol.y + 5).key, 'volume');
+assert.deepEqual([v.hitParam(res.x + 1, res.y + 5).t, v.hitParam(res.x + 1, res.y + 5).key], [1, 'resonance']);
+assert.equal(v.hitParam(20, RULER_H + 5), null);
+assert.equal(v.paramValue(vol, -50), 0); assert.equal(v.paramValue(vol, 5000), 1);
+assert.equal(v.paramValue(v.paramRects(0)[1], 0), -1);
+v.trackH = 64; assert.equal(v.paramRects(0).length, 0);   // (the rest of these checks use low lanes)
 
 assert.equal(v.laneCount(0), 2); assert.equal(v.laneCount(1), 1);
 assert.equal(v.trackTop(0), RULER_H); assert.equal(v.trackTop(1), RULER_H + 128);

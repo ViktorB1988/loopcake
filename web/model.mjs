@@ -629,6 +629,18 @@ export function setTrackInstrument(song, t, instrument) {
     tr.cutoff = f(cutoff); tr.resonance = f(resonance);
   });
 }
+// Changes some of a track's arpeggiator settings { on, pattern, rate, octaves, gate }.
+export function setTrackArp(song, t, changes) {
+  if (!validTrack(song, t)) return null;
+  const old = song.tracks[t].arp, a = { ...old, ...changes };
+  a.on = !!a.on;
+  a.pattern = clamp(Math.round(num(a.pattern, 0)), 0, ARP_PATTERNS - 1);
+  a.rate = clamp(Math.round(num(a.rate, 2)), 0, ARP_RATES - 1);
+  a.octaves = clamp(Math.round(num(a.octaves, 1)), 1, 3);
+  a.gate = f(clamp(num(a.gate, 0.6), 0.1, 1));
+  if (Object.keys(a).every((k) => a[k] === old[k])) return null;
+  return changeTrack(song, t, (tr) => { tr.arp = a; });
+}
 export const changeSong = (song, change) => edit(song, (s) => { change(s); return true; });
 
 // ---- undo / redo ------------------------------------------------------------------------------------------------

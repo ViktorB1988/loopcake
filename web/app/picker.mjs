@@ -46,5 +46,5 @@ export class Picker {
     e.stopPropagation();   // Space, Delete and the like must not reach the timeline
   }
   close() { const h = this.hooks; this.hooks = null; this.el.style.display = 'none'; return h; }
-  cancel() { this.close()?.preview(this.current); }
+  cancel() { this.close()?.cancel(); }   // the engine goes back to the song as it is now
 }

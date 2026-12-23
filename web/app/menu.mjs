@@ -1,0 +1,27 @@
+// The menu bar (as in the desktop app): menus = [[title, [[label, shortcut, action, enabled?] or null (a line), ...]], ...]
+export function menuBar(bar, menus) {
+  let open = null;
+  const close = () => { open?.box.remove(); open?.head.classList.remove('on'); open = null; };
+  const show = (head, items) => {
+    close();
+    const box = document.createElement('div'); box.className = 'menu';
+    for (const item of items) {
+      if (!item) { box.append(document.createElement('hr')); continue; }
+      const [label, key, action, enabled] = item, b = document.createElement('button'), k = document.createElement('kbd');
+      b.type = 'button'; b.textContent = label; k.textContent = key; b.append(k); b.disabled = !!enabled && !enabled();
+      b.onclick = () => { close(); action(); };
+      box.append(b);
+    }
+    const r = head.getBoundingClientRect(); box.style.left = r.left + 'px'; box.style.top = r.bottom + 2 + 'px';
+    document.body.append(box); head.classList.add('on'); open = { box, head };
+  };
+  const title = document.createElement('span'); title.className = 'title'; title.textContent = 'Loopcake'; bar.append(title);
+  for (const [name, items] of menus) {
+    const head = document.createElement('button'); head.type = 'button'; head.textContent = name;
+    head.onclick = () => (open?.head === head ? close() : show(head, items));
+    head.onpointerenter = () => { if (open && open.head !== head) show(head, items); };
+    bar.append(head);
+  }
+  window.addEventListener('pointerdown', (e) => { if (open && !open.box.contains(e.target) && !bar.contains(e.target)) close(); }, true);
+  window.addEventListener('keydown', (e) => { if (open && e.key === 'Escape') { e.stopImmediatePropagation(); close(); } }, true);
+}
