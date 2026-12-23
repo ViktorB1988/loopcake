@@ -52,6 +52,8 @@ jobs:
           cp web/model.mjs web/snapshot.mjs "$new/"
           cp web/app/index.html web/app/*.mjs "$new/app/"
           cp web/host/engine-client.mjs web/host/worklet.js web/host/engine.wasm "$new/host/"
+          # The design page is on the QA site only: /designs
+          if [ "$stage" = qa ]; then mkdir -p "$new/designs"; cp design.html "$new/designs/index.html"; fi
           echo "$GITHUB_SHA" > "$new/version.txt"
           if [ -d "/deploy/$stage" ]; then mv "/deploy/$stage" "/deploy/$stage.old"; fi
           mv "$new" "/deploy/$stage"
