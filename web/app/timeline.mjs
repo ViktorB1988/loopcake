@@ -161,7 +161,7 @@ export class Timeline {
     ctx.restore();
     if (bar) {
       ctx.save(); ctx.beginPath(); ctx.rect(Math.max(r.x + 2, v.headerW), r.y, Math.max(0, r.x + r.w - 2 - Math.max(r.x + 2, v.headerW)), 13); ctx.clip();
-      ctx.fillStyle = muted ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = 'bold 10.5px system-ui, sans-serif';
+      ctx.fillStyle = muted ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = '10.5px system-ui, sans-serif';
       ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || (v.laneCount(t) > 1 ? 'Take ' + (c.lane + 1) : 'Clip ' + (i + 1))), Math.max(r.x + 5, v.headerW + 5), r.y + 7);
       ctx.font = '12px system-ui, sans-serif'; ctx.restore();
     }
