@@ -5,6 +5,10 @@ import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
 import { ContextMenus } from './context-menus.mjs';
 import { TimelineTouch } from './touch.mjs';
+import { popupMenu } from './popup.mjs';
+import { HIDDEN, SHOWN, EDIT, lineAt, points as autoPoints, hitPoint, valueAt, setPoints, addPoint, movePoint, drawLines } from './auto-lines.mjs';
+
+const AUTO = { HIDDEN, SHOWN, EDIT };
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 
@@ -14,6 +18,7 @@ export class Timeline {
     this.canvas = canvas; this.app = app; this.view = new View();
     this.sel = [];            // selected clips [[track, clip], ...]
     this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
+    this.autoModes = [];      // per track: volume lines hidden / shown / editable
     this.drags = 0; this.menus = new ContextMenus(app, this); this.dropLine = null;
     this.touch = new TimelineTouch(this); this.touchUi = false;
     this.setSong(app.history.current);
@@ -60,6 +65,7 @@ export class Timeline {
     song.tracks.forEach((tr, t) => this.drawTrack(ctx, t, tr));
     this.drawHint(ctx);
     this.drawSections(ctx);
+    drawLines(ctx, v, song, this.autoModes);
     ctx.restore();
     this.drawRuler(ctx);
     this.drawPlayhead(ctx);
@@ -82,7 +88,7 @@ export class Timeline {
       const c = this.song.tracks[t]?.clips[i]; if (!c || v.inCollapsedSection(t, c)) continue;
       const r = v.clipRect(t, i), h = Math.min(40, r.h - 6);
       for (const x of [r.x, r.x + r.w]) {
-        ROUND(ctx, x - 7, r.y + (r.h - h) / 2, 14, h, 6); ctx.fillStyle = '#fff'; ctx.fill();
+        ROUND(ctx, x - 7, r.y + (r.h - h) / 2, 14, h, 6); ctx.fillStyle = C.text; ctx.fill();
         ctx.fillStyle = C.deep; ctx.fillRect(x - 1, r.y + (r.h - h) / 2 + 9, 2, h - 18);
       }
     }
@@ -124,17 +130,21 @@ export class Timeline {
       }
       const lane = r.lane === undefined ? null : tr.laneSet[r.lane];
       const on = r.key === 'mute' ? tr.mute : r.key === 'solo' ? this.app.solo === t : r.key === 'arp' ? tr.arp.on
-        : r.key === 'env' ? tr.env.custom : r.key === 'fx' ? tr.effects.length > 0
+        : r.key === 'env' ? tr.env.custom : r.key === 'fx' ? tr.effects.length > 0 : r.key === 'auto' ? this.autoModes[t] === AUTO.EDIT
         : r.key === 'laneSolo' ? solos.has(t + ':' + r.lane)
         : !!lane && ((r.key === 'laneFX' && lane.ownFx) || (r.key === 'laneARP' && lane.ownArp && lane.arp.on) || (r.key === 'laneMute' && lane.muted)
-          || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan));
+          || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan) || (r.key === 'laneENV' && lane.ownSound && lane.env.custom));
       const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', env: 'ENV', fx: tr.effects.length ? `FX ${tr.effects.length}x` : 'FX', tone: synth ? 'Cutoff / Res' : 'Tone / Decay' }[r.key] ?? r.key.replace('lane', '');
       ctx.globalAlpha = r.off ? 0.45 : 1;
       ROUND(ctx, r.x, r.y, r.w, r.h, 4); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
       ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
       if (r.key === 'auto') {   // the little "volume line" icon
-        ctx.strokeStyle = tr.volumeAuto.length ? C.accent : C.dim; ctx.lineWidth = 1.6; ctx.beginPath();
+        const mode = this.autoModes[t] ?? AUTO.HIDDEN, has = tr.volumeAuto.length || tr.laneAuto.some((l) => l.length);
+        if (mode === AUTO.SHOWN) { ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5; ROUND(ctx, r.x + .75, r.y + .75, r.w - 1.5, r.h - 1.5, 3); ctx.stroke(); }
+        ctx.strokeStyle = on ? C.deep : has || mode ? C.accent : C.dim; ctx.lineWidth = 1.6; ctx.beginPath();
         ctx.moveTo(r.x + 3, r.y + r.h - 4); ctx.lineTo(r.x + 8, r.y + r.h - 8); ctx.lineTo(r.x + 11, r.y + r.h - 6); ctx.lineTo(r.x + r.w - 3, r.y + 4); ctx.stroke();
+        // (a hidden line still shapes the sound: a warning dot)
+        if (has && !mode) { ctx.beginPath(); ctx.arc(r.x + r.w - 4, r.y + 4, 2.5, 0, 7); ctx.fillStyle = C.armedMark; ctx.fill(); }
       } else ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
       ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     }
@@ -312,6 +322,7 @@ export class Timeline {
       if (t >= 0 && !v.hitHeader(x, y)) this.drag = { kind: 'track', t, y0: y, to: -1 };   // the header itself can be dragged to reorder
       return this.headerDown(x, y, e);
     }
+    if (this.autoDown(e, x, y)) return;
     const hit = v.hitClip(x, y);
     if (!hit) {
       const t = v.trackAt(y);
@@ -344,8 +355,30 @@ export class Timeline {
     const sec = v.hitSection(x, y); if (sec) return this.menus.section(e, sec.k);
     const t = v.trackAt(y); if (t < 0) return;
     if (x < v.headerW) return this.menus.track(e, t);
+    if (this.autoDown(e, x, y)) return;
     const hit = v.hitClip(x, y);
     return hit ? this.menus.clip(e, hit.t, hit.i) : this.menus.lane(e, t, v.laneAt(t, y), v.xToBeat(x));
+  }
+
+  // Editing a volume line: true when the press belongs to it.
+  autoDown(e, x, y) {
+    const v = this.view, t = v.trackAt(y);
+    if (t < 0 || x < v.headerW || this.autoModes[t] !== AUTO.EDIT || v.isCollapsed(t)) return false;
+    if (this.app.locked()) return true;
+    const song = this.app.history.current, lane = lineAt(v, t, y), pts = autoPoints(song.tracks[t], lane), hit = hitPoint(v, t, lane, pts, x, y);
+    const commit = (next, label) => this.app.commit(setPoints(song, t, lane, next).song, label, true);
+    if (hit >= 0 && (e.button === 2 || e.shiftKey)) { commit(pts.filter((_p, k) => k !== hit), 'Remove volume point'); return true; }
+    if (e.button === 2) { if (pts.length) popupMenu(e.clientX, e.clientY, [['Clear volume line', () => commit([], 'Clear volume line')]]); return true; }
+    if (e.button !== 0) return false;
+    let next = pts, at = hit;
+    if (hit < 0) {
+      const beat = v.xToBeat(x);
+      ({ pts: next, at } = addPoint(pts, e.ctrlKey || e.metaKey ? Math.max(0, beat) : v.snap(beat), valueAt(v, t, lane, y)));
+      this.preview = setPoints(song, t, lane, next).song;
+    }
+    this.drag = { kind: 'auto', song, t, lane, k: at, pts: next, moved: hit < 0 };
+    this.redraw();
+    return true;
   }
 
   headerDown(x, y) {
@@ -362,6 +395,9 @@ export class Timeline {
     if (r.key === 'mute') return edit((tr) => { tr.mute = !tr.mute; }, 'Mute');
     if (r.key === 'collapse') return edit((tr) => { tr.collapsed = !tr.collapsed; }, 'Collapse');
     if (r.key === 'solo') return this.app.toggleSolo(t);
+    if (r.key === 'auto') { this.autoModes[t] = ((this.autoModes[t] ?? AUTO.HIDDEN) + 1) % 3; return this.redraw(); }
+    if (r.key === 'env') return this.app.openEnv({ t }, below);
+    if (r.key === 'laneENV') return this.app.openEnv({ t, lane: r.lane }, below);
     if (r.key === 'arp') return this.app.toggleArp(t);
     if (r.key === 'arpMore') return this.app.openArp(t, below);
     if (r.key === 'instrument') return this.app.pickInstrument(t, below);
@@ -388,6 +424,12 @@ export class Timeline {
       const n = v.song.tracks.length, over = v.trackAt(y);
       d.to = over >= 0 ? over : y < d.y0 ? 0 : n - 1;
       this.dropLine = d.to > d.t ? v.trackTop(d.to) + v.blockH(d.to) : v.trackTop(d.to);
+      return this.redraw();
+    }
+    if (d.kind === 'auto') {
+      d.moved = true;
+      const beat = v.xToBeat(Math.max(v.headerW, x));
+      this.preview = setPoints(d.song, d.t, d.lane, movePoint(d.pts, d.k, e.ctrlKey || e.metaKey ? Math.max(0, beat) : v.snap(beat), valueAt(v, d.t, d.lane, y))).song;
       return this.redraw();
     }
     if (d.kind === 'param') return this.app.setParam(d.p.t, d.p.key, v.paramValue(d.p, x), d.id);
@@ -429,6 +471,12 @@ export class Timeline {
     const d = this.drag; this.drag = null;
     this.dropLine = null;
     if (d?.kind === 'marquee') { this.marquee = null; this.app.selectionChanged?.(); return this.redraw(); }
+    if (d?.kind === 'auto') {
+      const song = this.preview; this.preview = null;
+      if (d.moved && song) this.app.commit(song, 'Volume line', true);
+      this.setSong(this.app.history.current);
+      return this.redraw();
+    }
     if (d?.kind === 'track') { if (d.to >= 0 && d.to !== d.t) this.app.moveTrack(d.t, d.to); return this.redraw(); }
     if (d?.kind === 'marker' || d?.kind === 'section') {
       const song = this.preview; this.preview = null;

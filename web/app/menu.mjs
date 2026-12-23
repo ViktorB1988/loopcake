@@ -1,4 +1,4 @@
-// The menu bar (as in the desktop app): menus = [[title, [[label, shortcut, action, enabled?] or null (a line), ...]], ...]
+// The menu bar (as in the desktop app): menus = [[title, [[label, shortcut, action, enabled?, checked?] or null (a line), ...]], ...]
 export function menuBar(bar, menus) {
   let open = null;
   const close = () => { open?.box.remove(); open?.head.classList.remove('on'); open = null; };
@@ -7,8 +7,8 @@ export function menuBar(bar, menus) {
     const box = document.createElement('div'); box.className = 'menu';
     for (const item of items) {
       if (!item) { box.append(document.createElement('hr')); continue; }
-      const [label, key, action, enabled] = item, b = document.createElement('button'), k = document.createElement('kbd');
-      b.type = 'button'; b.textContent = label; k.textContent = key; b.append(k); b.disabled = !!enabled && !enabled();
+      const [label, key, action, enabled, checked] = item, b = document.createElement('button'), k = document.createElement('kbd');
+      b.type = 'button'; b.textContent = (checked?.() ? '\u2713 ' : '') + label; k.textContent = key; b.append(k); b.disabled = !!enabled && !enabled();
       b.onclick = () => { close(); action(); };
       box.append(b);
     }

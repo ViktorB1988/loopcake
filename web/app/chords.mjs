@@ -31,12 +31,26 @@ export function chordPitches(mask, root) {
   return [root, third, fifth, seventh].filter((p) => p <= 127);
 }
 
+// The note of the scale nearest to `pitch` (engine/Music.h): below before above.
+export function nearestInMask(mask, pitch, maxDist = 6) {
+  const has = (p) => (mask >> (p % 12)) & 1;
+  for (let d = 0; d <= maxDist; ++d) {
+    if (pitch - d >= 0 && has(pitch - d)) return pitch - d;
+    if (pitch + d <= 127 && has(pitch + d)) return pitch + d;
+  }
+  return pitch;
+}
+
 // Turns key presses into chords. `send(status, pitch, velocity, time)` plays one note; a released key ends the chord it started,
 // also when chord mode was switched off or the key changed in between.
 export class Chords {
-  constructor(send, mask) { this.send = send; this.mask = mask; this.on = false; this.held = new Map(); }
+  // lock(): the scale mask of the project's locked key, or 0 (key lock off).
+  constructor(send, mask, lock = () => 0) { this.send = send; this.mask = mask; this.lock = lock; this.on = false; this.held = new Map(); this.moved = new Map(); }
   midi(status, d1, d2, time) {
     const isOn = (status & 0xf0) === 0x90 && d2 > 0, isOff = (status & 0xf0) === 0x80 || ((status & 0xf0) === 0x90 && d2 === 0);
+    // Key lock: the note is moved into the key; the key-up finds the same note again.
+    if (isOn) { const mask = this.lock(), to = mask ? nearestInMask(mask, d1) : d1; this.moved.set(d1, to); d1 = to; }
+    else if (isOff && this.moved.has(d1)) { const to = this.moved.get(d1); this.moved.delete(d1); d1 = to; }
     if ((isOn || isOff) && this.held.has(d1)) {
       for (const p of this.held.get(d1)) this.send(0x80, p, 0, time);
       this.held.delete(d1);

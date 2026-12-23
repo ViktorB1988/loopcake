@@ -1449,6 +1449,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                     menu.addItem(3, song.sections[(size_t) k].collapsed ? "Expand section" : "Collapse section");
                     menu.addItem(1, "Rename section...");
                     menu.addItem(4, "Duplicate section");
+                    menu.addItem(5, "Select its clips");
                     menu.addItem(2, "Delete section (the clips stay)");
                     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
                         [this, k](int r)
@@ -1457,6 +1458,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                             if (r == 2 && onDeleteSection) onDeleteSection(k);
                             if (r == 3 && onToggleSection) onToggleSection(k);
                             if (r == 4 && onDuplicateSection) onDuplicateSection(k);
+                            if (r == 5 && k < (int) song.sections.size()) highlight(SongEdit::clipsInSection(song, song.sections[(size_t) k]));
                         });
                 }
                 else if (sectionLabelRect(song.sections[(size_t) k]).contains(e.getPosition())
@@ -1536,12 +1538,17 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             const int bar = juce::jmax(0, (int) std::floor(beat / song.barBeats() + 1.0e-9));
             menu.addItem(1, "Add section marker here");
             menu.addSeparator();
+            const int beatInBar = juce::jmax(0, (int) std::floor(beat - bar * song.barBeats() + 1.0e-9));
+            menu.addItem(3, "Select everything from here on");
             menu.addItem(2, "Remove bar " + juce::String(bar + 1) + " (later bars move left)");
+            menu.addItem(4, "Remove beat " + juce::String(bar + 1) + "." + juce::String(beatInBar + 1));
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
                 [this, beat, bar](int r)
                 {
                     if (r == 1 && onAddMarker) onAddMarker(beat);
                     else if (r == 2 && onRemoveBar) onRemoveBar(bar);
+                    else if (r == 3) highlightFrom(clipSnap > 0.0 ? std::round(beat / clipSnap) * clipSnap : beat);
+                    else if (r == 4 && onRemoveBeat) onRemoveBeat(std::floor(beat + 1.0e-9));
                 });
             return;
         }
@@ -1973,6 +1980,14 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 break;
             }
         toggleOnUp = selectedClip >= 0 && prevClip == selectedClip && prevClipTrack == t;
+        if (selectedClip < 0 && e.mods.isPopupMenu() && onLaneMenu)
+        {
+            if (onSelect)
+                onSelect(t, -1);
+            onLaneMenu(t, laneAtY(t, e.y), beat);
+            repaint();
+            return;
+        }
         if (selectedClip < 0)
         {
             // Empty space on a track: a click selects the track (or takes its highlight away), see mouseUp; holding it solos the track.
@@ -1999,6 +2014,31 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         }
     }
     repaint();
+}
+
+void TimelineComponent::highlight(const std::vector<std::pair<int, int>>& clips)
+{
+    extraSel.clear();
+    selectedClip = -1;
+    if (!clips.empty())
+    {
+        selectedClipTrack = clips.front().first;
+        selectedClip = clips.front().second;
+        extraSel.assign(clips.begin() + 1, clips.end());
+        if (onSelect)
+            onSelect(selectedClipTrack, selectedClip);
+    }
+    repaint();
+}
+
+void TimelineComponent::highlightFrom(double beat)
+{
+    std::vector<std::pair<int, int>> found;
+    for (int t = 0; t < (int) song.tracks.size(); ++t)
+        for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size(); ++i)
+            if (song.tracks[(size_t) t].clips[(size_t) i].start >= beat - 1.0e-9)
+                found.emplace_back(t, i);
+    highlight(found);
 }
 
 void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)

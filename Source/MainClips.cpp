@@ -186,6 +186,33 @@ void MainComponent::showClipMenu()
     });
 }
 
+// Right-click on an empty spot of a lane.
+void MainComponent::showLaneMenu(int t, int lane, double beat)
+{
+    juce::PopupMenu m;
+    m.addItem(1, "New clip here");
+    m.addItem(2, "Paste at position line", haveClipboardClip);
+    m.addItem(3, "Select all from the position line onward");
+    m.showMenuAsync(juce::PopupMenu::Options(), [this, t, lane, beat](int id)
+    {
+        if (id == 1 && !tracksLocked() && t >= 0 && t < (int) song.tracks.size())
+        {
+            auto& clips = song.tracks[(size_t) t].clips;
+            Clip c;
+            c.length = song.barBeats();
+            c.lane = lane;
+            c.start = freeClipStart(clips, std::floor(beat / song.barBeats()) * song.barBeats(), c.length, -1, true, lane);
+            clips.push_back(c);
+            publishSong();
+            timeline.highlight({ { t, (int) clips.size() - 1 } });
+        }
+        else if (id == 2)
+            pasteClip();
+        else if (id == 3)
+            timeline.highlightFrom(sequencer.getPositionBeats());
+    });
+}
+
 // Every highlighted clip: notes (starts and lengths) and the clip itself are scaled; the clip length stays a whole number of bars.
 void MainComponent::stretchSelectedClips(double factor)
 {

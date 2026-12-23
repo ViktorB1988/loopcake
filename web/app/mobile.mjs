@@ -111,7 +111,7 @@ export function initMobile(h) {
       slider('Volume', tr.volume, 0, 1, (v, id) => app.setParam(t, 'volume', v, id)),
       slider('Pan', tr.pan, -1, 1, (v, id) => app.setParam(t, 'pan', v, id)),
       ['Instrument...', () => app.pickInstrument(t, 0)], ['Effects...', () => app.openSound({ t })],
-      ['Tone...', () => app.openTone(t, 0)], ['Arpeggiator...', () => app.openArp(t, 0)],
+      ['Envelope...', () => app.openEnv({ t }, 0)], ['Tone...', () => app.openTone(t, 0)], ['Arpeggiator...', () => app.openArp(t, 0)],
       ['Track: rename, colour, lanes...', () => timeline.menus.track({ clientX: 0, clientY: innerHeight }, t)],
     ]);
   };
@@ -124,6 +124,7 @@ export function initMobile(h) {
     roll.view.rowH = phone ? 20 : 14;   // taller keys for fingers
     if (!phone) { pads = false; view.releaseAll(); closePopup(); timeline.view.snapFixed = null; restore(); }
     else {
+      h.closeMixer();   // (there is no room for it, and no button to close it)
       move($('bpmwrap'), top); move($('pos'), top);
       move($('status'), toast);
       if (!rewind.isConnected) thumb.append(rewind);

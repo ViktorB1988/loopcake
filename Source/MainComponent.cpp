@@ -371,12 +371,9 @@ MainComponent::MainComponent()
     };
     timeline.onAddTrack = [this] { addTrack(); };
     timeline.onAddMarker = [this](double beat) { addMarkerAt(beat); };
-    timeline.onRemoveBar = [this](int bar)
+    auto removeSpan = [this](double from, double to)
     {
-        if (tracksLocked())
-            return;
-        const double len = song.barBeats();
-        if (!SongEdit::removeRange(song, bar * len, (bar + 1) * len))
+        if (tracksLocked() || !SongEdit::removeRange(song, from, to))
             return;
         timeline.selectedClip = -1;   // clip numbers change
         timeline.extraSel.clear();
@@ -386,6 +383,9 @@ MainComponent::MainComponent()
         publishSong();
         timeline.repaint();
     };
+    timeline.onRemoveBar = [this, removeSpan](int bar) { removeSpan(bar * song.barBeats(), (bar + 1) * song.barBeats()); };
+    timeline.onRemoveBeat = [removeSpan](double beat) { removeSpan(beat, beat + 1.0); };
+    timeline.onLaneMenu = [this](int t, int lane, double beat) { showLaneMenu(t, lane, beat); };
     timeline.onMoveMarker = [this](int i, double beat) { moveMarker(i, beat); };
     timeline.onRenameMarker = [this](int i) { renameMarker(i); };
     timeline.onDeleteMarker = [this](int i) { deleteMarker(i); };

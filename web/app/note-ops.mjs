@@ -172,3 +172,18 @@ export function paste(clips, i, clip, at, bar) {
   // (`src`, the owner among several edited clips, only means something in the group it was copied from)
   return append(c, clip.notes.map(({ src, ...n }) => ({ ...n, ...(same && src !== undefined && { src }), start: n.start + start })));
 }
+
+// Ctrl + drag (PianoRollComponent): the starts of the selected notes move apart or together around the earliest one (grabbing
+// in the later half) or the latest one; lengths stay. Returns the new starts.
+export function stretchStarts(starts, anchor, target, snap, extent) {
+  const first = Math.min(...starts), last = Math.max(...starts);
+  const fromEnd = anchor < (first + last) / 2 - 1e-9, pivot = fromEnd ? last : first, ref = anchor - pivot;
+  if (Math.abs(ref) <= 1e-6) return starts.slice();
+  let factor = Math.max(0.05, (target - pivot) / ref);
+  const sorted = [...starts].sort((a, b) => a - b);
+  let gap = Infinity;
+  for (let k = 1; k < sorted.length; ++k) if (sorted[k] - sorted[k - 1] > 1e-6) gap = Math.min(gap, sorted[k] - sorted[k - 1]);
+  if (gap < Infinity) factor = Math.max(factor, Math.min(1, snap / gap));   // never onto each other: they could not be pulled apart again
+  if (last - first > 1e-6) factor = Math.min(factor, fromEnd ? pivot / (last - first) : Math.max(0.05, (extent - 0.05 - pivot) / (last - first)));
+  return starts.map((s) => pivot + (s - pivot) * factor);
+}

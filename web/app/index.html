@@ -2,101 +2,119 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Loopcake</title>
 <style>
- html,body{height:100%;margin:0;background:#2b1f38;color:#fbeef8;font:14px system-ui,sans-serif}
+ :root{--bg:#2b1f38;--text:#fbeef8;--dim:#b9a3c4;--control:#473659;--accent:#ff85bd;--edge:#5a4670;--deep:#1f1629;--panelEdge:#6d5688;--faint:#8f7a9e;--rollBg:#1d1428;--card:#30243f;--play:#f2799f;--alert:#ff6b6b;--recording:#d9453f;--gridBar:#b89ad8;color-scheme:dark}
+ 
+ html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}
  body{display:flex;flex-direction:column}
  /* bar colours as in the desktop app: menu and tabs = window colour, transport row and piano roll bar = roll dark, bottom tabs = panel */
- #menubar{display:flex;align-items:center;gap:2px;padding:2px 6px;background:#2b1f38;border-bottom:1px solid #5a4670}
- #menubar .title{color:#ff85bd;font-weight:bold;margin:0 12px 0 4px}
- #menubar button{background:none;border:0;padding:3px 12px} #menubar button:hover,#menubar button.on{background:#473659;color:#fbeef8}
- .menu{position:fixed;display:flex;flex-direction:column;min-width:240px;padding:4px;background:#1f1629;border:1px solid #6d5688;border-radius:8px;box-shadow:0 8px 24px #0008;z-index:20}
- .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled){background:#473659}
- .menu kbd{font:inherit;color:#8f7a9e} .menu hr{width:100%;border:0;border-top:1px solid #5a4670;margin:4px 0}
- #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap;background:#1d1428;border-top:1px solid #b89ad873}
+ #menubar{display:flex;align-items:center;gap:2px;padding:2px 6px;background:var(--bg);border-bottom:1px solid var(--edge)}
+ #menubar .title{color:var(--accent);font-weight:bold;margin:0 12px 0 4px}
+ #menubar button{background:none;border:0;padding:3px 12px} #menubar button:hover,#menubar button.on{background:var(--control);color:var(--text)}
+ .menu{position:fixed;display:flex;flex-direction:column;min-width:240px;padding:4px;background:var(--deep);border:1px solid var(--panelEdge);border-radius:8px;box-shadow:0 8px 24px #0008;z-index:20}
+ .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled){background:var(--control)}
+ .menu kbd{font:inherit;color:var(--faint)} .menu hr{width:100%;border:0;border-top:1px solid var(--edge);margin:4px 0}
+ #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap;background:var(--rollBg);border-top:1px solid color-mix(in srgb, var(--gridBar) 45%, transparent)}
  #bar .side{flex:1;display:flex;align-items:center;gap:14px;min-width:200px} #bar .side.right{justify-content:flex-end}
  #bar .mid{display:flex;gap:8px;align-items:center}
- label{display:flex;align-items:center;gap:6px;color:#b9a3c4} input[type=range]{accent-color:#ff85bd;width:110px}
- button.icon{min-width:44px;font-size:15px} button.rec i{display:inline-block;width:13px;height:13px;border-radius:50%;background:#d9453f;border:2px solid #fbeef855;vertical-align:-3px}
+ label{display:flex;align-items:center;gap:6px;color:var(--dim)} input[type=range]{accent-color:var(--accent);width:110px}
+ button.icon{min-width:44px;font-size:15px} button.rec i{display:inline-block;width:13px;height:13px;border-radius:50%;background:var(--recording);border:2px solid color-mix(in srgb, var(--text) 33%, transparent);vertical-align:-3px}
  button.rec.on i{background:#fff}
- #bpm{width:3.4em;text-align:right;font:bold 20px system-ui,sans-serif;background:none;border:0;border-radius:6px;color:#fbeef8;appearance:textfield;-moz-appearance:textfield}
- #bpm::-webkit-inner-spin-button{-webkit-appearance:none} #bpm:hover,#bpm:focus{background:#473659}
- #roff{width:56px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px}
- #tabs{display:flex;gap:4px;padding:3px 10px;background:#30243f;border-top:1px solid #ff85bdb3}
- #tabs button{background:none;color:#b9a3c4;min-width:80px} #tabs button.on{background:#473659;color:#fbeef8}
- button{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:4px 12px;cursor:pointer}
- button:hover:not(:disabled){background:#5a4670} button:disabled{opacity:.4;cursor:default} button.on{background:#ff85bd;color:#1f1629}
+ #bpm{width:3.4em;text-align:right;font:bold 20px system-ui,sans-serif;background:none;border:0;border-radius:6px;color:var(--text);appearance:textfield;-moz-appearance:textfield}
+ #bpm::-webkit-inner-spin-button{-webkit-appearance:none} #bpm:hover,#bpm:focus{background:var(--control)}
+ #roff{width:56px;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px}
+ #tabs{display:flex;gap:4px;padding:3px 10px;background:var(--card);border-top:1px solid color-mix(in srgb, var(--accent) 70%, transparent)}
+ #tabs button{background:none;color:var(--dim);min-width:80px} #tabs button.on{background:var(--control);color:var(--text)}
+ button{font:inherit;color:var(--text);background:var(--control);border:1px solid var(--edge);border-radius:6px;padding:4px 12px;cursor:pointer}
+ button:hover:not(:disabled){background:var(--edge)} button:disabled{opacity:.4;cursor:default} button.on{background:var(--accent);color:var(--deep)}
  input[type=file]{display:none} #pos{font:bold 20px system-ui,sans-serif;font-variant-numeric:tabular-nums;min-width:68px}
- #status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #status.err{color:#ff6b6b}
+ #status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #status.err{color:var(--alert)}
  canvas{display:block;width:100%;min-height:0;outline:none;touch-action:none}
-#tl{flex:1} #rollwrap{display:none;flex:0 0 280px;min-height:0;flex-direction:column;border-top:2px solid #ff85bd}
- #rollbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:3px 10px;background:#1d1428;color:#b9a3c4}
+#tl{flex:1} #rollwrap{display:none;flex:0 0 280px;min-height:0;flex-direction:column;border-top:2px solid var(--accent)}
+ #rollbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:3px 10px;background:var(--rollBg);color:var(--dim)}
  #roll{flex:1;min-height:0}
- select{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:3px}
-#kbwrap{display:none;flex:0 0 auto;padding:4px 10px;background:#1f1629;border-top:1px solid #5a4670;align-items:center;gap:10px;color:#b9a3c4}
+ select{font:inherit;color:var(--text);background:var(--control);border:1px solid var(--edge);border-radius:6px;padding:3px}
+#kbwrap{display:none;flex:0 0 auto;padding:4px 10px;background:var(--deep);border-top:1px solid var(--edge);align-items:center;gap:10px;color:var(--dim)}
  #kb{position:relative;height:64px;flex:1;touch-action:none;user-select:none}
- .pk{position:absolute;top:0;height:100%;background:#fbeef8;border:1px solid #5a4670;border-radius:0 0 4px 4px;box-sizing:border-box}
- .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:#ff85bd}
- button.rec.on{background:#d9453f;color:#fff}
- #songtabs{display:flex;gap:4px;align-items:flex-end;padding:4px 8px 0;background:#2b1f38;border-bottom:1px solid #5a4670}
- #songtabs .tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:170px;padding:1px 4px 1px 12px;border:1px solid #ff85bd;border-bottom:0;border-radius:6px 6px 0 0;background:#2b1f38}
+ .pk{position:absolute;top:0;height:100%;background:#fbeef8;border:1px solid var(--edge);border-radius:0 0 4px 4px;box-sizing:border-box}
+ .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:var(--accent)}
+ button.rec.on{background:var(--recording);color:#fff}
+ #songtabs{display:flex;gap:4px;align-items:flex-end;padding:4px 8px 0;background:var(--bg);border-bottom:1px solid var(--edge)}
+ #songtabs .tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:170px;padding:1px 4px 1px 12px;border:1px solid var(--accent);border-bottom:0;border-radius:6px 6px 0 0;background:var(--bg)}
  #songtabs button{background:none;border:0;padding:0 8px}
- #banner{display:flex;gap:10px;align-items:center;align-self:center;margin:0 8px 6px;padding:3px 6px 3px 14px;background:#ff85bd;color:#1f1629;border-radius:6px;font-size:12px;box-shadow:0 0 0 100vmax #1d1428;clip-path:inset(-4px -100vmax -6px)}
- #soundhint{position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:40;width:max-content;box-sizing:border-box;max-width:90vw;text-align:center;padding:14px 22px;background:#ff85bd;color:#1f1629;font-weight:700;font-size:16px;border-radius:10px;box-shadow:0 8px 30px #0008}
- #banner[hidden]{display:none} #banner button{background:#c9698f;color:#1f1629;border:0;padding:2px 8px}
+ #banner{display:flex;gap:10px;align-items:center;align-self:center;margin:0 8px 6px;padding:3px 6px 3px 14px;background:var(--accent);color:var(--deep);border-radius:6px;font-size:12px;box-shadow:0 0 0 100vmax var(--rollBg);clip-path:inset(-4px -100vmax -6px)}
+ #soundhint{position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:40;width:max-content;box-sizing:border-box;max-width:90vw;text-align:center;padding:14px 22px;background:var(--accent);color:var(--deep);font-weight:700;font-size:16px;border-radius:10px;box-shadow:0 8px 30px #0008}
+ #banner[hidden]{display:none} #banner button{background:#c9698f;color:var(--deep);border:0;padding:2px 8px}
  #timesig,#bar .right button{min-width:48px}
- #tabs{align-items:center} #tabs .hint{flex:1;color:#b9a3c4;padding-left:8px;white-space:nowrap;overflow:hidden}
- #tabs kbd{font:inherit;border:1px solid #6d5688;border-radius:4px;padding:0 6px;margin:0 2px} #tabs .off{opacity:.45}
- #tabs button{border:1px solid #6d5688} #tone{display:none;position:fixed;left:8px;width:260px;flex-direction:column;gap:8px;padding:10px;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
- #tone label span{width:48px} #tone input{flex:1;accent-color:#ff85bd}
- #play:not(:disabled){background:#f2799f;color:#1f1629;border-color:#f2799f}
- #arp{display:none;position:fixed;left:8px;width:300px;flex-direction:column;gap:8px;padding:10px;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
- #arp label{display:flex;align-items:center;gap:8px;color:#b9a3c4} #arp label span{width:64px} #arp select,#arp input[type=range]{flex:1}
- #arp input{accent-color:#ff85bd} #arp .hint{color:#b9a3c4;font-size:12px}
- #picker{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw - 16px);flex-direction:column;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
- #picker input{margin:8px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px;padding:5px 8px}
- #picker .list{overflow:auto;padding:0 4px 4px} #picker h3{margin:8px 8px 2px;font-size:11px;text-transform:uppercase;color:#ff85bd}
+ #tabs{align-items:center} #tabs .hint{flex:1;color:var(--dim);padding-left:8px;white-space:nowrap;overflow:hidden}
+ #tabs kbd{font:inherit;border:1px solid var(--panelEdge);border-radius:4px;padding:0 6px;margin:0 2px} #tabs .off{opacity:.45}
+ #tabs button{border:1px solid var(--panelEdge)} #tone{display:none;position:fixed;left:8px;width:260px;flex-direction:column;gap:8px;padding:10px;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
+ #tone label span{width:48px} #tone input{flex:1;accent-color:var(--accent)}
+ #play:not(:disabled){background:var(--play);color:var(--deep);border-color:var(--play)}
+ #arp{display:none;position:fixed;left:8px;width:300px;flex-direction:column;gap:8px;padding:10px;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
+ #arp label{display:flex;align-items:center;gap:8px;color:var(--dim)} #arp label span{width:64px} #arp select,#arp input[type=range]{flex:1}
+ #arp input{accent-color:var(--accent)} #arp .hint{color:var(--dim);font-size:12px}
+ #picker{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw - 16px);flex-direction:column;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
+ #picker input{margin:8px;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
+ #picker .list{overflow:auto;padding:0 4px 4px} #picker h3{margin:8px 8px 2px;font-size:11px;text-transform:uppercase;color:var(--accent)}
  #picker .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:4px 8px}
- #picker .item small{display:block;color:#b9a3c4} #picker .item:hover,#picker .item:focus{background:#473659} #picker .item.current{outline:1px solid #ff85bd}
- #picker .hint{padding:4px 10px 8px;color:#b9a3c4;font-size:12px}
- #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:#2b1f38;border-top:1px solid #5a4670;color:#8f7a9e;font-size:12px}
- #foot a{color:#b9a3c4}
+ #picker .item small{display:block;color:var(--dim)} #picker .item:hover,#picker .item:focus{background:var(--control)} #picker .item.current{outline:1px solid var(--accent)}
+ #picker .hint{padding:4px 10px 8px;color:var(--dim);font-size:12px}
+ #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:var(--bg);border-top:1px solid var(--edge);color:var(--faint);font-size:12px}
+ #foot a{color:var(--dim)}
  @media (max-width:1100px){#foot .shortcuts{display:none}}
-#stepwrap{display:none;flex:0 0 300px;flex-direction:column;border-top:2px solid #ff85bd;min-height:0}
-#stepbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#2b1f38;white-space:nowrap;overflow:hidden}
-#stepbar button{padding:1px 10px;color:#f2799f} #stephint{flex:1;text-align:right;color:#b9a3c4;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+#stepwrap{display:none;flex:0 0 300px;flex-direction:column;border-top:2px solid var(--accent);min-height:0}
+#stepbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:var(--bg);white-space:nowrap;overflow:hidden}
+#stepbar button{padding:1px 10px;color:var(--play)} #stephint{flex:1;text-align:right;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis}
 #steps{flex:1;min-height:0;width:100%;display:block;touch-action:none;outline:none}
-#songtabs{overflow-x:auto} #songtabs .tab{cursor:pointer;white-space:nowrap;border-color:#5a4670;background:none}
-#songtabs .tab.on{border-color:#ff85bd;background:#2b1f38} #songtabs .tab button{background:none;border:0;padding:0 6px}
-.popup small{padding:3px 10px;color:#b9a3c4;font-size:12px} .popup input{margin:2px 6px 6px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px;padding:3px 8px}
+#songtabs{overflow-x:auto} #songtabs .tab{cursor:pointer;white-space:nowrap;border-color:var(--edge);background:none}
+#songtabs .tab.on{border-color:var(--accent);background:var(--bg)} #songtabs .tab button{background:none;border:0;padding:0 6px}
+.popup small{padding:3px 10px;color:var(--dim);font-size:12px} .popup input{margin:2px 6px 6px;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:3px 8px}
 .popup{max-height:calc(100vh - 8px);overflow:auto;z-index:30} .popup button{padding:2px 10px}
-#sound{display:none;position:fixed;right:8px;top:70px;width:300px;max-height:calc(100vh - 140px);overflow:auto;flex-direction:column;gap:6px;padding:10px;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:12;box-shadow:0 8px 24px #0008}
+#sound{display:none;position:fixed;right:8px;top:70px;width:300px;max-height:calc(100vh - 140px);overflow:auto;flex-direction:column;gap:6px;padding:10px;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:12;box-shadow:0 8px 24px #0008}
 #sound>*{flex:0 0 auto} #sound .head{display:flex;gap:4px;align-items:center} #sound .head b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #sound .head button{padding:0 8px}
-#sound h3{display:flex;justify-content:space-between;margin:8px 0 0;font-size:12px;text-transform:uppercase;color:#ff85bd;border-top:1px solid #5a4670;padding-top:6px}
-#sound h3 label{text-transform:none;font-weight:normal} #sound label span{width:70px} #sound input[type=range]{flex:1;width:auto;min-width:0;accent-color:#ff85bd} #sound select{flex:1}
+#sound h3{display:flex;justify-content:space-between;margin:8px 0 0;font-size:12px;text-transform:uppercase;color:var(--accent);border-top:1px solid var(--edge);padding-top:6px}
+#sound h3 label{text-transform:none;font-weight:normal} #sound label span{width:70px} #sound input[type=range]{flex:1;width:auto;min-width:0;accent-color:var(--accent)} #sound select{flex:1}
 #sound output{width:56px;text-align:right;font-size:12px} #sound input:disabled,#sound select:disabled{opacity:.45}
-#sound .card{display:flex;flex-direction:column;gap:4px;padding:6px 8px;background:#30243f;border:1px solid #5a4670;border-radius:8px} #sound .card.off{opacity:.55}
-#sound .add{display:flex;flex-wrap:wrap;gap:4px} #sound .add button{padding:2px 8px;font-size:12px} #sound small{color:#b9a3c4}
-#midistat{cursor:pointer} #chordflag{cursor:pointer;color:#ff85bd}
+#sound .card{display:flex;flex-direction:column;gap:4px;padding:6px 8px;background:var(--card);border:1px solid var(--edge);border-radius:8px} #sound .card.off{opacity:.55}
+#sound .add{display:flex;flex-wrap:wrap;gap:4px} #sound .add button{padding:2px 8px;font-size:12px} #sound small{color:var(--dim)}
+#midistat{cursor:pointer} #chordflag{cursor:pointer;color:var(--accent)}
 .popup label{display:flex;align-items:center;gap:10px;padding:4px 10px} .popup label span{width:56px} .popup label input{flex:1}
+#mixer{display:none;flex:0 0 320px;min-height:0;gap:6px;padding:8px 10px;overflow:auto;border-top:2px solid var(--accent);background:var(--deep)}
+#mixer .strip{display:flex;flex-direction:column;align-items:center;gap:3px;flex:0 0 96px;padding:4px;background:var(--card);border:1px solid var(--edge);border-top:4px solid var(--track,var(--accent));border-radius:8px;min-height:0}
+#mixer .strip.master{margin-left:auto;position:sticky;right:0} #mixer .strip.armed{background:var(--headerArmed);border-color:var(--armedMark);border-top-color:var(--track)}
+#mixer .strip.muted .meter,#mixer .strip.muted .fader{opacity:.4}
+#mixer b,#mixer small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.85em} #mixer small,#mixer output{color:var(--dim)} #mixer output{font-size:.8em}
+#mixer input.pan{width:80px} #mixer .level{display:flex;gap:8px;flex:1;min-height:60px}
+#mixer input.fader{writing-mode:vertical-lr;direction:rtl;width:24px;height:100%;margin:0}
+#mixer .meter{position:relative;width:8px;background:var(--control);border-radius:2px;overflow:hidden} #mixer .meter i{position:absolute;left:0;bottom:0;width:100%;height:0;background:var(--track,var(--accent))}
+#mixer .meter[data-hot="1"] i{background:var(--armedMark)} #mixer .meter[data-hot="2"] i{background:var(--alert)}
+#mixer .btns{display:flex;gap:3px} #mixer .btns button{padding:1px 6px;font-size:.8em;min-height:0}
+#env{display:none;position:fixed;left:8px;width:300px;flex-direction:column;gap:8px;padding:10px;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:12;box-shadow:0 8px 24px #0008}
+#env .head,#learn .head{display:flex;justify-content:space-between;align-items:center;gap:8px} #env canvas{width:auto;align-self:center;touch-action:none;background:var(--rollBg);border-radius:6px}
+#env label span{width:56px} #env input{flex:1} #env output{width:60px;text-align:right;font-size:12px}
+#learn{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(620px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;flex-direction:column;gap:6px;padding:14px;background:var(--deep);border:1px solid var(--accent);border-radius:10px;z-index:25;box-shadow:0 8px 30px #0008}
+#learn .row{display:flex;gap:8px;align-items:center} #learn .row span{flex:1} #learn .row small{width:150px} #learn .row button{min-width:66px} #learn small{color:var(--dim)}
+.phone #env{left:0!important;right:0;top:auto!important;bottom:0;width:auto;z-index:30}
 .mbar,#pads,#toast{display:none}
 /* ---- phone (app: mobile.mjs) */
 body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .phone #menubar,.phone #songtabs,.phone #bar,.phone #tabs,.phone #foot,.phone #banner,.phone #kbwrap,.phone #rollbar>span,.phone #stephint,.phone #rclose,.phone #sclose{display:none!important}
 .phone button{min-height:40px;touch-action:manipulation}
 .phone .mbar{display:flex;align-items:center;gap:6px;flex:none}
-.phone #mtop{min-height:48px;padding:4px 8px;border-bottom:1px solid #5a4670}
+.phone #mtop{min-height:48px;padding:4px 8px;border-bottom:1px solid var(--edge)}
 .phone #mtop .name{flex:1;min-width:0;text-align:left;background:none;border:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phone #mtop .transport{display:flex;gap:6px}
 .phone #bpmwrap{gap:2px} .phone #bpmwrap small{font-size:9px} .phone #pos{min-width:0;font-size:17px} .phone #bpm{font-size:17px}
 .phone #mtop button[title=Undo],.phone #mtop button[title=Redo],.phone #mtop button[title="Grid for moving and trimming"],.phone #mtop button[title="Leave the selection"]{display:none}
 .phone.picked #mtop button[title=Undo],.phone.picked #mtop button[title=Redo],.phone.picked #mtop button[title="Grid for moving and trimming"],.phone.picked #mtop button[title="Leave the selection"],.phone[data-tab=notes] #mtop button[title=Undo],.phone[data-tab=notes] #mtop button[title=Redo],.phone[data-tab=steps] #mtop button[title=Undo]{display:block}
 .phone.picked #bpmwrap,.phone.picked #pos{display:none}
-.phone #mthumb,.phone #medit{justify-content:space-around;padding:6px 4px;background:#1f1629;border-top:1px solid #5a4670;order:8}
+.phone #mthumb,.phone #medit{justify-content:space-around;padding:6px 4px;background:var(--deep);border-top:1px solid var(--edge);order:8}
 .phone #mthumb>button,.phone #medit>button{flex:1;min-height:50px;max-width:90px}
 .phone #medit,.phone.picked #mthumb,.phone.land #mthumb{display:none}
 .phone.picked #medit{display:flex}
-.phone #mnav{gap:0;background:#1f1629;order:9;padding-bottom:env(safe-area-inset-bottom)}
-.phone #mnav button{flex:1;background:none;border:0;border-top:2px solid transparent;border-radius:0;color:#b9a3c4;min-height:44px}
-.phone #mnav button.on{color:#ff85bd;border-top-color:#ff85bd;font-weight:700}
+.phone #mnav{gap:0;background:var(--deep);order:9;padding-bottom:env(safe-area-inset-bottom)}
+.phone #mnav button{flex:1;background:none;border:0;border-top:2px solid transparent;border-radius:0;color:var(--dim);min-height:44px}
+.phone #mnav button.on{color:var(--accent);border-top-color:var(--accent);font-weight:700}
 .phone.land #mnav{display:none}
 .phone #tl{min-height:0}
 .phone[data-tab=notes] #tl,.phone[data-tab=steps] #tl,.phone[data-tab=pads] #tl{display:none}
@@ -106,12 +124,12 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 .phone #mpadbar{display:none;padding:6px 8px} .phone[data-tab=pads] #mpadbar{display:flex}
 .phone #mpadbar .name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .phone[data-tab=pads] #pads{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:8px;padding:8px;flex:1;min-height:0;touch-action:none}
-#pads button{border:0;border-bottom:4px solid var(--c);border-radius:12px;color:#b9a3c4;font-size:12px;touch-action:none;min-height:0}
-#pads button.hit{background:var(--c)!important;color:#2b1f38}
-.phone #toast{display:block;position:fixed;left:8px;right:8px;bottom:120px;padding:8px 12px;background:#1f1629;border:1px solid #6d5688;border-radius:8px;z-index:25;opacity:0;pointer-events:none;transition:opacity .2s}
+#pads button{border:0;border-bottom:4px solid var(--c);border-radius:12px;color:var(--dim);font-size:12px;touch-action:none;min-height:0}
+#pads button.hit{background:var(--c)!important;color:var(--bg)}
+.phone #toast{display:block;position:fixed;left:8px;right:8px;bottom:120px;padding:8px 12px;background:var(--deep);border:1px solid var(--panelEdge);border-radius:8px;z-index:25;opacity:0;pointer-events:none;transition:opacity .2s}
 .phone #toast.show{opacity:1} .phone #toast #status{display:block;white-space:normal}
 /* menus and floating panels are sheets from the bottom edge */
-.phone .popup,.phone #sound,.phone #arp,.phone #tone,.phone #picker{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none;max-height:70dvh!important;overflow:auto;border-radius:18px 18px 0 0;border-width:1px 0 0;border-color:#ff85bd;padding-bottom:calc(10px + env(safe-area-inset-bottom));z-index:30}
+.phone .popup,.phone #sound,.phone #arp,.phone #tone,.phone #picker{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none;max-height:70dvh!important;overflow:auto;border-radius:18px 18px 0 0;border-width:1px 0 0;border-color:var(--accent);padding-bottom:calc(10px + env(safe-area-inset-bottom));z-index:30}
 .phone .popup button{min-height:44px;align-items:center;font-size:15px}
 .phone .popup.text{top:8px!important;bottom:auto!important;left:8px!important;right:8px!important;border-radius:12px;border-width:1px}
 @media (pointer:coarse){ button,select{min-height:44px} .popup button{min-height:44px;align-items:center} }
@@ -128,10 +146,10 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
   <button id="loop" title="Loop: repeat the highlighted clip(s), or the whole song. While recording, every pass becomes its own take">Loop</button>
  </div>
  <div class="side right">
-  <button id="timesig" disabled title="Changing the time signature: not in the web version yet">4/4</button>
+  <button id="timesig" title="Time signature">4/4</button>
   <label id="bpmwrap" title="Tempo"><input id="bpm" type="number" min="40" max="240" step="1"><small>BPM</small></label>
   <span id="pos">1.1</span>
-  <button disabled title="Not in the web version yet">Key: off</button>
+  <button id="keylock" title="Key lock: played notes are moved into this key">Key: off</button>
   <label id="quant" title="Recorded notes are moved to this grid">Quantize <select id="rq"><option value="0">off</option><option value="1">1/4</option><option value="0.5">1/8</option><option value="0.25" selected>1/16</option><option value="0.125">1/32</option></select></label>
  </div>
 </div>
@@ -142,7 +160,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
  <input id="file" type="file" accept=".dawproj,.json">
 </div>
 <canvas id="tl" tabindex="0"></canvas>
-<div id="rollwrap"><div id="rollbar"><b id="rolltitle" style="color:#fbeef8">Notes</b>
+<div id="rollwrap"><div id="rollbar"><b id="rolltitle" style="color:var(--text)">Notes</b>
  Snap <select id="snap"><option value="0">1/4</option><option value="1">1/8</option><option value="2" selected>1/16</option><option value="3">1/32</option></select>
  <button id="rquant">Quantize (Q)</button>
 <button id="requal" title="Give notes the length of a note you click (L)">Equal length</button><button id="rgaps" title="Space notes like two notes you click (G)">Even gaps</button>
@@ -155,7 +173,10 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
  <button id="sclear" title="Remove every step of this clip (Ctrl+Z brings them back)">Clear</button><button id="sless" title="One bar shorter">- bar</button>
  <button id="smore" title="One bar longer">+ bar</button><button id="sclose" title="Close (Esc or G)">&times;</button></div>
  <canvas id="steps" tabindex="0"></canvas></div>
+<div id="mixer"></div>
 <div id="sound"></div>
+<div id="env" role="dialog" aria-label="Envelope"></div>
+<div id="learn" role="dialog" aria-label="MIDI learn"></div>
 <div id="kbwrap">
  <button id="keys" title="Play with the computer keyboard">Keys</button><span id="octave"></span><div id="kb"></div>
  <label title="Extra delay correction for recording">Offset <input id="roff" type="number" value="0" step="5"> ms</label>
@@ -165,13 +186,13 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
  <span class="hint">Click a clip, then press <kbd>Enter</kbd> to edit its notes <kbd>G</kbd> <span>step sequencer</span></span>
  <button id="tabkb">Keyboard</button>
  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
- <button disabled title="Not in the web version yet">Mixer</button>
+ <button id="tabmixer" title="Mixer (X)">Mixer</button>
 </div>
 <div id="foot">
  <span id="midistat" title="Choose what plays: MIDI devices, computer keys, chord mode">MIDI: not started</span>
  <span id="chordflag" hidden title="Chord mode is on (H)">Chords</span>
  <span id="status">Audio starts with your first click or key press.</span>
- <span class="shortcuts">Space play &nbsp; R rec &nbsp; T track &nbsp; I instrument &nbsp; G steps &nbsp; Enter edit &nbsp; S split &nbsp; Del &nbsp; Ctrl+D copy &nbsp; Ctrl+Z undo &nbsp; Ctrl+S save</span>
+ <span class="shortcuts">Space play &nbsp; R rec &nbsp; X mixer &nbsp; T track &nbsp; I instrument &nbsp; G steps &nbsp; Enter edit &nbsp; S split &nbsp; Del &nbsp; Ctrl+D copy &nbsp; Ctrl+Z undo &nbsp; Ctrl+S save</span>
  <a href="https://github.com/ViktorB1988/loopcake" target="_blank" rel="noopener" title="Free software under the GPLv3">Source (GPLv3)</a>
  <a href="../legal/impressum.html" target="_blank">Impressum</a>
  <a href="../legal/datenschutz.html" target="_blank">Datenschutz</a>

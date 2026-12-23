@@ -91,7 +91,7 @@ export class ContextMenus {
         return [`Lane ${l + 1}  (${n ? n + (n === 1 ? ' clip' : ' clips') + ' deleted too' : 'empty'})`, () => this.renumber(M.deleteLane(this.song, t, l), 'Delete lane')];
       })), { enabled: lanes > 1 }],
       null,
-      ['Delete track', () => { if (app.locked()) return; app.arm(-1); this.renumber(M.removeTrack(this.song, t), 'Delete track'); app.arm(Math.min(t, this.song.tracks.length - 1)); }, { enabled: this.song.tracks.length > 1 }],
+      ['Delete track', () => { if (app.locked()) return; app.arm(-1); this.tl.autoModes.splice(t, 1); this.renumber(M.removeTrack(this.song, t), 'Delete track'); app.arm(Math.min(t, this.song.tracks.length - 1)); }, { enabled: this.song.tracks.length > 1 }],
     ]);
   }
 

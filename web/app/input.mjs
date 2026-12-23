@@ -4,7 +4,9 @@ import { noteForKey } from './keymap.mjs';
 const BLACK = [1, 3, 6, 8, 10];
 
 export class Input {
-  constructor({ onMidi, keyboardEl, statusEl }) {
+  // onControl(device, status, d1, d2): true when the message is bound to an action (MIDI learn) and must not be played.
+  constructor({ onMidi, onControl = null, keyboardEl, statusEl }) {
+    this.onControl = onControl;
     this.onMidi = onMidi; this.kbd = keyboardEl; this.statusEl = statusEl;
     this.octave = 4; this.keysOn = false; this.down = new Map();   // computer key -> pitch
     this.shown = new Set(); this.count = 0;   // note-ons seen from any source (for diagnosing)
@@ -27,7 +29,7 @@ export class Input {
         acc.inputs.forEach((inp) => {
           const on = !this.off.has(inp.name);
           this.devices.push(inp.name); if (on) names.push(inp.name);
-          inp.onmidimessage = on ? (m) => this.fromDevice(m) : null;
+          inp.onmidimessage = on ? (m) => this.fromDevice(m, inp.name) : null;
         });
         this.setStatus(names.length ? 'MIDI: ' + names.join(', ') : this.devices.length ? 'MIDI: all controllers switched off' : 'MIDI: no device found');
       };
@@ -39,8 +41,9 @@ export class Input {
     try { localStorage.setItem('loopcake.midiOff', JSON.stringify([...this.off])); } catch { /* storage blocked */ }
     this.rehook?.();
   }
-  fromDevice(m) {
+  fromDevice(m, device = '') {
     const [s, a = 0, b = 0] = m.data, c = s & 0xf0;
+    if (this.onControl?.(device, s, a, b)) return;
     if (c === 0x90 || c === 0x80) { if (c === 0x90 && b > 0) this.count++; this.light(a, c === 0x90 && b > 0); this.onMidi(s & 0xf0, a, b, m.timeStamp); }
   }
 

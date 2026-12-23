@@ -178,6 +178,7 @@ private:
     void moveTrack(int from, int to);
     void combineSelectedClips();
     void showClipMenu();   // right-click on a clip
+    void showLaneMenu(int track, int lane, double beat);
     void trimClip(int t, int clip, double newStart, double newEnd);
     Clip clipboardClip;
     std::vector<std::pair<int, Clip>> clipboardGroup;   // several clips copied together (track, clip); empty = just clipboardClip

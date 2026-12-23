@@ -96,6 +96,10 @@ public:
     std::function<void()> onAddTrack;
     std::function<void(double beat)> onAddMarker;           // right-click on the ruler
     std::function<void(int bar)> onRemoveBar;               // right-click on the ruler: remove that bar (0-based index)
+    std::function<void(double beat)> onRemoveBeat;          // right-click on the ruler: remove the beat that starts there
+    std::function<void(int track, int lane, double beat)> onLaneMenu;   // right-click on an empty spot of a lane
+    void highlight(const std::vector<std::pair<int, int>>& clips);      // highlights exactly these clips
+    void highlightFrom(double beat);                                    // every clip that starts at or after `beat`
     std::function<void(int marker, double beat)> onMoveMarker;   // a marker flag was dragged
     std::function<void(int marker)> onRenameMarker;
     std::function<void(int marker)> onDeleteMarker;

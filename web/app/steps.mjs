@@ -118,14 +118,14 @@ export class Steps {
       ctx.fillStyle = !row.drum && [1, 3, 6, 8, 10].includes(row.pitch % 12) ? C.rowBlack : C.rowWhite; ctx.fillRect(LABEL_W, y, W, this.rowH);
       ctx.fillStyle = alpha(C.rollSub, 0.6); ctx.fillRect(LABEL_W, y + this.rowH - 1, W, 1);
     });
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';   // every other beat is a little lighter
+    ctx.fillStyle = alpha(C.text, 0.06);   // every other beat is a little lighter
     for (let st = 0; st < steps; ++st) if (Math.floor(st / perBeat) % 2 === 1) ctx.fillRect(this.stepX(st), RULER_H, this.cellW, H - RULER_H);
     for (let st = 0; st <= steps; ++st) {
       const beat = (c ? c.start : 0) + st * unit, isBar = Math.abs(beat / bar - Math.round(beat / bar)) < 1e-6;
-      ctx.fillStyle = isBar ? C.rollBar : st % perBeat === 0 ? C.gridBeat : 'rgba(255,255,255,0.07)';
+      ctx.fillStyle = isBar ? C.rollBar : st % perBeat === 0 ? C.gridBeat : alpha(C.text, 0.07);
       ctx.fillRect(Math.round(this.stepX(st)), RULER_H, 1, H - RULER_H);
     }
-    if (this.head >= 0) { ctx.fillStyle = alpha(C.accent, this.app.isPlaying() ? 0.2 : 0.12); ctx.fillRect(this.stepX(this.head), RULER_H, this.cellW, H - RULER_H); }
+    if (this.head >= 0) { ctx.fillStyle = this.recording ? alpha(C.recording, 0.35) : alpha(C.accent, this.app.isPlaying() ? 0.2 : 0.12); ctx.fillRect(this.stepX(this.head), RULER_H, this.cellW, H - RULER_H); }
 
     const sounding = this.app.isPlaying() && this.head >= 0 ? this.head * unit : -1, end = S.contentBeats(song, c);
     for (const n of c?.notes ?? []) {
@@ -133,7 +133,7 @@ export class Steps {
       const r = rows.findIndex((row) => S.onRow(row, n.pitch)); if (r < 0) continue;
       const x = this.stepX(n.start / unit), y = rowY(r), w = Math.max(this.cellW - 4, (n.length / unit) * this.cellW - 4);
       const inset = 2 + (1 - n.velocity) * 3;   // quieter steps are slimmer
-      ctx.fillStyle = sounding >= n.start && sounding < n.start + n.length ? '#ffffff' : alpha(pitchColour(n.pitch), n.muted ? 0.3 : 0.35 + 0.65 * n.velocity);
+      ctx.fillStyle = sounding >= n.start && sounding < n.start + n.length ? C.text : alpha(pitchColour(n.pitch), n.muted ? 0.3 : 0.35 + 0.65 * n.velocity);
       ctx.beginPath(); ctx.roundRect(x + 2, y + inset, w, this.rowH - 2 * inset, 4); ctx.fill();
       if (this.isSelected(n)) { ctx.strokeStyle = C.text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x + 1, y + 1, w + 2, this.rowH - 2, 4); ctx.stroke(); }
     }

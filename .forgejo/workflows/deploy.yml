@@ -31,6 +31,9 @@ jobs:
           node web/test_clipboard.mjs
           node web/test_sound.mjs
           node web/test_chords.mjs
+          node web/test_noteops.mjs
+          node web/test_rollgroup.mjs
+          node web/test_features.mjs
       - name: Build the audio engine
         run: sh web/build.sh
       - name: Engine test

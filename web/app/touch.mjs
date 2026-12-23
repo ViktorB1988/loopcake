@@ -51,6 +51,8 @@ export class TimelineTouch extends Fingers {
       tl.drag = { kind: 'trim', edge: handle.edge, t: handle.t, i: handle.i, song, start: c.start, end: c.start + c.length, moved: false };
       return;
     }
+    // an editable volume line takes the finger (add a point, drag it), as it takes the mouse
+    if (marker < 0 && !sec && tl.autoDown(g.e, x, y)) { g.on = 'auto'; return; }
     if (marker >= 0) Object.assign(g, { on: 'marker', k: marker });
     else if (sec) Object.assign(g, { on: 'section', sec });
     else if (y < RULER_H) g.on = x < v.headerW ? 'add' : 'ruler';

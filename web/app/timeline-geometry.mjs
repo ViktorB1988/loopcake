@@ -9,14 +9,15 @@ export class View {
     this.ppb = 40;            // pixels per beat
     this.viewStart = 0;       // beat at the left edge of the clip area
     this.scrollY = 0;
-    this.trackH = 64;         // height of a lane (View > Track height on the desktop: 40..140)
+    this.baseH = 64;          // the chosen lane height (View > Track height)
+    this.trackH = 64;         // height of a lane in use
     this.headerW = MIN_HEADER_W;
     this.width = 900; this.height = 420;
     this.song = null;
     this.rail = false;        // phone: the track headers are a narrow rail with mute and solo
     this.snapFixed = null;    // a chosen grid: beats, 'bar', or null (by zoom)
   }
-  setRail(on) { this.rail = on; this.headerW = on ? RAIL_W : MIN_HEADER_W; this.trackH = on ? 76 : 64; }
+  setRail(on) { this.rail = on; this.headerW = on ? RAIL_W : MIN_HEADER_W; this.trackH = on ? 76 : this.baseH; }
   get barBeats() { return this.song.timeSigNum * 4 / this.song.timeSigDen; }
 
   // ---- time <-> x
@@ -136,15 +137,15 @@ export class View {
     add('solo', w - 50, top + 3, 18, 16); add('mute', w - 30, top + 3, 22, 16);
     add('collapse', 2, top + 3, 18, 16);
     if (this.isCollapsed(t)) return out;
-    add('auto', w - 70, top + 3, 18, 16, { off: true });
+    add('auto', w - 70, top + 3, 18, 16);
     add('instrument', 10, top + 21, w - 138, 14);
     add('arp', w - 122, top + 21, 24, 14); add('arpMore', w - 97, top + 21, 11, 14);
-    add('env', w - 84, top + 21, 36, 14, { off: true }); add('fx', w - 44, top + 21, 36, 14);
+    add('env', w - 84, top + 21, 36, 14); add('fx', w - 44, top + 21, 36, 14);
     if (this.laneH(t) >= 60) add('tone', 10, top + 40, 96, 14);
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
       add('laneSolo', w - 50, y + 3, 18, 16, { lane: l }); add('laneMute', w - 30, y + 3, 22, 16, { lane: l });
-      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + 22, 30, 14, { lane: l, off: label === 'ENV' }));
+      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + 22, 30, 14, { lane: l }));
     }
     return out;
   }

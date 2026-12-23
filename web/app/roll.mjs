@@ -6,6 +6,7 @@ import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName } from
 import { RollTouch } from './touch.mjs';
 import { RollTools } from './roll-tools.mjs';
 import { buildGroup, writeGroup, validRefs, inGap, gaps } from './roll-group.mjs';
+import { stretchStarts } from './note-ops.mjs';
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 const f32 = Math.fround;
@@ -223,6 +224,11 @@ export class Roll {
     this.canvas.focus();
     if (e.button === 2) return this.menu(x, y, e.clientX, e.clientY);
     this.canvas.setPointerCapture(e.pointerId);
+    if (e.button === 1) {   // middle button: drag the view; a click on a note mutes it
+      e.preventDefault();
+      this.drag = { kind: 'pan', x0: x, y0: y, start: v.viewStart, top: v.topPitch, note: x >= KEY_W && y >= RULER_H ? v.hitNote(c.notes, x, y) : -1, moved: false };
+      return;
+    }
     if (y < RULER_H && x >= KEY_W) { this.drag = { kind: 'seek' }; return this.app.seek(c.start + v.snap(v.xToBeat(x), e.altKey)); }
     const vk = v.hitVel(c.notes, x, y);
     if (vk >= 0 || (y > v.height - VEL_H - SB && y < v.height - SB && x >= KEY_W)) {
@@ -241,7 +247,8 @@ export class Roll {
     if (!this.sel.includes(k)) this.sel = [k];
     const edge = v.edgeOf(c.notes[k], x), n = c.notes[k];
     this.lastLen = n.length;
-    this.drag = { kind: edge === 'r' ? 'resize' : edge === 'l' ? 'resizeStart' : 'move', song, k, edge, x0: x, y0: y, beat0: v.xToBeat(x), pitch0: n.pitch,
+    const stretch = (e.ctrlKey || e.metaKey) && this.sel.length >= 2;
+    this.drag = { kind: stretch ? 'stretch' : edge === 'r' ? 'resize' : edge === 'l' ? 'resizeStart' : 'move', song, k, edge, x0: x, y0: y, beat0: v.xToBeat(x), pitch0: n.pitch,
       start0: n.start, moved: false, orig: this.sel.map((q) => ({ ...c.notes[q] })), sel: [...this.sel] };
     this.redraw();
   }
@@ -259,6 +266,10 @@ export class Roll {
   move(e) {
     const { x, y } = this.pos(e), v = this.view, d = this.drag;
     if (!d) { const c = this.clip(); if (c) { const k = v.hitNote(c.notes, x, y); this.canvas.style.cursor = k >= 0 ? (v.edgeOf(c.notes[k], x) ? 'ew-resize' : 'grab') : 'default'; } return; }
+    if (d.kind === 'pan') {
+      if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
+      d.moved = true; v.viewStart = d.start - (x - d.x0) / v.ppb; v.topPitch = d.top + Math.round((y - d.y0) / v.rowH); v.clamp(); return this.redraw();
+    }
     if (d.kind === 'seek') return this.app.seek(this.clip().start + v.snap(v.xToBeat(Math.max(KEY_W, x)), e.altKey));
     if (d.kind === 'marquee') {
       this.marquee = { x0: Math.min(d.x0, x), y0: Math.min(d.y0, y), x1: Math.max(d.x0, x), y1: Math.max(d.y0, y) };
@@ -284,6 +295,10 @@ export class Roll {
       const dpp = Math.max(-minPitch, Math.min(127 - maxPitch, dp));
       s = this.withClip(d.song, (cl) => { d.sel.forEach((k, j) => { cl.notes[k].start = d.orig[j].start + dt; cl.notes[k].pitch = d.orig[j].pitch + dpp; }); return true; });
       this.guidesFor(d, c0, d.sel.map((k, j) => d.orig[j].start + dt), d.sel.map((k, j) => d.orig[j].start + d.orig[j].length + dt));
+    } else if (d.kind === 'stretch') {
+      const target = v.snap(d.start0 + (v.xToBeat(x) - d.beat0), off);
+      const starts = stretchStarts(d.orig.map((n) => n.start), d.start0, target, v.snapStep, extent);
+      s = this.withClip(d.song, (cl) => { d.sel.forEach((k, j) => { cl.notes[k].start = starts[j]; }); return true; });
     } else if (d.kind === 'resize') {
       s = this.withClip(d.song, (cl) => {
         const end = Math.max(d.start0 + MIN_LEN, v.snap(v.xToBeat(x), off)), delta = end - (d.start0 + d.orig[d.sel.indexOf(d.k)].length);
@@ -309,9 +324,10 @@ export class Roll {
   up() {
     const d = this.drag; this.drag = null; this.guides = [];
     if (d?.kind === 'marquee') { this.marquee = null; return this.redraw(); }
+    if (d?.kind === 'pan') { if (!d.moved && d.note >= 0) { this.sel = [d.note]; this.tools.mute(); } return this.redraw(); }
     if (d?.moved && this.preview) {
       const s = this.preview; this.preview = null;
-      this.commit(s, d.kind === 'vel' ? 'Velocity' : d.kind === 'move' ? 'Move notes' : 'Resize notes');
+      this.commit(s, d.kind === 'vel' ? 'Velocity' : d.kind === 'move' ? 'Move notes' : d.kind === 'stretch' ? 'Stretch notes' : 'Resize notes');
     } else this.preview = null;
     this.redraw();
   }
