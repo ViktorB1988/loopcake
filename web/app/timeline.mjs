@@ -4,6 +4,7 @@ import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
 import { ContextMenus } from './context-menus.mjs';
+import { TimelineTouch } from './touch.mjs';
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 
@@ -14,6 +15,7 @@ export class Timeline {
     this.sel = [];            // selected clips [[track, clip], ...]
     this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
     this.drags = 0; this.menus = new ContextMenus(app, this); this.dropLine = null;
+    this.touch = new TimelineTouch(this); this.touchUi = false;
     this.setSong(app.history.current);
     this.attach();
   }
@@ -67,13 +69,30 @@ export class Timeline {
       ctx.fillRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); ctx.strokeRect(m.x0 + .5, m.y0 + .5, m.x1 - m.x0, m.y1 - m.y0);
     }
     if (this.dropLine !== null) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, this.dropLine - 2, v.width, 4); }
+    if (this.touchUi || v.rail) this.drawHandles(ctx);
     this.drawScrollbar(ctx);
+    this.app.drawn?.();
+  }
+
+  // Large grips on the selected clips, for fingers.
+  drawHandles(ctx) {
+    const v = this.view;
+    ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height); ctx.clip();
+    for (const [t, i] of this.sel) {
+      const c = this.song.tracks[t]?.clips[i]; if (!c || v.inCollapsedSection(t, c)) continue;
+      const r = v.clipRect(t, i), h = Math.min(40, r.h - 6);
+      for (const x of [r.x, r.x + r.w]) {
+        ROUND(ctx, x - 7, r.y + (r.h - h) / 2, 14, h, 6); ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.fillStyle = C.deep; ctx.fillRect(x - 1, r.y + (r.h - h) / 2 + 9, 2, h - 18);
+      }
+    }
+    ctx.restore();
   }
 
   drawTrack(ctx, t, tr) {
     const v = this.view, top = v.trackTop(t), h = v.blockH(t), lh = v.laneH(t);
     if (top > v.height || top + h < RULER_H) return;
-    const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t), armed = this.app.armed === t;
+    const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t), armed = this.app.armed === t, rail = v.rail;
     const solos = this.app.soloLanes;
     // lane backgrounds + grid
     for (let l = 0; l < lanes; ++l) {
@@ -86,8 +105,14 @@ export class Timeline {
     // header
     ctx.fillStyle = armed ? C.headerArmed : C.bg; ctx.fillRect(0, top, v.headerW, h - 1);
     ctx.fillStyle = tr.mute ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = '13px system-ui, sans-serif';
-    ctx.fillText(coll ? '\u25b8' : '\u25be', 7, top + 12);
-    ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 20); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, top + 12); ctx.restore();
+    if (rail) {   // a colour edge and a short name
+      ctx.fillStyle = col; ctx.fillRect(0, top, 4, h - 1);
+      ctx.save(); ctx.beginPath(); ctx.rect(5, top, v.headerW - 6, 20); ctx.clip(); ctx.textAlign = 'center'; ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.fillStyle = tr.mute ? C.dim : col; ctx.fillText((tr.name || 'T' + (t + 1)).slice(0, 7), v.headerW / 2 + 2, top + (coll ? 9 : 12)); ctx.restore(); ctx.textAlign = 'left';
+    } else {
+      ctx.fillText(coll ? '\u25b8' : '\u25be', 7, top + 12);
+      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 20); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, top + 12); ctx.restore();
+    }
     const synth = M.INSTRUMENTS[tr.instrument] === 'synth';
     for (const r of v.headerRects(t)) {
       if (r.key === 'collapse') continue;
@@ -197,7 +222,7 @@ export class Timeline {
   drawHint(ctx) {
     const v = this.view, y = v.trackTop(v.song.tracks.length) + 20;
     ctx.fillStyle = alpha(C.faint, 0.8); ctx.textAlign = 'center';
-    ctx.fillText('T adds a track   -   I changes the instrument   -   R records on the armed track', v.headerW + (v.width - v.headerW) / 2, y);
+    ctx.fillText(v.rail ? 'Long press for more' : 'T adds a track   -   I changes the instrument   -   R records on the armed track', v.headerW + (v.width - v.headerW) / 2, y);
     ctx.textAlign = 'left';
   }
 
@@ -228,7 +253,7 @@ export class Timeline {
     });
     ctx.restore();
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.headerW, RULER_H);
-    ctx.fillStyle = C.dim; ctx.fillText('+ Add track', 12, RULER_H / 2);
+    ctx.fillStyle = C.dim; ctx.fillText(v.rail ? '+ Track' : '+ Add track', v.rail ? 8 : 12, RULER_H / 2);
     ctx.fillStyle = C.edge; ctx.fillRect(0, RULER_H - 1, v.width, 1);
   }
 
@@ -249,10 +274,11 @@ export class Timeline {
   // ---- input ----------------------------------------------------------------------------------------------------
   attach() {
     const c = this.canvas;
-    c.addEventListener('pointerdown', (e) => this.down(e));
-    c.addEventListener('pointermove', (e) => this.move(e));
-    c.addEventListener('pointerup', (e) => this.up(e));
-    c.addEventListener('pointercancel', () => this.cancel());
+    const finger = (e) => e.pointerType === 'touch';
+    c.addEventListener('pointerdown', (e) => { this.touchUi = finger(e); if (finger(e)) this.touch.down(e); else this.down(e); });
+    c.addEventListener('pointermove', (e) => (finger(e) ? this.touch.move(e) : this.move(e)));
+    c.addEventListener('pointerup', (e) => (finger(e) ? this.touch.up(e) : this.up(e)));
+    c.addEventListener('pointercancel', (e) => (finger(e) ? this.touch.cancel(e) : this.cancel()));
     c.addEventListener('dblclick', (e) => this.dbl(e));
     c.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -417,7 +443,10 @@ export class Timeline {
     } else this.preview = null;
     this.redraw();
   }
-  cancel() { this.drag = null; this.marquee = null; this.preview = null; this.dropLine = null; this.redraw(); }
+  cancel() {
+    if (this.drag?.kind === 'move') this.sel = this.drag.sel;   // (it points into the dropped preview)
+    this.drag = null; this.marquee = null; this.preview = null; this.dropLine = null; this.redraw();
+  }
 
   hoverAt(x, y) {
     const v = this.view; let cur = 'default';
@@ -431,6 +460,7 @@ export class Timeline {
   }
 
   dbl(e) {   // double click on an empty lane: a new empty clip of one bar
+    if (this.touchUi) return;   // (double tap is handled by the touch input)
     const { x, y } = this.pos(e), v = this.view;
     if (x < v.headerW || y < RULER_H || v.hitSection(x, y)) return;
     const hit = v.hitClip(x, y);

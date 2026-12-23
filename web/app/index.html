@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Loopcake</title>
 <style>
  html,body{height:100%;margin:0;background:#2b1f38;color:#fbeef8;font:14px system-ui,sans-serif}
@@ -75,6 +75,45 @@
 #sound .card{display:flex;flex-direction:column;gap:4px;padding:6px 8px;background:#30243f;border:1px solid #5a4670;border-radius:8px} #sound .card.off{opacity:.55}
 #sound .add{display:flex;flex-wrap:wrap;gap:4px} #sound .add button{padding:2px 8px;font-size:12px} #sound small{color:#b9a3c4}
 #midistat{cursor:pointer} #chordflag{cursor:pointer;color:#ff85bd}
+.popup label{display:flex;align-items:center;gap:10px;padding:4px 10px} .popup label span{width:56px} .popup label input{flex:1}
+.mbar,#pads,#toast{display:none}
+/* ---- phone (app: mobile.mjs) */
+body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.phone #menubar,.phone #songtabs,.phone #bar,.phone #tabs,.phone #foot,.phone #banner,.phone #kbwrap,.phone #rollbar>span,.phone #stephint,.phone #rclose,.phone #sclose{display:none!important}
+.phone button{min-height:40px;touch-action:manipulation}
+.phone .mbar{display:flex;align-items:center;gap:6px;flex:none}
+.phone #mtop{min-height:48px;padding:4px 8px;border-bottom:1px solid #5a4670}
+.phone #mtop .name{flex:1;min-width:0;text-align:left;background:none;border:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phone #mtop .transport{display:flex;gap:6px}
+.phone #bpmwrap{gap:2px} .phone #bpmwrap small{font-size:9px} .phone #pos{min-width:0;font-size:17px} .phone #bpm{font-size:17px}
+.phone #mtop button[title=Undo],.phone #mtop button[title=Redo],.phone #mtop button[title="Grid for moving and trimming"],.phone #mtop button[title="Leave the selection"]{display:none}
+.phone.picked #mtop button[title=Undo],.phone.picked #mtop button[title=Redo],.phone.picked #mtop button[title="Grid for moving and trimming"],.phone.picked #mtop button[title="Leave the selection"],.phone[data-tab=notes] #mtop button[title=Undo],.phone[data-tab=notes] #mtop button[title=Redo],.phone[data-tab=steps] #mtop button[title=Undo]{display:block}
+.phone.picked #bpmwrap,.phone.picked #pos{display:none}
+.phone #mthumb,.phone #medit{justify-content:space-around;padding:6px 4px;background:#1f1629;border-top:1px solid #5a4670;order:8}
+.phone #mthumb>button,.phone #medit>button{flex:1;min-height:50px;max-width:90px}
+.phone #medit,.phone.picked #mthumb,.phone.land #mthumb{display:none}
+.phone.picked #medit{display:flex}
+.phone #mnav{gap:0;background:#1f1629;order:9;padding-bottom:env(safe-area-inset-bottom)}
+.phone #mnav button{flex:1;background:none;border:0;border-top:2px solid transparent;border-radius:0;color:#b9a3c4;min-height:44px}
+.phone #mnav button.on{color:#ff85bd;border-top-color:#ff85bd;font-weight:700}
+.phone.land #mnav{display:none}
+.phone #tl{min-height:0}
+.phone[data-tab=notes] #tl,.phone[data-tab=steps] #tl,.phone[data-tab=pads] #tl{display:none}
+.phone #rollwrap,.phone #stepwrap{flex:1 1 0;min-height:0;border-top:0}
+.phone #rollbar{overflow-x:auto;white-space:nowrap} .phone #stepbar{overflow-x:auto} .phone #steptitle{display:none}
+.phone #mseg{padding:6px 8px 0} .phone #mseg button,.phone #mpadbar button{flex:1}
+.phone #mpadbar{display:none;padding:6px 8px} .phone[data-tab=pads] #mpadbar{display:flex}
+.phone #mpadbar .name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.phone[data-tab=pads] #pads{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:8px;padding:8px;flex:1;min-height:0;touch-action:none}
+#pads button{border:0;border-bottom:4px solid var(--c);border-radius:12px;color:#b9a3c4;font-size:12px;touch-action:none;min-height:0}
+#pads button.hit{background:var(--c)!important;color:#2b1f38}
+.phone #toast{display:block;position:fixed;left:8px;right:8px;bottom:120px;padding:8px 12px;background:#1f1629;border:1px solid #6d5688;border-radius:8px;z-index:25;opacity:0;pointer-events:none;transition:opacity .2s}
+.phone #toast.show{opacity:1} .phone #toast #status{display:block;white-space:normal}
+/* menus and floating panels are sheets from the bottom edge */
+.phone .popup,.phone #sound,.phone #arp,.phone #tone,.phone #picker{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none;max-height:70dvh!important;overflow:auto;border-radius:18px 18px 0 0;border-width:1px 0 0;border-color:#ff85bd;padding-bottom:calc(10px + env(safe-area-inset-bottom));z-index:30}
+.phone .popup button{min-height:44px;align-items:center;font-size:15px}
+.phone .popup.text{top:8px!important;bottom:auto!important;left:8px!important;right:8px!important;border-radius:12px;border-width:1px}
+@media (pointer:coarse){ button,select{min-height:44px} .popup button{min-height:44px;align-items:center} }
 </style></head><body>
 <nav id="menubar"></nav>
 <div id="songtabs"></div>

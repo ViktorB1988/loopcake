@@ -58,3 +58,15 @@ assert.equal(v.clipsIn({ x0: 0, y0: 0, x1: 2000, y1: 2000 }).length, 3);
   assert.equal(w.xToBeat(w.beatToX(20)), 20);
 }
 console.log('ALL GEOMETRY CHECKS PASSED');
+
+// phone rail: narrow headers with mute and solo, and a chosen grid
+{
+  const { View, RAIL_W } = await import('./app/timeline-geometry.mjs');
+  const M = await import('./model.mjs');
+  const v = new View(); v.song = M.newSong(); v.setRail(true);
+  const keys = v.headerRects(0).map((r) => r.key).join();
+  if (v.headerW !== RAIL_W || keys !== 'mute,solo' || v.paramRects(0).length) { console.error('FAIL rail', keys); process.exit(1); }
+  v.snapFixed = 'bar'; if (v.snap(5.4) !== 4) { console.error('FAIL snap bar'); process.exit(1); }
+  v.snapFixed = 1; if (v.snap(5.4) !== 5) { console.error('FAIL snap beat'); process.exit(1); }
+  console.log('rail ok');
+}

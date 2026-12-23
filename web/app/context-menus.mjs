@@ -101,6 +101,11 @@ export class ContextMenus {
     popupMenu(x, y, [
       ['Add section marker here...', () => popupText(x, y, 'Marker name', `Part ${this.song.markers.length + 1}`,
         (name) => { if (name) this.run(M.addMarker(this.song, this.tl.view.snap(beat), name), 'Add marker'); })],
+      ['Select everything from here on', () => {
+        const at = this.tl.view.snap(beat);
+        this.tl.setSelection(this.song.tracks.flatMap((tr, a) => tr.clips.flatMap((cl, b) => (cl.start >= at - 1e-9 ? [[a, b]] : []))));
+        this.app.selectionChanged();
+      }],
       [`Remove bar ${n + 1} (later bars move left)`, () => this.renumber(M.removeRange(this.song, n * bar, (n + 1) * bar), 'Remove bar')],
       [`Remove beat ${n + 1}.${Math.floor(beat - n * bar) + 1}`, () => this.renumber(M.removeRange(this.song, Math.floor(beat), Math.floor(beat) + 1), 'Remove beat')],
     ]);

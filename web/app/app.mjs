@@ -13,6 +13,7 @@ import { menuBar } from './menu.mjs';
 import { Projects } from './projects.mjs';
 import { Chords, chordKey, scaleMask, keyName } from './chords.mjs';
 import { midiFile, songEndBeat } from './export.mjs';
+import { initMobile } from './mobile.mjs';
 import { SoundPanel } from './sound-panel.mjs';
 import { copyClips, pasteCopied } from './clipboard.mjs';
 import { popupMenu, popupText, closePopup } from './popup.mjs';
@@ -89,7 +90,7 @@ const app = {
     const v = Math.fround(value);
     if (history.current.tracks[t][key] === v) return;
     const r = M.changeTrack(history.current, t, (tr) => { tr[key] = v; });
-    if (r) { history.commit(r.song, `${key}-${t}-${drag}`); afterEdit(); }
+    if (r) { history.commit(r.song, `${key}-${t}-${drag}`); afterEdit(true); }   // (keeps the sheet with the slider open)
   },
   arm(t) { if (this.armed !== t) this.toggleArm(t); },
   toggleSolo(t) { this.solo = this.solo === t ? -1 : t; engine?.setSoloTrack(this.solo); timeline.redraw(); },
@@ -176,7 +177,7 @@ function showSong() {
   $('master').value = history.current.master;
   $('timesig').textContent = `${history.current.timeSigNum}/${history.current.timeSigDen}`;
 }
-function afterEdit() { closePopup(); pruneSolo(); timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); soundPanel.refresh(); buttons(); showSong(); updateLoop(); sync(); saveSoon(); }
+function afterEdit(keepPopup = false) { if (!keepPopup) closePopup(); pruneSolo(); timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); soundPanel.refresh(); buttons(); showSong(); updateLoop(); sync(); saveSoon(); }
 // ---- project tabs
 function showTab(label) {
   history = projects.current.history;
@@ -313,7 +314,7 @@ setInterval(showOctave, 500);
 $('play').onclick = togglePlay;
 $('rewind').onclick = () => app.seek(0);
 // The step sequencer keeps showing its clip over undo / redo (as in the desktop app): the highlight stays where the clip still exists.
-const keptSelection = () => (steps.isOpen ? timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]) : []);
+const keptSelection = () => (steps.isOpen || document.body.classList.contains('phone') ? timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]) : []);
 // Over undo / redo the sound panel stays only while its number still means the same track (a clip's number may not).
 function travel(step) {
   arpPanel.close(); tonePanel.close();
@@ -397,7 +398,7 @@ $('usekeys').onclick = () => { if (!input.keysOn) $('keys').click(); if ($('kbwr
 function changeSong(key, value, mergeKey) {
   if (rec || !Number.isFinite(value) || history.current[key] === value) return showSong();
   const r = M.changeSong(history.current, (s) => { s[key] = value; });
-  if (r) { history.commit(r.song, mergeKey); afterEdit(); }
+  if (r) { history.commit(r.song, mergeKey); afterEdit(key === 'master'); }
 }
 $('bpm').onchange = (e) => { const v = +e.target.value; e.target.blur(); changeSong('bpm', v ? Math.min(240, Math.max(40, v)) : NaN, null); showSong(); };
 let masterDrag = 0;
@@ -461,6 +462,20 @@ menuBar($('menubar'), [
   ['View', [['Zoom in', '', press('zin')], ['Zoom out', '', press('zout')], null, ['Notes', '', toggleNotes], ['Step sequencer', 'G', toggleSteps], ['Keyboard', '', toggleKeyboard]]],
 ]);
 timeline.resize(); buttons(); showPos(); showSong(); renderTabs();
+const mobile = initMobile({
+  app, timeline, roll, steps, input, chords, exportSong, midiMenu, toggleChords, toggleSteps, closeSteps,
+  status: (text) => setStatus(text),
+  scaleMask: () => scaleMask(chordKey(history.current, app.armed, chordFallback)),
+  closePanels: () => { soundPanel.close(); arpPanel.close(); tonePanel.close(); },
+  songs: {
+    names: () => projects.tabs.map((tab) => tab.name), active: () => projects.active,
+    select: (i) => { if (i !== projects.active) switchTab(() => projects.select(i)); },
+    add: () => openSong(M.newSong(), 'Untitled', 'New song'),
+    rename: (i, n) => { if (projects.rename(i, n)) { renderTabs(); saveSoon(); } },
+    close: (i) => switchTab(() => projects.close(i), 'Project closed'),
+  },
+});
+app.drawn = () => mobile.sync();
 { const v = projects.current.view; if (v) { Object.assign(timeline.view, v); timeline.redraw(); } }
 { const v = timeline.view; projects.current.view = { ppb: v.ppb, viewStart: v.viewStart, scrollY: v.scrollY }; lastSaved = projects.serialize(); }
 window.addEventListener('pagehide', saveNow);

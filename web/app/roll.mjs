@@ -3,6 +3,7 @@
 import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName } from './roll-geometry.mjs';
+import { RollTouch } from './touch.mjs';
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 const f32 = Math.fround;
@@ -11,6 +12,7 @@ export class Roll {
   constructor(canvas, app) {
     this.canvas = canvas; this.app = app; this.view = new RollView();
     this.ref = null; this.sel = []; this.drag = null; this.preview = null; this.marquee = null; this.lastLen = 0; this.guides = [];
+    this.touch = new RollTouch(this); this.touchUi = false;
     this.attach();
   }
   get isOpen() { return !!this.ref; }
@@ -146,11 +148,12 @@ export class Roll {
 
   attach() {
     const c = this.canvas;
-    c.addEventListener('pointerdown', (e) => this.down(e));
-    c.addEventListener('pointermove', (e) => this.move(e));
-    c.addEventListener('pointerup', () => this.up());
-    c.addEventListener('pointercancel', () => this.cancel());
-    c.addEventListener('dblclick', (e) => this.dbl(e));
+    const finger = (e) => e.pointerType === 'touch';
+    c.addEventListener('pointerdown', (e) => { this.touchUi = finger(e); if (finger(e)) this.touch.down(e); else this.down(e); });
+    c.addEventListener('pointermove', (e) => (finger(e) ? this.touch.move(e) : this.move(e)));
+    c.addEventListener('pointerup', (e) => (finger(e) ? this.touch.up(e) : this.up()));
+    c.addEventListener('pointercancel', (e) => (finger(e) ? this.touch.cancel(e) : this.cancel()));
+    c.addEventListener('dblclick', (e) => { if (!this.touchUi) this.dbl(e); });
     c.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => this.resize()).observe(c);
@@ -240,16 +243,28 @@ export class Roll {
     } else this.preview = null;
     this.redraw();
   }
-  cancel() { this.drag = null; this.marquee = null; this.preview = null; this.guides = []; this.redraw(); }
+  cancel() {
+    this.drag = null; this.marquee = null; this.preview = null; this.guides = [];
+    const n = this.clip()?.notes.length ?? 0; this.sel = this.sel.filter((k) => k < n);   // (a note that was only in the preview)
+    this.redraw();
+  }
 
   dbl(e) {   // double click on empty space: a new note of the last used length
-    const { x, y } = this.pos(e), v = this.view, c = this.clip(this.app.history.current);
-    if (!c || x < KEY_W || y < RULER_H || y > v.gridBottom() || v.hitNote(c.notes, x, y) >= 0) return;
+    const { x, y } = this.pos(e), c = this.clip(this.app.history.current);
+    if (c && this.view.hitNote(c.notes, x, y) < 0) this.addNote(x, y, true);
+  }
+  // A new note at a point; `commit` = at once, else only as the preview. Returns its index or -1.
+  addNote(x, y, commit) {
+    const v = this.view, c = this.clip(this.app.history.current);
+    if (!c || x < KEY_W || y < RULER_H || y > v.gridBottom()) return -1;
     const extent = c.loop > 0 ? c.loop : c.length, start = Math.max(0, Math.floor((v.xToBeat(x) + c.start) / v.snapStep + 1e-9) * v.snapStep - c.start);
-    if (start >= extent) return;
+    if (start >= extent) return -1;
     const len = Math.min(this.lastLen || v.snapStep, extent - start), pitch = Math.max(0, Math.min(127, v.yToPitch(y)));
     const s = this.withClip(this.app.history.current, (cl) => { cl.notes.push(M.newNote(start, len, pitch, f32(0.8))); return true; });
-    if (s) { this.app.commit(s, 'Add note', true); this.sel = [this.clip(s).notes.length - 1]; this.redraw(); }
+    if (!s) return -1;
+    const k = this.clip(s).notes.length - 1;
+    if (commit) { this.app.commit(s, 'Add note', true); this.sel = [k]; this.redraw(); } else this.preview = s;
+    return k;
   }
 
   wheel(e) {

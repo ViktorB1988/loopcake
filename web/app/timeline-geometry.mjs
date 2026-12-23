@@ -2,7 +2,7 @@
 // the song: no DOM, so everything here is testable in node. All sizes are CSS pixels.
 import { laneCountOf } from '../model.mjs';
 
-export const RULER_H = 28, COLL_H = 31, MIN_HEADER_W = 190, MAX_HEADER_W = 420, SCROLL_W = 12, EDGE_PX = 6;
+export const RULER_H = 28, COLL_H = 31, MIN_HEADER_W = 190, RAIL_W = 56, MAX_HEADER_W = 420, SCROLL_W = 12, EDGE_PX = 6;
 
 export class View {
   constructor() {
@@ -13,7 +13,10 @@ export class View {
     this.headerW = MIN_HEADER_W;
     this.width = 900; this.height = 420;
     this.song = null;
+    this.rail = false;        // phone: the track headers are a narrow rail with mute and solo
+    this.snapFixed = null;    // a chosen grid: beats, 'bar', or null (by zoom)
   }
+  setRail(on) { this.rail = on; this.headerW = on ? RAIL_W : MIN_HEADER_W; this.trackH = on ? 76 : 64; }
   get barBeats() { return this.song.timeSigNum * 4 / this.song.timeSigDen; }
 
   // ---- time <-> x
@@ -53,7 +56,7 @@ export class View {
     this.viewStart = Math.max(0, anchor - (x - this.headerW) / this.ppb);
   }
   // Snap step in beats: a quarter beat when zoomed in, coarser when zoomed out; `bar` (Alt) snaps to bars.
-  snapStep(bar = false) { return bar ? this.barBeats : this.ppb >= 18 ? 0.25 : this.ppb >= 6 ? 1 : this.barBeats; }
+  snapStep(bar = false) { if (this.snapFixed !== null) return this.snapFixed === 'bar' || bar ? this.barBeats : this.snapFixed; return bar ? this.barBeats : this.ppb >= 18 ? 0.25 : this.ppb >= 6 ? 1 : this.barBeats; }
   snap(beat, bar = false) { const s = this.snapStep(bar); return Math.max(0, Math.round(beat / s) * s); }
 
   // ---- rows
@@ -124,6 +127,12 @@ export class View {
   headerRects(t) {
     const top = this.trackTop(t), w = this.headerW, out = [];
     const add = (key, x, y, width, h, more) => out.push({ key, x, y, w: width, h, ...more });
+    if (this.rail) {
+      if (this.isCollapsed(t)) { add('mute', 30, top + 16, 22, 13); add('solo', 7, top + 16, 20, 13); return out; }
+      add('mute', 10, top + 23, 40, 23); add('solo', 10, top + 49, 40, 23);
+      for (let l = 1; l < this.laneCount(t); ++l) { const y = this.clipTop(t, l); add('laneMute', 10, y + 20, 40, 24, { lane: l }); add('laneSolo', 10, y + 48, 40, 24, { lane: l }); }
+      return out;
+    }
     add('solo', w - 50, top + 3, 18, 16); add('mute', w - 30, top + 3, 22, 16);
     add('collapse', 2, top + 3, 18, 16);
     if (this.isCollapsed(t)) return out;
@@ -146,7 +155,7 @@ export class View {
   }
   // The thin volume slider at the bottom of the header.
   paramRects(t) {
-    if (this.isCollapsed(t) || this.laneH(t) < 60) return [];
+    if (this.rail || this.isCollapsed(t) || this.laneH(t) < 60) return [];
     return [{ key: 'volume', x: 8, y: this.trackTop(t) + 56, w: this.headerW - 16, h: 6, min: 0, max: 1 }];
   }
   hitParam(x, y) {

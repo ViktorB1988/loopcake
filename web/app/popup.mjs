@@ -15,6 +15,7 @@ export function popupMenu(x, y, items) {
   closePopup();
   const box = document.createElement('div'); box.className = 'menu popup';
   for (const item of items) {
+    if (item instanceof Node) { box.append(item); continue; }
     if (item === null) { box.append(document.createElement('hr')); continue; }
     if (typeof item === 'string') { const h = document.createElement('small'); h.textContent = item; box.append(h); continue; }
     const [label, action, o = {}] = item, b = document.createElement('button'), k = document.createElement('kbd');
@@ -29,7 +30,7 @@ export function popupMenu(x, y, items) {
 // Asks for a line of text; Enter accepts, Escape or a click elsewhere cancels.
 export function popupText(x, y, label, value, accept) {
   closePopup();
-  const box = document.createElement('div'); box.className = 'menu popup';
+  const box = document.createElement('div'); box.className = 'menu popup text';
   const h = document.createElement('small'); h.textContent = label;
   const input = document.createElement('input'); input.type = 'text'; input.value = value; input.maxLength = 40;
   box.append(h, input);

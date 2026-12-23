@@ -282,7 +282,7 @@
 </header>
 
 <nav>
-  <a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
+  <a href="#mobile">Mobile view</a><a href="#principles">Principles</a><a href="#palette">Colour</a><a href="#type">Type &amp; shape</a>
   <a href="#layout">Layout</a><a href="#components">Components</a><a href="#keys">Shortcuts</a>
   <a href="#files">Where things live</a><a href="#future">Future layout</a><a href="#pianoroll-split">Piano roll vs timeline</a><a href="#identity">Identity ideas</a><a href="#cakelook">More cake</a><a href="#cakebuttons">Play button</a><a href="#appicon">App icon</a><a href="#appicon2">App icon 2</a><a href="#btncolours">Button colours</a><a href="#trackcolours">Track colours</a><a href="#schemes">Colour schemes</a>
 </nav>
@@ -1109,6 +1109,186 @@
     </div>
   </div>
   <p class="lead" style="margin-top:14px">Suggestion: keep Midnight as the default and offer Warm oven and Mint chocolate as the first alternatives. A theme switch in the View menu is cheap because all colours already come from one small palette.</p>
+</section>
+
+<style>
+  .mob{--mbg:#2b1f38;--mdeep:#1f1629;--mctl:#473659;--mtext:#fbeef8;--mdim:#b9a3c4;--macc:#ff85bd;--medge:#5a4670;--mhead:#fff0b8;--mrec:#d9453f}
+  .mob .phones{display:flex;flex-wrap:wrap;gap:22px;margin-top:14px;align-items:flex-start}
+  .mob figure{margin:0}
+  .mob figcaption{max-width:316px;font-size:13px;color:var(--dim);margin-top:8px}
+  .mob figcaption b{display:block;color:var(--text);font-size:14px}
+  .mob .ph{width:316px;height:640px;border:8px solid #0d0a12;border-radius:34px;background:var(--mbg);color:var(--mtext);overflow:hidden;display:flex;flex-direction:column;font:12px/1.2 "Segoe UI",system-ui,sans-serif;position:relative}
+  .mob .ph.land{width:640px;height:316px;max-width:100%}
+  .mob .top{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--medge);min-height:48px;flex:none}
+  .mob .top .name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  .mob .num{font-size:17px;font-weight:700} .mob .num small{font-size:9px;color:var(--mdim);margin-left:2px}
+  .mob .b{min-width:44px;height:44px;border-radius:10px;background:var(--mctl);display:flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;flex:none}
+  .mob .top .b{height:36px;min-width:36px}
+  .mob .b.on{background:var(--macc);color:#3a1030;font-weight:700}
+  .mob .dot{width:16px;height:16px;border-radius:50%;background:var(--mrec)}
+  .mob .ruler{display:flex;margin-left:56px;height:24px;flex:none;color:var(--mdim);font-size:11px}
+  .mob .ruler span{flex:1;border-left:1px solid #b89ad8;padding-left:4px;line-height:24px}
+  .mob .area{flex:1;position:relative;overflow:hidden;min-height:0}
+  .mob .lane{display:flex;height:76px;border-bottom:1px solid var(--medge)}
+  .mob .rail{width:56px;flex:none;border-left:4px solid var(--c);background:#45304f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+  .mob .rail b{color:var(--c);font-size:11px}
+  .mob .rail i{font-style:normal;font-size:10px;background:var(--mctl);border-radius:4px;padding:2px 5px}
+  .mob .clips{flex:1;position:relative;background:repeating-linear-gradient(90deg,#7a62a0 0 1px,transparent 1px 32px)}
+  .mob .clip{position:absolute;top:3px;bottom:3px;border:1.5px solid var(--c);border-radius:6px;background:color-mix(in srgb,var(--c) 30%,transparent)}
+  .mob .clip.sel{border-color:#fff;border-width:2px}
+  .mob .clip u{position:absolute;height:4px;border-radius:2px;text-decoration:none}
+  .mob .clip em{position:absolute;top:50%;width:18px;height:44px;margin-top:-22px;border-radius:7px;background:#fff;box-shadow:0 1px 6px #0009;z-index:2}
+  .mob .clip em:after{content:"";position:absolute;left:8px;top:13px;bottom:13px;width:2px;background:var(--mdeep)}
+  .mob .clip .hl{left:-10px} .mob .clip .hr{right:-10px}
+  .mob .ghost{position:absolute;top:3px;bottom:3px;border:2px dashed #fff0b8;border-radius:6px}
+  .mob .thumb .b{font-size:12px}
+  .mob .play{position:absolute;top:0;bottom:0;width:2px;background:var(--mhead)}
+  .mob .thumb{display:flex;justify-content:space-around;align-items:center;padding:8px 6px;background:var(--mdeep);border-top:1px solid var(--medge);flex:none}
+  .mob .thumb .b{width:56px;height:52px}
+  .mob .tabs{display:flex;background:var(--mdeep);flex:none;padding-bottom:6px}
+  .mob .tabs span{flex:1;text-align:center;padding:12px 0;color:var(--mdim);border-top:2px solid transparent}
+  .mob .tabs span.on{color:var(--macc);border-top-color:var(--macc);font-weight:700}
+  .mob .shade{position:absolute;inset:0;background:#0d0a1299}
+  .mob .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--mdeep);border-top:1px solid var(--macc);border-radius:18px 18px 0 0;padding:8px 12px 14px}
+  .mob .grip{width:40px;height:4px;border-radius:2px;background:var(--medge);margin:0 auto 10px}
+  .mob .row{display:flex;justify-content:space-between;align-items:center;min-height:44px;border-bottom:1px solid #3a2c4a;font-size:14px}
+  .mob .chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+  .mob .chips .b{min-width:0;font-size:12px}
+  .mob .roll{display:flex;height:100%}
+  .mob .keys{width:40px;flex:none;background:repeating-linear-gradient(#fbeef8 0 27px,#473659 27px 28px)}
+  .mob .grid{flex:1;position:relative;background:repeating-linear-gradient(90deg,#5f4a82 0 1px,transparent 1px 34px),repeating-linear-gradient(#271b34 0 28px,#1d1428 28px 56px)}
+  .mob .grid u{position:absolute;height:24px;border-radius:5px;text-decoration:none}
+  .mob .pads{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px;flex:1;align-content:end}
+  .mob .pads div{aspect-ratio:1;border-radius:12px;background:var(--mctl);border-bottom:4px solid var(--c);display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;color:var(--mdim);font-size:11px}
+  .mob .pads div.hit{background:var(--c);color:#2b1f38}
+  .mob .seg{display:flex;gap:6px;padding:8px 10px;flex:none}
+  .mob .seg .b{flex:1;height:36px;min-width:0}
+  .mob table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}
+  .mob th,.mob td{border-bottom:1px solid var(--edge);padding:7px 10px;text-align:left;vertical-align:top}
+  .mob .scroll{overflow-x:auto}
+</style>
+<section id="mobile" class="mob">
+  <h2>Mobile view (proposal)</h2>
+  <p class="lead">The web app on a phone: same song, same colours, but built for thumbs. Controls you use while playing sit at the bottom, every target is at least 44 px, and floating panels and menus become sheets from the bottom edge. A phone can arrange too, not only play and record. Not built yet.</p>
+
+  <div class="phones">
+    <figure>
+      <div class="ph">
+        <div class="top"><div class="b">&#9776;</div><span class="name">Orbitally</span><span class="num">110<small>BPM</small></span><span class="num">3.1</span></div>
+        <div class="ruler"><span>1</span><span>2</span><span>3</span><span>4</span></div>
+        <div class="area" data-lanes></div>
+        <div class="thumb"><div class="b">&#8676;</div><div class="b on">&#9654;</div><div class="b"><span class="dot"></span></div><div class="b">Loop</div><div class="b">Click</div></div>
+        <div class="tabs"><span class="on">Song</span><span>Notes</span><span>Steps</span><span>Pads</span></div>
+      </div>
+      <figcaption><b>1 · Song</b>Track headers shrink to a 56 px rail (name, mute, solo). Tap the rail for instrument, volume, pan and effects.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph">
+        <div class="top"><div class="b">&#8630;</div><div class="b">&#8631;</div><span class="name">1 clip</span><div class="b">Snap 1/1</div><div class="b on">Done</div></div>
+        <div class="ruler"><span>1</span><span>2</span><span>3</span><span>4</span></div>
+        <div class="area" data-lanes="arrange"></div>
+        <div class="thumb"><div class="b">Copy</div><div class="b">Paste</div><div class="b">Split</div><div class="b">Delete</div><div class="b">&#8943;</div></div>
+        <div class="tabs"><span class="on">Song</span><span>Notes</span><span>Steps</span><span>Pads</span></div>
+      </div>
+      <figcaption><b>2 · Arrange</b>Tap a clip to select it: large handles trim it, dragging the middle moves it (also to another track), and the transport makes way for edit buttons until "Done". The dashed box shows where it will land.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph">
+        <div class="top"><div class="b">&#9776;</div><span class="name">Orbitally</span><span class="num">110<small>BPM</small></span><span class="num">3.1</span></div>
+        <div class="ruler"><span>1</span><span>2</span><span>3</span><span>4</span></div>
+        <div class="area" data-lanes="sel"></div>
+        <div class="shade"></div>
+        <div class="sheet"><div class="grip"></div><b>Clip 2 · Chords</b>
+          <div class="chips"><div class="b">Copy</div><div class="b">Cut</div><div class="b">Split</div><div class="b">Delete</div></div>
+          <div class="row">Edit notes<span>&#8250;</span></div><div class="row">Sound settings<span>&#8250;</span></div><div class="row">Loop<span>off</span></div><div class="row">Transpose and stretch<span>&#8250;</span></div><div class="row">More<span>&#8250;</span></div>
+        </div>
+      </div>
+      <figcaption><b>3 · Long press</b>Replaces the right-click menu. The four most used actions are big buttons, the rest is a short list.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph">
+        <div class="top"><div class="b">&#8249;</div><span class="name">Chords · Clip 2</span><div class="b">1/16</div><div class="b">&#8630;</div></div>
+        <div class="seg"><div class="b on">Draw</div><div class="b">Select</div><div class="b">Erase</div></div>
+        <div class="area"><div class="roll"><div class="keys"></div><div class="grid">
+          <u style="left:0;top:58px;width:100px;background:#ff85bd"></u><u style="left:0;top:142px;width:100px;background:#8fc8ff"></u><u style="left:102px;top:86px;width:66px;background:#ffd37a"></u><u style="left:102px;top:170px;width:66px;background:#8fe3b8"></u><u style="left:170px;top:30px;width:98px;background:#c9a0ff"></u><u style="left:170px;top:114px;width:98px;background:#ff9a8f"></u><div class="play" style="left:136px"></div></div></div></div>
+        <div class="thumb"><div class="b">&#8676;</div><div class="b on">&#9654;</div><div class="b"><span class="dot"></span></div><div class="b">Loop</div><div class="b">Click</div></div>
+        <div class="tabs"><span>Song</span><span class="on">Notes</span><span>Steps</span><span>Pads</span></div>
+      </div>
+      <figcaption><b>4 · Notes</b>Full screen instead of a lower panel. A mode switch decides what one finger does; two fingers always scroll and zoom.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph">
+        <div class="top"><div class="b">&#8249;</div><span class="name">Drums</span><span class="num">110<small>BPM</small></span><span class="num">3.1</span></div>
+        <div class="seg"><div class="b">Octave &minus;</div><div class="b">Octave +</div><div class="b">Chords</div></div>
+        <div class="pads" data-pads></div>
+        <div class="thumb"><div class="b">&#8676;</div><div class="b on">&#9654;</div><div class="b"><span class="dot"></span></div><div class="b">Loop</div><div class="b">Click</div></div>
+        <div class="tabs"><span>Song</span><span>Notes</span><span>Steps</span><span class="on">Pads</span></div>
+      </div>
+      <figcaption><b>5 · Pads</b>Takes the place of the on-screen keyboard: 16 pads (drum sounds, or scale notes for other instruments), with recording one thumb away.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="ph land">
+        <div class="top"><div class="b">&#9776;</div><span class="name">Orbitally</span><div class="b on">&#9654;</div><div class="b"><span class="dot"></span></div><div class="b">Loop</div><span class="num">110<small>BPM</small></span><span class="num">3.1</span></div>
+        <div class="ruler"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+        <div class="area" data-lanes="wide"></div>
+      </div>
+      <figcaption><b>6 · Sideways</b>Turned sideways, the transport moves into the top bar and the tabs hide, so the tracks get the height.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Sizes</h3>
+  <div class="scroll"><table>
+    <tr><th>Width</th><th>Layout</th></tr>
+    <tr><td>under 600 px</td><td>As above: one view at a time, bottom tabs, bottom sheets, thumb transport.</td></tr>
+    <tr><td>600 to 1023 px (tablet)</td><td>Desktop layout with narrower track headers and 44 px targets. Notes and Steps stay as a lower panel.</td></tr>
+    <tr><td>1024 px and up</td><td>Today's layout, unchanged.</td></tr>
+  </table></div>
+
+  <h3>Touch instead of mouse and keys</h3>
+  <div class="scroll"><table>
+    <tr><th>Desktop</th><th>Phone</th></tr>
+    <tr><td>Click</td><td>Tap</td></tr>
+    <tr><td>Right-click</td><td>Long press: opens the sheet</td></tr>
+    <tr><td>Draw a new clip</td><td>Long press an empty spot: New clip, Paste</td></tr>
+    <tr><td>Marquee, Shift-click</td><td>Long press the ruler to select from there on; in selection mode, tap more clips to add them</td></tr>
+    <tr><td>Drag a track header</td><td>Long press the rail, then drag up or down</td></tr>
+    <tr><td>Double-click a clip</td><td>Double tap: opens Notes</td></tr>
+    <tr><td>Drag a clip or its edge</td><td>Drag a selected clip; bigger handles on both edges</td></tr>
+    <tr><td>Wheel, Ctrl + wheel</td><td>Swipe to scroll, pinch to zoom</td></tr>
+    <tr><td>Ctrl + Z / Y</td><td>Undo and redo in the &#9776; menu and in the Notes top bar</td></tr>
+  </table></div>
+
+  <h3>Open questions</h3>
+  <ul>
+    <li>MIDI controllers over USB work on Android; iPhones and iPads have no Web MIDI in Safari, so pads matter there.</li>
+  </ul>
+  <script>
+  (function () {
+    var sec = document.getElementById('mobile');
+    var tracks = [['Chd', '#f2799f', [[0, 4], [4, 4], [8, 4], [12, 4]]], ['Drm', '#ffb08a', [[0, 4], [4, 4], [8, 4], [12, 4]]], ['Bas', '#b49bf5', [[0, 8], [8, 8]]], ['Key', '#8cc4f2', [[8, 4], [12, 4]]], ['Ld', '#ffcb8a', [[4, 8]]]];
+    var sprinkles = ['#ff85bd', '#ffb877', '#ffe88a', '#8fe3b8', '#8fc8ff', '#c9a0ff'];
+    sec.querySelectorAll('[data-lanes]').forEach(function (area) {
+      var mode = area.getAttribute('data-lanes'), beats = mode === 'wide' ? 32 : 16;
+      area.innerHTML = tracks.slice(0, mode === 'wide' ? 3 : 5).map(function (t, i) {
+        var clips = t[2].concat(mode === 'wide' ? t[2].map(function (c) { return [c[0] + 16, c[1]]; }) : []);
+        return '<div class="lane" style="--c:' + t[1] + '"><div class="rail"><b>' + t[0] + '</b><i>M</i><i>S</i></div><div class="clips">' + clips.map(function (c, k) {
+          var notes = '';
+          for (var n = 0; n < c[1]; ++n) notes += '<u style="left:' + (n * 100 / c[1] + 4) + '%;width:' + (70 / c[1]) + '%;top:' + (14 + (n * 17 + i * 11) % 48) + 'px;background:' + sprinkles[(n + i + k) % 6] + '"></u>';
+          if (mode === 'arrange' && i === 3 && k === 0) return '<div class="ghost" style="left:25%;width:' + (c[1] * 100 / beats) + '%"></div>' +
+            '<div class="clip sel" style="left:' + (c[0] * 100 / beats) + '%;width:' + (c[1] * 100 / beats) + '%">' + notes + '<em class="hl"></em><em class="hr"></em></div>';
+          return '<div class="clip' + (mode === 'sel' && i === 0 && k === 1 ? ' sel' : '') + '" style="left:' + (c[0] * 100 / beats) + '%;width:' + (c[1] * 100 / beats) + '%">' + notes + '</div>';
+        }).join('') + '</div></div>';
+      }).join('') + '<div class="play" style="left:' + (mode === 'wide' ? '30%' : '62%') + '"></div>';
+    });
+    var names = ['Crash', 'Ride', 'Tom hi', 'Tom lo', 'Open hat', 'Hat', 'Clap', 'Rim', 'Kick', 'Snare', 'Perc 1', 'Perc 2', 'Cow', 'Shaker', 'Conga', 'Bongo'];
+    sec.querySelector('[data-pads]').innerHTML = names.map(function (n, i) { return '<div style="--c:' + sprinkles[i % 6] + '"' + (i === 8 ? ' class="hit"' : '') + '>' + n + '</div>'; }).join('');
+  })();
+  </script>
 </section>
 
 </main>
