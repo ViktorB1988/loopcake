@@ -7,6 +7,7 @@ import { Roll } from './roll.mjs';
 import { Input } from './input.mjs';
 import { Picker } from './picker.mjs';
 import { ArpPanel } from './arp-panel.mjs';
+import { TonePanel } from './tone-panel.mjs';
 import { menuBar } from './menu.mjs';
 import { notesFromEvents, addRecordedClip } from './record.mjs';
 
@@ -15,14 +16,14 @@ let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBea
 
 const history = new M.History(M.parseProject(demoProject()));
 const app = {
-  history, armed: 0,
+  history, armed: 0, solo: -1,
   position: () => (engine ? engine.beats : lastBeats),
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); afterEdit(); },
   openRoll(t, i) { $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
   seek(beat) { lastBeats = beat; engine?.setPosition(beat); timeline.redraw(); },
-  addTrack() { const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
+  addTrack() { if (rec) return; const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); },
   selectionChanged() {},
   // A slider of a track header: one drag (same `drag` number) is one undo step.
@@ -32,6 +33,15 @@ const app = {
     if (history.current.tracks[t][key] === v) return;
     const r = M.changeTrack(history.current, t, (tr) => { tr[key] = v; });
     if (r) { history.commit(r.song, `${key}-${t}-${drag}`); afterEdit(); }
+  },
+  arm(t) { if (this.armed !== t) this.toggleArm(t); },
+  toggleSolo(t) { this.solo = this.solo === t ? -1 : t; engine?.setSoloTrack(this.solo); timeline.redraw(); },
+  toggleArp(t) { const r = M.setTrackArp(history.current, t, { on: !history.current.tracks[t].arp.on }); if (r && !rec) this.commit(r.song, 'Arpeggiator', true); },
+  openTone(t, y) {
+    if (rec) return;
+    this.arm(t);
+    const tr = history.current.tracks[t];
+    tonePanel.open(tr, M.INSTRUMENTS[tr.instrument] === 'synth', y, (key, value, drag) => this.setParam(t, key, value, drag));
   },
   openArp(t, y) {
     if (rec) return;
@@ -56,6 +66,7 @@ const roll = new Roll($('roll'), app);
 const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => engine?.midi(st, a, b, ts) });
 const picker = new Picker($('picker'));
 const arpPanel = new ArpPanel($('arp'));
+const tonePanel = new TonePanel($('tone'));
 const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
 window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
@@ -71,10 +82,11 @@ async function sync(song = history.current) {      // hand the song to the engin
 function showSong() {
   if (document.activeElement !== $('bpm')) $('bpm').value = Math.round(history.current.bpm * 100) / 100;
   $('master').value = history.current.master;
+  $('timesig').textContent = `${history.current.timeSigNum}/${history.current.timeSigDen}`;
 }
 function afterEdit() { timeline.setSong(history.current); if (roll.isOpen) roll.sync(); buttons(); showSong(); sync(); }
-function replaceSong(song, label) {
-  roll.close();
+function replaceSong(song, label, name = label) {
+  roll.close(); app.solo = -1; engine?.setSoloTrack(-1); $('songname').textContent = name;
   history.reset(song); timeline.sel = []; app.armed = Math.min(app.armed, song.tracks.length - 1);
   timeline.view.viewStart = 0; timeline.view.scrollY = 0; lastBeats = 0;
   afterEdit(); setStatus(label);
@@ -90,7 +102,7 @@ $('start').onclick = async () => {
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
   engine.onStatus = () => { if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); showPos(); };
-  engine.setArmed(app.armed);
+  engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   for (const id of ['play', 'rewind', 'rec', 'metro']) $(id).disabled = false;
   input.startMidi();
   $('start').disabled = true;
@@ -98,7 +110,7 @@ $('start').onclick = async () => {
 };
 function showPos() {
   const b = app.position(), bb = history.current.timeSigNum * 4 / history.current.timeSigDen;
-  $('pos').textContent = `${String(Math.floor(b / bb) + 1).padStart(3, '0')}:${Math.floor(b % bb) + 1}`;
+  $('pos').textContent = `${Math.floor(b / bb) + 1}.${Math.floor(b % bb) + 1}`;
 }
 function stopTransport() {
   if (!engine || !playing) return;
@@ -113,7 +125,7 @@ function togglePlay() {
 }
 function startRecording() {
   if (!engine || playing) return;
-  if (app.armed < 0) return setStatus('Arm a track first (the R button in its header).', true);
+  if (app.armed < 0) return setStatus('Arm a track first (click its header).', true);
   const startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
   rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count };
   roll.close();
@@ -146,15 +158,15 @@ function showOctave() { $('octave').textContent = input.keysOn ? 'A W S E D F ..
 setInterval(showOctave, 500);
 $('play').onclick = togglePlay;
 $('rewind').onclick = () => app.seek(0);
-$('undo').onclick = () => { arpPanel.close(); if (history.undo()) { timeline.sel = []; afterEdit(); } };
-$('redo').onclick = () => { arpPanel.close(); if (history.redo()) { timeline.sel = []; afterEdit(); } };
+$('undo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.undo()) { timeline.sel = []; afterEdit(); } };
+$('redo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.redo()) { timeline.sel = []; afterEdit(); } };
 $('zin').onclick = () => { timeline.view.zoomAt(1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('zout').onclick = () => { timeline.view.zoomAt(1 / 1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('demo').onclick = () => replaceSong(M.parseProject(demoProject()), 'Demo song');
 $('file').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const song = M.loadProject(await f.text());
-  song ? replaceSong(song, 'Opened ' + f.name) : setStatus(f.name + ' is not a Loopcake project', true);
+  song ? replaceSong(song, 'Opened ' + f.name, f.name.replace(/\.(dawproj|json)$/i, '')) : setStatus(f.name + ' is not a Loopcake project', true);
 };
 $('save').onclick = () => {
   const a = document.createElement('a');
@@ -166,14 +178,23 @@ window.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
+  else if (ctrl && k === 's') { e.preventDefault(); $('save').click(); }
   else if (k === ' ') { e.preventDefault(); togglePlay(); }
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 'r') $('rec').click();
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 't') app.addTrack();
+  else if (!ctrl && !input.keysOn && k === 'i' && app.armed >= 0) { e.preventDefault(); app.pickInstrument(app.armed, below()); }
+  else if (k === 'enter' && !roll.isOpen && document.activeElement === $('tl') && timeline.sel.length) { e.preventDefault(); toggleNotes(); }
   else if (document.activeElement === $('roll') ? roll.key(e) : timeline.key(e)) e.preventDefault();
 });
 $('snap').onchange = (e) => { roll.view.snapIndex = +e.target.value; e.target.blur(); roll.redraw(); };
 $('rq').onchange = (e) => e.target.blur();   // or the computer keys would not play while it has the focus
 $('rquant').onclick = () => roll.key({ key: 'q' });
 $('rclose').onclick = () => roll.close();
-// ---- tempo, master, bottom tabs, menus
+// ---- tempo, master, bottom tabs, menus, the "no MIDI" banner
+let bannerClosed = false;
+setInterval(() => { $('banner').hidden = bannerClosed || !engine || input.keysOn || !/no device|not supported|not granted|denied/i.test(input.midiText); }, 500);
+$('nobanner').onclick = () => { bannerClosed = true; $('banner').hidden = true; timeline.resize(); };
+$('usekeys').onclick = () => { if (!input.keysOn) $('keys').click(); if ($('kbwrap').style.display !== 'flex') toggleKeyboard(); $('usekeys').blur(); };
 function changeSong(key, value, mergeKey) {
   if (rec || !Number.isFinite(value) || history.current[key] === value) return showSong();
   const r = M.changeSong(history.current, (s) => { s[key] = value; });

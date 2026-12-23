@@ -68,50 +68,55 @@ export class Timeline {
   drawTrack(ctx, t, tr) {
     const v = this.view, top = v.trackTop(t), h = v.blockH(t), lh = v.laneH(t);
     if (top > v.height || top + h < RULER_H) return;
-    const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t);
+    const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t), armed = this.app.armed === t;
     // lane backgrounds + grid
     for (let l = 0; l < lanes; ++l) {
-      const y = top + l * lh;
-      ctx.fillStyle = tr.mute ? C.muteWash : (this.app.armed === t ? C.laneArmed : C.lane);
-      ctx.fillRect(v.headerW, y, v.width - v.headerW, lh - 1);
+      ctx.fillStyle = tr.mute ? C.muteWash : armed ? C.laneArmed : C.lane;
+      ctx.fillRect(v.headerW, top + l * lh, v.width - v.headerW, lh - 1);
     }
     this.drawGrid(ctx, top, h);
-    // clips
     tr.clips.forEach((c, i) => this.drawClip(ctx, t, i, c, col));
     // header
-    ctx.fillStyle = C.deep; ctx.fillRect(0, top, v.headerW, h - 1);
-    ctx.fillStyle = col; ctx.fillRect(0, top, 6, h - 1);
-    ctx.fillStyle = tr.mute ? C.dim : C.text; ctx.textAlign = 'left';
-    ctx.fillText((coll ? '\u25b8 ' : '\u25be ') + (tr.name || 'Track ' + (t + 1)), 14, top + 15);
-    if (!coll) {
-      const name = M.INSTRUMENTS[tr.instrument] ?? '';
-      ctx.fillStyle = col; ctx.fillText(name.charAt(0).toUpperCase() + name.slice(1) + ' \u25be', 14, top + 33);   // click: instrument picker
-      this.drawParams(ctx, t, tr, col);
-      ROUND(ctx, v.headerW - 40, top + 25, 32, 16, 4); ctx.fillStyle = tr.arp.on ? C.accent : C.control; ctx.fill();
-      ctx.fillStyle = tr.arp.on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif'; ctx.fillText('ARP', v.headerW - 24, top + 34);
-      ctx.textAlign = 'left'; ctx.font = '12px system-ui, sans-serif';
-    }
-    // arm / mute chips
-    this.chip(ctx, v.headerW - 56, top + 5, 22, 'R', this.app.armed === t, C.recording);
-    this.chip(ctx, v.headerW - 30, top + 5, 22, 'M', tr.mute, C.armedMark);
-    if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.edge, 0.7); for (let l = 1; l < lanes; ++l) ctx.fillRect(v.headerW, top + l * lh - 1, v.width, 1); }
-  }
-  drawParams(ctx, t, tr, col) {
+    ctx.fillStyle = armed ? C.card : C.deep; ctx.fillRect(0, top, v.headerW, h - 1);
+    ctx.fillStyle = tr.mute ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = '13px system-ui, sans-serif';
+    ctx.fillText(coll ? '\u25b8' : '\u25be', 7, top + 12);
+    ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 20); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, top + 12); ctx.restore();
     const synth = M.INSTRUMENTS[tr.instrument] === 'synth';
-    for (const r of this.view.paramRects(t)) {
-      const f = (tr[r.key] - r.min) / (r.max - r.min);
-      ROUND(ctx, r.x, r.y + (r.h > 10 ? 0 : 3), r.w, r.h > 10 ? r.h : 5, 3); ctx.fillStyle = C.control; ctx.fill();
-      if (r.key === 'pan') { ctx.fillStyle = col; ctx.fillRect(r.x + f * r.w - 1.5, r.y, 3, r.h); continue; }
-      ROUND(ctx, r.x, r.y + (r.h > 10 ? 0 : 3), Math.max(2, f * r.w), r.h > 10 ? r.h : 5, 3); ctx.fillStyle = r.h > 10 ? alpha(col, 0.55) : col; ctx.fill();
-      if (r.h <= 10) continue;
-      ctx.fillStyle = C.text; ctx.font = '10.5px system-ui, sans-serif';
-      ctx.fillText(r.key === 'cutoff' ? (synth ? 'Cutoff' : 'Tone') : (synth ? 'Res' : 'Decay'), r.x + 5, r.y + r.h / 2 + 1);
-      ctx.font = '12px system-ui, sans-serif';
+    for (const r of v.headerRects(t)) {
+      if (r.key === 'collapse') continue;
+      if (r.key === 'instrument') {
+        const name = M.INSTRUMENTS[tr.instrument] ?? '';
+        ctx.save(); ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+        ctx.fillStyle = col; ctx.font = '11.5px system-ui, sans-serif'; ctx.fillText(name.charAt(0).toUpperCase() + name.slice(1), r.x, r.y + 8); ctx.restore();
+        continue;
+      }
+      const lane = r.lane === undefined ? null : tr.laneSet[r.lane];
+      const on = r.key === 'mute' ? tr.mute : r.key === 'solo' ? this.app.solo === t : r.key === 'arp' ? tr.arp.on
+        : r.key === 'env' ? tr.env.custom : r.key === 'fx' ? tr.effects.length > 0
+        : !!lane && ((r.key === 'laneFX' && lane.ownFx) || (r.key === 'laneARP' && lane.ownArp && lane.arp.on) || (r.key === 'laneMute' && lane.muted)
+          || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan));
+      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', env: 'ENV', fx: 'FX', tone: synth ? 'Cutoff / Res' : 'Tone / Decay' }[r.key] ?? r.key.replace('lane', '');
+      ctx.globalAlpha = r.off ? 0.45 : 1;
+      ROUND(ctx, r.x, r.y, r.w, r.h, 3); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
+      ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
+      if (r.key === 'auto') {   // the little "volume line" icon
+        ctx.strokeStyle = tr.volumeAuto.length ? C.accent : C.dim; ctx.lineWidth = 1.6; ctx.beginPath();
+        ctx.moveTo(r.x + 3, r.y + r.h - 4); ctx.lineTo(r.x + 8, r.y + r.h - 8); ctx.lineTo(r.x + 11, r.y + r.h - 6); ctx.lineTo(r.x + r.w - 3, r.y + 4); ctx.stroke();
+      } else ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+      ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     }
-  }
-  chip(ctx, x, y, size, label, on, colour) {
-    ROUND(ctx, x, y, size, size - 4, 4); ctx.fillStyle = on ? colour : C.control; ctx.fill();
-    ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.fillText(label, x + size / 2, y + (size - 4) / 2 + 1); ctx.textAlign = 'left';
+    for (const r of v.paramRects(t)) {
+      ROUND(ctx, r.x, r.y, r.w, r.h, 3); ctx.fillStyle = C.control; ctx.fill();
+      ROUND(ctx, r.x, r.y, Math.max(3, r.w * tr[r.key]), r.h, 3); ctx.fillStyle = col; ctx.fill();
+    }
+    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = C.dim;
+    if (!coll) for (let l = 1; l < lanes; ++l) ctx.fillText('Lane ' + (l + 1), 10, top + l * lh + 12);
+    ctx.font = '12px system-ui, sans-serif';
+    if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.edge, 0.7); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
+    if (armed) {   // the armed track: an amber marker and frame
+      ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 4, h - 1);
+      ctx.strokeStyle = alpha(C.armedMark, 0.8); ctx.lineWidth = 1; ctx.strokeRect(0.5, top + 0.5, v.width - 1, h - 2);
+    }
   }
 
   drawGrid(ctx, top, h) {
@@ -134,11 +139,11 @@ export class Timeline {
     if (r.x > v.width || r.x + r.w < v.headerW) return;
     const sel = this.isSel(t, i), muted = c.muted;
     ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height); ctx.clip();
-    ROUND(ctx, r.x, r.y, r.w, r.h, 6);
-    ctx.fillStyle = alpha(col, muted ? 0.1 : sel ? 0.45 : 0.28); ctx.fill();
+    ROUND(ctx, r.x, r.y, r.w, r.h, 3);
+    ctx.fillStyle = alpha(col, muted ? 0.07 : sel ? 0.34 : 0.16); ctx.fill();
     ctx.strokeStyle = sel ? C.text : alpha(col, muted ? 0.35 : 0.75); ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
     const bar = !v.isCollapsed(t);
-    if (bar) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, 13, [6, 6, 0, 0]); ctx.fillStyle = alpha(col, muted ? 0.12 : 0.35); ctx.fill(); }
+    if (bar) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, 13, [3, 3, 0, 0]); ctx.fillStyle = alpha(col, muted ? 0.14 : 0.52); ctx.fill(); }
     // mini note preview
     let lo = 127, hi = 0, any = false;
     M.forEachClipNote(c, (_a, _l, n) => { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); any = true; });
@@ -157,7 +162,7 @@ export class Timeline {
     if (bar) {
       ctx.save(); ctx.beginPath(); ctx.rect(Math.max(r.x + 2, v.headerW), r.y, Math.max(0, r.x + r.w - 2 - Math.max(r.x + 2, v.headerW)), 13); ctx.clip();
       ctx.fillStyle = muted ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = 'bold 10.5px system-ui, sans-serif';
-      ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || 'Clip ' + (i + 1)), Math.max(r.x + 5, v.headerW + 5), r.y + 7);
+      ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || (v.laneCount(t) > 1 ? 'Take ' + (c.lane + 1) : 'Clip ' + (i + 1))), Math.max(r.x + 5, v.headerW + 5), r.y + 7);
       ctx.font = '12px system-ui, sans-serif'; ctx.restore();
     }
   }
@@ -174,7 +179,7 @@ export class Timeline {
   drawHint(ctx) {
     const v = this.view, y = v.trackTop(v.song.tracks.length) + 20;
     ctx.fillStyle = alpha(C.faint, 0.8); ctx.textAlign = 'center';
-    ctx.fillText('Click an instrument name to change it  -  R arms a track for recording  -  double-click an empty lane for a new clip', v.headerW + (v.width - v.headerW) / 2, y);
+    ctx.fillText('T adds a track   -   I changes the instrument   -   R records on the armed track', v.headerW + (v.width - v.headerW) / 2, y);
     ctx.textAlign = 'left';
   }
 
@@ -190,10 +195,10 @@ export class Timeline {
       if (bar) {
         if ((n - 1) % barStep) continue;
         ctx.fillStyle = C.gridBar; ctx.fillRect(x, 6, 1, RULER_H - 6);
-        ctx.fillStyle = C.text; ctx.fillText(String(n), x + 4, 21);
+        ctx.fillStyle = C.text; ctx.fillText(v.ppb >= 28 ? n + '.1' : String(n), x + 4, 17);
       } else if (v.ppb >= 28) {
         ctx.fillStyle = C.gridBeat; ctx.fillRect(x, RULER_H - 8, 1, 8);
-        if (v.ppb >= 52) { ctx.fillStyle = C.dim; ctx.fillText(`${n}.${(b % bb) + 1}`, x + 3, 21); }
+        ctx.fillStyle = C.faint; ctx.fillText(`${n}.${(b % bb) + 1}`, x + 4, 17);
       }
     }
     song.markers.forEach((m) => {
@@ -209,7 +214,6 @@ export class Timeline {
     ctx.restore();
     ctx.fillStyle = C.deep; ctx.fillRect(0, 0, v.headerW, RULER_H);
     ctx.fillStyle = C.dim; ctx.fillText('+ Add track', 12, RULER_H / 2);
-    ctx.textAlign = 'right'; ctx.fillText(`${song.timeSigNum}/${song.timeSigDen}`, v.headerW - 8, RULER_H / 2); ctx.textAlign = 'left';
     ctx.fillStyle = C.edge; ctx.fillRect(0, RULER_H - 1, v.width, 1);
   }
 
@@ -250,7 +254,7 @@ export class Timeline {
       return this.app.seek(v.snap(v.xToBeat(x), e.altKey));
     }
     if (x < v.headerW) {
-      if (y < RULER_H) return x < v.headerW - 50 ? this.app.addTrack() : undefined;
+      if (y < RULER_H) return this.app.addTrack();
       const p = v.hitParam(x, y);
       if (p) { this.drag = { kind: 'param', p, id: ++this.drags }; return this.app.setParam(p.t, p.key, v.paramValue(p, x), this.drags); }
       return this.headerDown(x, y, e);
@@ -277,16 +281,20 @@ export class Timeline {
     this.redraw();
   }
 
-  headerDown(x, y, e) {
+  headerDown(x, y) {
     const v = this.view, t = v.trackAt(y);
     if (t < 0) return;
-    const top = v.trackTop(t);
-    if (y - top < 24 && x > v.headerW - 58 && x < v.headerW - 32) return this.app.toggleArm(t);
-    if (y - top < 24 && x >= v.headerW - 32) return this.app.edit(M.changeTrack(this.app.history.current, t, (tr) => { tr.mute = !tr.mute; }), 'Mute');
-    if (x > v.headerW - 8) return;
-    if (!v.isCollapsed(t) && y - top >= 24 && y - top < 44 && x >= v.headerW - 42) return this.app.openArp(t, this.canvas.getBoundingClientRect().top + top + 44);
-    if (!v.isCollapsed(t) && y - top >= 24 && y - top < 42) return this.app.pickInstrument(t, this.canvas.getBoundingClientRect().top + top + 42);
-    this.app.edit(M.changeTrack(this.app.history.current, t, (tr) => { tr.collapsed = !tr.collapsed; }), 'Collapse');
+    const r = v.hitHeader(x, y), edit = (change, label) => this.app.edit(M.changeTrack(this.app.history.current, t, change), label);
+    const below = this.canvas.getBoundingClientRect().top + (r ? r.y + r.h + 2 : 0);
+    if (!r) return this.app.arm(t);
+    if (r.off) return;
+    if (r.key === 'mute') return edit((tr) => { tr.mute = !tr.mute; }, 'Mute');
+    if (r.key === 'collapse') return edit((tr) => { tr.collapsed = !tr.collapsed; }, 'Collapse');
+    if (r.key === 'solo') return this.app.toggleSolo(t);
+    if (r.key === 'arp') return this.app.toggleArp(t);
+    if (r.key === 'arpMore') return this.app.openArp(t, below);
+    if (r.key === 'instrument') return this.app.pickInstrument(t, below);
+    if (r.key === 'tone') return this.app.openTone(t, below);
   }
 
   move(e) {
@@ -344,7 +352,9 @@ export class Timeline {
     const hit = x >= v.headerW && y >= RULER_H ? v.hitClip(x, y) : null;
     if (hit) cur = v.edgeOf(hit.t, hit.i, x) ? 'ew-resize' : 'grab';
     else if (y < RULER_H && x >= v.headerW) cur = 'pointer';
-    else if (x < v.headerW && y >= RULER_H) cur = 'pointer';
+    else if (x < v.headerW && y >= RULER_H) cur = v.hitHeader(x, y)?.off ? 'not-allowed' : 'pointer';
+    const tip = x < v.headerW && v.hitHeader(x, y)?.off ? 'Not in the web version yet' : '';
+    if (this.canvas.title !== tip) this.canvas.title = tip;
     if (cur !== this.cursor) { this.cursor = cur; this.canvas.style.cursor = cur; }
   }
 

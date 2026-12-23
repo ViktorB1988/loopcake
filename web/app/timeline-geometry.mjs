@@ -9,7 +9,7 @@ export class View {
     this.ppb = 40;            // pixels per beat
     this.viewStart = 0;       // beat at the left edge of the clip area
     this.scrollY = 0;
-    this.trackH = 104;        // height of a lane (View > Track height on the desktop: 40..140)
+    this.trackH = 64;         // height of a lane (View > Track height on the desktop: 40..140)
     this.headerW = MIN_HEADER_W;
     this.width = 900; this.height = 420;
     this.song = null;
@@ -63,22 +63,41 @@ export class View {
     const c = this.song.tracks[t].clips[i];
     const x0 = this.beatToX(c.start), x1 = this.beatToX(c.start + c.length);
     const top = this.clipTop(t, c.lane);
-    return { x: x0, y: top + 2, w: Math.max(2, x1 - x0), h: this.laneH(t) - 4 };
+    return { x: x0, y: top, w: Math.max(2, x1 - x0), h: this.laneH(t) - 3 };
   }
-  // The sliders of a track header: volume and pan side by side, tone and decay below. None on folded tracks.
+  // The controls of a track header, at the places the desktop has them. Lanes below the first have their own button row.
+  // `off` = not in the web version yet (drawn greyed out).
+  headerRects(t) {
+    const top = this.trackTop(t), w = this.headerW, out = [];
+    const add = (key, x, y, width, h, more) => out.push({ key, x, y, w: width, h, ...more });
+    add('solo', w - 50, top + 3, 18, 16); add('mute', w - 30, top + 3, 22, 16);
+    add('collapse', 2, top + 3, 18, 16);
+    if (this.isCollapsed(t)) return out;
+    add('auto', w - 70, top + 3, 18, 16, { off: true });
+    add('instrument', 10, top + 21, w - 138, 14);
+    add('arp', w - 122, top + 21, 24, 14); add('arpMore', w - 97, top + 21, 11, 14);
+    add('env', w - 84, top + 21, 36, 14, { off: true }); add('fx', w - 44, top + 21, 36, 14, { off: true });
+    if (this.laneH(t) >= 60) add('tone', 10, top + 40, 96, 14);
+    for (let l = 1; l < this.laneCount(t); ++l) {
+      const y = this.clipTop(t, l);
+      add('laneSolo', w - 50, y + 3, 18, 16, { lane: l, off: true }); add('laneMute', w - 30, y + 3, 22, 16, { lane: l, off: true });
+      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + 22, 30, 14, { lane: l, off: true }));
+    }
+    return out;
+  }
+  hitHeader(x, y) {
+    const t = this.trackAt(y);
+    const r = t < 0 ? null : this.headerRects(t).find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
+    return r ? { t, ...r } : null;
+  }
+  // The thin volume slider at the bottom of the header.
   paramRects(t) {
-    if (this.isCollapsed(t) || this.laneH(t) < 100) return [];
-    const top = this.trackTop(t), full = this.headerW - 20;
-    return [
-      { key: 'volume', x: 10, y: top + 46, w: Math.round(full * 0.62), h: 10, min: 0, max: 1 },
-      { key: 'pan', x: 10 + Math.round(full * 0.68), y: top + 46, w: full - Math.round(full * 0.68), h: 10, min: -1, max: 1 },
-      { key: 'cutoff', x: 10, y: top + 62, w: full, h: 15, min: 0, max: 1 },
-      { key: 'resonance', x: 10, y: top + 81, w: full, h: 15, min: 0, max: 1 },
-    ];
+    if (this.isCollapsed(t) || this.laneH(t) < 60) return [];
+    return [{ key: 'volume', x: 8, y: this.trackTop(t) + 56, w: this.headerW - 16, h: 6, min: 0, max: 1 }];
   }
   hitParam(x, y) {
     const t = this.trackAt(y);
-    const r = t < 0 ? null : this.paramRects(t).find((p) => x >= p.x - 3 && x <= p.x + p.w + 3 && y >= p.y - 2 && y <= p.y + p.h + 2);
+    const r = t < 0 ? null : this.paramRects(t).find((p) => x >= p.x - 3 && x <= p.x + p.w + 3 && y >= p.y - 1 && y <= p.y + p.h + 2);
     return r ? { t, ...r } : null;
   }
   paramValue(r, x) { return r.min + (r.max - r.min) * Math.min(1, Math.max(0, (x - r.x) / r.w)); }
