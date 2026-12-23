@@ -25,6 +25,10 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(3, "Save\tCtrl+S");
             m.addItem(4, "Save as...\tCtrl+Shift+S");
             m.addSeparator();
+            m.addItem(53, "Open from cloud...");
+            m.addItem(54, "Save to cloud");
+            m.addItem(55, "Cloud account...");
+            m.addSeparator();
             m.addItem(8, "Audio settings...\tCtrl+,");
             m.addItem(9, "MIDI input devices...");
             m.addItem(197, "Virtual keyboard (computer keys as piano)\tCtrl+K", true, o.virtualKeyboard);
@@ -208,6 +212,9 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 3:  o.saveProject(false); break;
         case 4:  o.saveProject(true); break;
         case 5:  o.requestQuit(); break;
+        case 53: o.cloudOpen(); return;
+        case 54: o.cloudSave(); return;
+        case 55: o.cloudAccount(); return;
         case 6:  o.exportMidi(); break;
         case 8:  o.openAudioSettings(); return;
         case 9:  o.openMidiSettings(); return;

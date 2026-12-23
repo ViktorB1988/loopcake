@@ -31,7 +31,7 @@ juce_add_gui_app(CustomDAW
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon_small.png")
 
 if(WIN32)
-    target_link_libraries(CustomDAW PRIVATE dwmapi)
+    target_link_libraries(CustomDAW PRIVATE dwmapi crypt32)
 endif()
 
 target_sources(CustomDAW PRIVATE
@@ -40,6 +40,9 @@ target_sources(CustomDAW PRIVATE
     Source/MainComponent.h
     Source/MainCommon.h
     Source/MainClips.cpp
+    Source/MainCloud.cpp
+    Source/Cloud.cpp
+    Source/Cloud.h
     Source/MainMarkers.cpp
     Source/MainEffects.cpp
     Source/MainExport.cpp
@@ -139,6 +142,17 @@ target_link_libraries(GoldenRender PRIVATE
     juce::juce_audio_processors
     juce::juce_dsp
     juce::juce_recommended_config_flags)
+
+# The Windows cloud client against a running service (see tests/CloudClientTest.cpp).
+juce_add_console_app(CloudClientTest PRODUCT_NAME "CloudClientTest")
+target_sources(CloudClientTest PRIVATE
+    tests/CloudClientTest.cpp
+    Source/Cloud.cpp)
+target_compile_definitions(CloudClientTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(CloudClientTest PRIVATE juce::juce_core)
+if(WIN32)
+    target_link_libraries(CloudClientTest PRIVATE crypt32)
+endif()
 
 # Desktop reference for the web port: writes the test project and the engine snapshot of a project (see tests/SnapshotDump.cpp).
 juce_add_console_app(SnapshotDump PRODUCT_NAME "SnapshotDump")

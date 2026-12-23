@@ -1,0 +1,375 @@
+// Cloud storage: signing in, saving the project to the cloud and opening one from there (server/cloud.mjs).
+#include "MainComponent.h"
+#include "MainCommon.h"
+
+namespace
+{
+juce::File cloudFile() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/cloud.json"); }
+
+juce::var object(std::initializer_list<std::pair<const char*, juce::var>> fields)
+{
+    auto* o = new juce::DynamicObject();
+    for (const auto& f : fields)
+        o->setProperty(f.first, f.second);
+    return juce::var(o);
+}
+
+void cloudMessage(const juce::String& title, const juce::String& text, bool warning = true)
+{
+    juce::AlertWindow::showMessageBoxAsync(warning ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon, title, text);
+}
+
+// One request on a background thread. The window blocks the app meanwhile, so the project cannot change under it.
+struct CloudTask : juce::ThreadWithProgressWindow
+{
+    CloudTask(const juce::String& label, std::function<Cloud::Reply()> w, std::function<void(const Cloud::Reply&)> d)
+        : juce::ThreadWithProgressWindow(label, false, false), work(std::move(w)), done(std::move(d)) {}
+    void run() override { setProgress(-1.0); reply = work(); }
+    void threadComplete(bool) override
+    {
+        const auto then = std::move(done);
+        const auto r = reply;
+        delete this;
+        then(r);
+    }
+    std::function<Cloud::Reply()> work;
+    std::function<void(const Cloud::Reply&)> done;
+    Cloud::Reply reply;
+};
+
+// The list of cloud projects, or of the earlier versions of one.
+class CloudList : public juce::Component, private juce::ListBoxModel
+{
+public:
+    struct Row { juce::String id, name; int rev = 0, latest = 0; juce::String text; };
+
+    std::function<void(Row)> onOpen, onVersions, onDelete;
+    std::function<void()> onBack;
+
+    CloudList()
+    {
+        list.setModel(this);
+        list.setRowHeight(26);
+        list.setColour(juce::ListBox::backgroundColourId, findColour(juce::ResizableWindow::backgroundColourId).darker(0.2f));
+        addAndMakeVisible(list);
+        for (auto* b : { &open, &versions, &remove, &back })
+            addAndMakeVisible(b);
+        open.onClick = [this] { if (const auto* r = selected()) onOpen(*r); };
+        versions.onClick = [this] { if (const auto* r = selected()) onVersions(*r); };
+        remove.onClick = [this] { if (const auto* r = selected()) onDelete(*r); };
+        back.onClick = [this] { onBack(); };
+        setSize(520, 360);
+    }
+
+    void show(std::vector<Row> r, bool earlierVersions)
+    {
+        rows = std::move(r);
+        versions.setVisible(!earlierVersions);
+        remove.setVisible(!earlierVersions);
+        back.setVisible(earlierVersions);
+        list.updateContent();
+        list.selectRow(0);
+        list.repaint();
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(10);
+        auto buttons = area.removeFromBottom(30);
+        area.removeFromBottom(8);
+        list.setBounds(area);
+        open.setBounds(buttons.removeFromRight(100));
+        buttons.removeFromRight(8);
+        versions.setBounds(buttons.removeFromRight(100));
+        back.setBounds(buttons.removeFromLeft(100));
+        remove.setBounds(versions.getX() - 108, buttons.getY(), 100, buttons.getHeight());
+    }
+
+private:
+    const Row* selected() const
+    {
+        const int i = list.getSelectedRow();
+        return i >= 0 && i < (int) rows.size() ? &rows[(size_t) i] : nullptr;
+    }
+    int getNumRows() override { return (int) rows.size(); }
+    void paintListBoxItem(int i, juce::Graphics& g, int w, int h, bool isSelected) override
+    {
+        if (i < 0 || i >= (int) rows.size())
+            return;
+        if (isSelected)
+            g.fillAll(findColour(juce::TextEditor::highlightColourId));
+        g.setColour(findColour(juce::Label::textColourId));
+        g.drawText(rows[(size_t) i].text, 8, 0, w - 16, h, juce::Justification::centredLeft);
+    }
+    void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { open.triggerClick(); }
+    void returnKeyPressed(int) override { open.triggerClick(); }
+
+    std::vector<Row> rows;
+    juce::ListBox list;
+    juce::TextButton open { "Open" }, versions { "Versions" }, remove { "Delete..." }, back { "Back" };
+};
+
+juce::String when(const juce::var& modified)
+{
+    const juce::Time t = modified.isString() ? juce::Time::fromISO8601(modified.toString()) : juce::Time((juce::int64) modified);
+    return t.toMilliseconds() > 0 ? t.formatted("%d.%m.%Y %H:%M") : juce::String();
+}
+}
+
+void MainComponent::cloudRequest(const juce::String& label, const juce::String& method, const juce::String& path, const juce::var& body,
+                                 std::function<void(const Cloud::Reply&)> then)
+{
+    const auto session = Cloud::load(cloudFile());
+    juce::Component::SafePointer<MainComponent> safe(this);
+    (new CloudTask(label, [session, method, path, body] { return Cloud::call(session, method, path, body); },
+                   [safe, then, session](const Cloud::Reply& r)
+                   {
+                       if (safe == nullptr)
+                           return;
+                       if (r.status == 401 && session.token.isNotEmpty())   // the sign-in ran out
+                           Cloud::store(cloudFile(), { session.server, session.user, {} });
+                       then(r);
+                   }))->launchThread();
+}
+
+// Asks for name and password; `then` runs once signed in.
+void MainComponent::cloudSignIn(std::function<void()> then, const juce::String& error)
+{
+    const auto s = Cloud::load(cloudFile());
+    auto* w = new juce::AlertWindow("Sign in to the cloud",
+                                    error.isNotEmpty() ? error : juce::String("Accounts are by invitation: set your password with the invitation link first."),
+                                    juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor("name", s.user, "Name");
+    w->addTextEditor("password", {}, "Password", true);
+    w->addTextEditor("server", s.server, "Server");
+    w->addButton("Sign in", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<MainComponent> safe(this);
+    w->enterModalState(true, juce::ModalCallbackFunction::create([safe, w, then](int result)
+    {
+        if (result != 1 || safe == nullptr)
+            return;
+        const auto name = w->getTextEditorContents("name").trim().toLowerCase();
+        const auto password = w->getTextEditorContents("password");
+        const auto server = Cloud::cleanServer(w->getTextEditorContents("server"));
+        if (server.isEmpty())
+        {
+            safe->cloudSignIn(then, "The server address has to start with https://");
+            return;
+        }
+        Cloud::store(cloudFile(), { server, name, {} });
+        safe->cloudRequest("Signing in...", "POST", "login", object({ { "user", name }, { "password", password }, { "device", "windows" } }),
+                           [safe, then, server, name](const Cloud::Reply& r)
+        {
+            const auto token = r.body.getProperty("token", {}).toString();
+            if (!r.ok() || token.isEmpty())
+            {
+                safe->cloudSignIn(then, r.error());
+                return;
+            }
+            Cloud::store(cloudFile(), { server, r.body.getProperty("user", name).toString(), token });
+            if (then)
+                then();
+        });
+    }), true);
+}
+
+void MainComponent::cloudAccount()
+{
+    if (Cloud::load(cloudFile()).token.isEmpty())
+    {
+        cloudSignIn([this] { cloudAccount(); });
+        return;
+    }
+    cloudRequest("Reading your account...", "GET", "me", {}, [this](const Cloud::Reply& r)
+    {
+        if (r.status == 401) { cloudSignIn([this] { cloudAccount(); }); return; }
+        if (!r.ok())         { cloudMessage("Cloud account", r.error()); return; }
+        const auto s = Cloud::load(cloudFile());
+        const auto mb = [](const juce::var& bytes) { return juce::String((double) bytes / (1024.0 * 1024.0), 1) + " MB"; };
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::AlertWindow::showYesNoCancelBox(juce::MessageBoxIconType::InfoIcon, "Cloud account",
+            "Signed in as " + s.user + " on " + s.server + "\n" + mb(r.body.getProperty("used", 0)) + " of " + mb(r.body.getProperty("quota", 0)) + " used",
+            "Sign out", "Open web app", "Close", this,
+            juce::ModalCallbackFunction::create([safe, s](int result)
+            {
+                if (safe == nullptr)
+                    return;
+                if (result == 2)
+                    juce::URL(s.server + "/app/").launchInDefaultBrowser();
+                if (result == 1)
+                    safe->cloudRequest("Signing out...", "POST", "logout", object({}), [s](const Cloud::Reply&)
+                    {
+                        Cloud::store(cloudFile(), { s.server, s.user, {} });   // signed out here even if the server could not be told
+                    });
+            }));
+    });
+}
+
+void MainComponent::cloudSave()
+{
+    const auto s = Cloud::load(cloudFile());
+    if (s.token.isEmpty())
+    {
+        cloudSignIn([this] { cloudSave(); });
+        return;
+    }
+    const bool known = cloudLink.id.isNotEmpty() && cloudLink.user == s.user;
+    cloudSend(known ? cloudLink.rev : 0);
+}
+
+// base = the version this one replaces; 0 = store it as a new project.
+void MainComponent::cloudSend(int base)
+{
+    captureVstStates();
+    const auto name = baseName();
+    const auto data = ProjectFile::toJson(song);
+    const auto body = base > 0 ? object({ { "name", name }, { "data", data }, { "base", base } })
+                               : object({ { "name", name }, { "data", data } });
+    cloudRequest("Saving to the cloud...", base > 0 ? "PUT" : "POST", base > 0 ? "projects/" + cloudLink.id : juce::String("projects"), body,
+                 [this, base, name](const Cloud::Reply& r)
+    {
+        if (r.status == 401) { cloudSignIn([this] { cloudSave(); }); return; }
+        if (r.status == 404 && base > 0) { cloudSend(0); return; }   // deleted meanwhile: it becomes a new one
+        if (r.status == 412)
+        {
+            const int theirs = (int) r.body.getProperty("rev", 0);
+            juce::Component::SafePointer<MainComponent> safe(this);
+            juce::AlertWindow::showYesNoCancelBox(juce::MessageBoxIconType::QuestionIcon, "Changed in the cloud",
+                "\"" + name + "\" was saved from somewhere else since you opened it.",
+                "Overwrite it", "Save as a new project", "Cancel", this,
+                juce::ModalCallbackFunction::create([safe, theirs](int result)
+                {
+                    if (safe != nullptr && result == 1)      safe->cloudSend(theirs);
+                    else if (safe != nullptr && result == 2) safe->cloudSend(0);
+                }));
+            return;
+        }
+        if (!r.ok()) { cloudMessage("Not saved to the cloud", r.error()); return; }
+        cloudLink = { r.body.getProperty("id", {}).toString(), (int) r.body.getProperty("rev", 0), Cloud::load(cloudFile()).user };
+        if (currentFile == juce::File())
+            dirty = false;   // with a file on this computer, that one still has to be saved
+        refreshProjectTabs();
+        saveSession(true);
+        cloudMessage("Saved to the cloud", "\"" + name + "\" is stored in your cloud.", false);
+    });
+}
+
+void MainComponent::cloudOpen()
+{
+    if (Cloud::load(cloudFile()).token.isEmpty())
+    {
+        cloudSignIn([this] { cloudOpen(); });
+        return;
+    }
+    cloudRequest("Reading your projects...", "GET", "projects", {}, [this](const Cloud::Reply& r)
+    {
+        if (r.status == 401) { cloudSignIn([this] { cloudOpen(); }); return; }
+        if (!r.ok())         { cloudMessage("Cloud", r.error()); return; }
+        std::vector<CloudList::Row> rows;
+        if (const auto* list = r.body.getProperty("projects", {}).getArray())
+            for (const auto& p : *list)
+            {
+                const auto name = p.getProperty("name", {}).toString();
+                const int rev = (int) p.getProperty("rev", 0);
+                rows.push_back({ p.getProperty("id", {}).toString(), name, rev, rev, name + "    " + when(p.getProperty("modified", {})) });
+            }
+        if (rows.empty())
+        {
+            cloudMessage("Cloud", "There are no projects in your cloud yet.", false);
+            return;
+        }
+
+        auto* content = new CloudList();
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::Component::SafePointer<CloudList> view(content);
+        const auto closeDialog = [view]
+        {
+            if (view != nullptr)
+                if (auto* d = view->findParentComponentOfClass<juce::DialogWindow>())
+                    d->exitModalState(0);
+        };
+        content->onOpen = [safe, closeDialog](CloudList::Row row)
+        {
+            closeDialog();
+            if (safe != nullptr)
+                safe->cloudLoad(row.id, row.rev, row.latest);
+        };
+        content->onBack = [safe, closeDialog]
+        {
+            closeDialog();
+            if (safe != nullptr)
+                safe->cloudOpen();
+        };
+        content->onVersions = [safe, view](CloudList::Row row)
+        {
+            if (safe == nullptr)
+                return;
+            safe->cloudRequest("Reading the versions...", "GET", "projects/" + row.id + "/versions", {}, [view, row](const Cloud::Reply& v)
+            {
+                if (view == nullptr)
+                    return;
+                if (!v.ok()) { cloudMessage("Cloud", v.error()); return; }
+                std::vector<CloudList::Row> versions;
+                if (const auto* list = v.body.getProperty("versions", {}).getArray())
+                    for (const auto& item : *list)
+                    {
+                        const int rev = (int) item.getProperty("rev", 0);
+                        versions.push_back({ row.id, row.name, rev, row.latest,
+                                             row.name + "    version " + juce::String(rev) + "    " + when(item.getProperty("modified", {})) });
+                    }
+                std::sort(versions.begin(), versions.end(), [](const auto& a, const auto& b) { return a.rev > b.rev; });
+                view->show(std::move(versions), true);
+            });
+        };
+        content->onDelete = [safe, closeDialog](CloudList::Row row)
+        {
+            juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon, "Delete from the cloud",
+                "Delete \"" + row.name + "\" and its earlier versions from the cloud? This cannot be undone.", "Delete", "Cancel", nullptr,
+                juce::ModalCallbackFunction::create([safe, closeDialog, row](int result)
+                {
+                    if (result != 1 || safe == nullptr)
+                        return;
+                    safe->cloudRequest("Deleting...", "DELETE", "projects/" + row.id, {}, [safe, closeDialog](const Cloud::Reply& d)
+                    {
+                        closeDialog();
+                        if (!d.ok()) cloudMessage("Cloud", d.error());
+                        else         safe->cloudOpen();
+                    });
+                }));
+        };
+        content->show(std::move(rows), false);
+
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned(content);
+        o.dialogTitle = "Open from the cloud";
+        o.dialogBackgroundColour = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
+        o.componentToCentreAround = this;
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.launchAsync();
+    });
+}
+
+// Opens version `rev` in a new tab. `latest` is what a later save replaces, also when an earlier version was opened.
+void MainComponent::cloudLoad(const juce::String& id, int rev, int latest)
+{
+    const auto path = "projects/" + id + (rev == latest ? juce::String() : "/versions/" + juce::String(rev));
+    cloudRequest("Opening...", "GET", path, {}, [this, id, latest](const Cloud::Reply& r)
+    {
+        if (r.status == 401) { cloudSignIn([this] { cloudOpen(); }); return; }
+        if (!r.ok())         { cloudMessage("Cannot open project", r.error()); return; }
+        const auto data = r.body.getProperty("data", {});
+        Song s;
+        if (!ProjectFile::fromJson(data.isString() ? data.toString() : juce::JSON::toString(data), s))
+        {
+            cloudMessage("Cannot open project", "That is not a valid project file.");
+            return;
+        }
+        addProject(std::move(s), juce::File(), false);
+        projectName = juce::File::createLegalFileName(r.body.getProperty("name", "Untitled").toString()).trim();
+        cloudLink = { id, latest, Cloud::load(cloudFile()).user };
+        refreshProjectTabs();
+        saveSession(true);
+    });
+}

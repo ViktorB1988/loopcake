@@ -11,7 +11,7 @@
  #menubar .title{color:var(--accent);font-weight:bold;margin:0 12px 0 4px}
  #menubar button{background:none;border:0;padding:3px 12px} #menubar button:hover,#menubar button.on{background:var(--control);color:var(--text)}
  .menu{position:fixed;display:flex;flex-direction:column;min-width:240px;padding:4px;background:var(--deep);border:1px solid var(--panelEdge);border-radius:8px;box-shadow:0 8px 24px #0008;z-index:20}
- .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled){background:var(--control)}
+ .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled),.menu button.open{background:var(--control)} .menu.sub{min-width:170px;max-height:calc(100vh - 8px);overflow:auto;z-index:31}
  .menu kbd{font:inherit;color:var(--faint)} .menu hr{width:100%;border:0;border-top:1px solid var(--edge);margin:4px 0}
  #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap;background:var(--rollBg);border-top:1px solid color-mix(in srgb, var(--gridBar) 45%, transparent)}
  #bar .side{flex:1;display:flex;align-items:center;gap:14px;min-width:200px} #bar .side.right{justify-content:flex-end}
@@ -95,6 +95,11 @@
 #learn{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(620px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;flex-direction:column;gap:6px;padding:14px;background:var(--deep);border:1px solid var(--accent);border-radius:10px;z-index:25;box-shadow:0 8px 30px #0008}
 #learn .row{display:flex;gap:8px;align-items:center} #learn .row span{flex:1} #learn .row small{width:150px} #learn .row button{min-width:66px} #learn small{color:var(--dim)}
 .phone #env{left:0!important;right:0;top:auto!important;bottom:0;width:auto;z-index:30}
+#cloud{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;flex-direction:column;gap:8px;padding:14px;background:var(--deep);border:1px solid var(--accent);border-radius:10px;z-index:26;box-shadow:0 8px 30px #0008;user-select:text}
+#cloud>*{flex:0 0 auto} #cloud .head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#cloud form{display:flex;flex-direction:column;gap:8px} #cloud label span{width:80px} #cloud input{flex:1;min-width:0;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
+#cloud .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap} #cloud .row span{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cloud small{color:var(--dim)} #cloud .note:empty{display:none} #cloud .note.err{color:var(--alert)} #cloud p{margin:4px 0}
 .mbar,#pads,#toast{display:none}
 /* ---- phone (app: mobile.mjs) */
 body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -177,6 +182,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 <div id="sound"></div>
 <div id="env" role="dialog" aria-label="Envelope"></div>
 <div id="learn" role="dialog" aria-label="MIDI learn"></div>
+<div id="cloud" role="dialog" aria-label="Cloud storage"></div>
 <div id="kbwrap">
  <button id="keys" title="Play with the computer keyboard">Keys</button><span id="octave"></span><div id="kb"></div>
  <label title="Extra delay correction for recording">Offset <input id="roff" type="number" value="0" step="5"> ms</label>

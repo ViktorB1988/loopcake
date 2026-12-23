@@ -1,3 +1,5 @@
+import { submenu, closeSubmenu } from './popup.mjs';
+
 // The menu bar (as in the desktop app): menus = [[title, [[label, shortcut, action, enabled?, checked?] or null (a line), ...]], ...]
 export function menuBar(bar, menus) {
   let open = null;
@@ -9,7 +11,8 @@ export function menuBar(bar, menus) {
       if (!item) { box.append(document.createElement('hr')); continue; }
       const [label, key, action, enabled, checked] = item, b = document.createElement('button'), k = document.createElement('kbd');
       b.type = 'button'; b.textContent = (checked?.() ? '\u2713 ' : '') + label; k.textContent = key; b.append(k); b.disabled = !!enabled && !enabled();
-      b.onclick = () => { close(); action(); };
+      if (action.sub) { k.textContent = '\u25b8'; if (!b.disabled) submenu(box, b, action.sub, close); }   // { sub: items }: a second level
+      else { b.onclick = () => { close(); action(); }; b.onpointerenter = () => closeSubmenu(box); }
       box.append(b);
     }
     const r = head.getBoundingClientRect(); box.style.left = r.left + 'px'; box.style.top = r.bottom + 2 + 'px';

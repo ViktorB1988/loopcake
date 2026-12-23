@@ -25,6 +25,7 @@
 #include "TimelineComponent.h"
 #include "NoticeBar.h"
 #include "VirtualKeyboardBar.h"
+#include "Cloud.h"
 #include "ClipSoundPanel.h"
 
 // Main view: transport bar (play, record, click, tempo, filter) above the timeline.
@@ -51,6 +52,7 @@ public:
         juce::String name;   // the name of a project that has no file yet (set by renaming it)
         bool dirty = false;
         double position = 0.0;
+        Cloud::Link cloud;
     };
     void storeActiveProject();                    // live project -> its tab
     void loadProjectState(int index);             // a tab -> live project
@@ -223,6 +225,14 @@ private:
     bool doSave(const juce::File& f);
     void saveProject(bool saveAs, std::function<void()> then = {});
     void openProject();
+    // Cloud storage (MainCloud.cpp)
+    void cloudRequest(const juce::String& label, const juce::String& method, const juce::String& path, const juce::var& body, std::function<void(const Cloud::Reply&)> then);
+    void cloudSignIn(std::function<void()> then, const juce::String& error = {});
+    void cloudAccount();
+    void cloudSave();
+    void cloudSend(int base);
+    void cloudOpen();
+    void cloudLoad(const juce::String& id, int rev, int latest);
     void newProject();
     // App settings (remembered between sessions in %APPDATA%\CustomDAW\settings.xml)
     void loadSettings();
@@ -390,6 +400,7 @@ private:
 
     juce::File currentFile;   // empty = untitled
     juce::String projectName; // the name of an untitled project (only after renaming it)
+    Cloud::Link cloudLink;    // where the project is stored in the cloud (empty = nowhere)
     juce::String baseName() const { return currentFile != juce::File() ? currentFile.getFileNameWithoutExtension() : projectName.isNotEmpty() ? projectName : juce::String("Untitled"); }
     void renameProject(int index, const juce::String& newName);
     std::vector<OpenProject> projects = std::vector<OpenProject>(1);

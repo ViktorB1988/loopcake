@@ -77,8 +77,8 @@ export class ContextMenus {
     popupMenu(x, y, [
       ['Change instrument...', () => app.pickInstrument(t, y), { shortcut: 'I' }],
       ['Rename...', () => popupText(x, y, 'Track name', tr.name, (n) => { if (n) change((o) => { o.name = n; }, 'Rename track'); })],
-      ['Colour...', () => popupMenu(x, y, [['Default', () => change((o) => { o.colour = -1; }, 'Colour'), { checked: tr.colour < 0 }],
-        ...SWATCH_NAMES.map((name, k) => [name, () => change((o) => { o.colour = k; }, 'Colour'), { checked: tr.colour === k }])])],
+      ['Colour', { sub: [['Default', () => change((o) => { o.colour = -1; }, 'Colour'), { checked: tr.colour < 0 }],
+        ...SWATCH_NAMES.map((name, k) => [name, () => change((o) => { o.colour = k; }, 'Colour'), { checked: tr.colour === k }])] }],
       ...[12, -12].map((d) => [d > 0 ? 'Transpose octave up' : 'Transpose octave down', () => this.run(M.transposeTrack(this.song, t, d), 'Transpose'),
         { enabled: melodic && notes.every((n) => n.pitch + d >= 0 && n.pitch + d <= 127) }]),
       null,
@@ -86,10 +86,10 @@ export class ContextMenus {
       ['Move track down', () => app.moveTrack(t, t + 1), { enabled: t < this.song.tracks.length - 1 }],
       null,
       ['Add lane', () => change((o) => { o.minLanes = lanes + 1; o.collapsed = false; }, 'Add lane'), { enabled: lanes < M.MAX_LANES }],
-      ['Delete lane...', () => popupMenu(x, y, Array.from({ length: lanes }, (_, l) => {
+      ['Delete lane', { sub: Array.from({ length: lanes }, (_, l) => {
         const n = tr.clips.filter((c) => c.lane === l).length;
         return [`Lane ${l + 1}  (${n ? n + (n === 1 ? ' clip' : ' clips') + ' deleted too' : 'empty'})`, () => this.renumber(M.deleteLane(this.song, t, l), 'Delete lane')];
-      })), { enabled: lanes > 1 }],
+      }) }, { enabled: lanes > 1 }],
       null,
       ['Delete track', () => { if (app.locked()) return; app.arm(-1); this.tl.autoModes.splice(t, 1); this.renumber(M.removeTrack(this.song, t), 'Delete track'); app.arm(Math.min(t, this.song.tracks.length - 1)); }, { enabled: this.song.tracks.length > 1 }],
     ]);

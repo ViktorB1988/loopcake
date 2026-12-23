@@ -182,6 +182,7 @@ void MainComponent::storeActiveProject()
     p.name = projectName;
     p.dirty = dirty;
     p.position = sequencer.getPositionBeats();
+    p.cloud = cloudLink;
 }
 
 void MainComponent::loadProjectState(int index)
@@ -195,6 +196,7 @@ void MainComponent::loadProjectState(int index)
     currentFile = p.file;
     projectName = p.name;
     dirty = p.dirty;
+    cloudLink = p.cloud;
     if (p.position > 0.0)
         sequencer.setPositionBeats(p.position);
     autosaveFile().deleteFile();   // the backup belonged to the project that was on screen before
@@ -230,6 +232,7 @@ void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool f
     applyProject(std::move(s));
     currentFile = f;
     projectName = {};
+    cloudLink = {};
     dirty = isDirty;
     autosaveFile().deleteFile();
     refreshProjectTabs();
@@ -466,6 +469,8 @@ void MainComponent::quitStep(int from)
                 switchProject(k);
             confirmDiscard([this, k]
             {
+                if (currentFile == juce::File() && dirty)   // discarded and only in the cloud: don't bring the changes back from the local copy
+                    cloudLink = projects[(size_t) k].cloud = {};
                 dirty = false;
                 projects[(size_t) k].dirty = false;
                 quitStep(k + 1);
@@ -491,6 +496,15 @@ void MainComponent::saveSession(bool force)
         auto* entry = new juce::DynamicObject();
         entry->setProperty("file", file.getFullPathName());
         entry->setProperty("unsaved", isDirty);
+        entry->setProperty("name", live ? projectName : projects[(size_t) i].name);
+        const auto& link = live ? cloudLink : projects[(size_t) i].cloud;
+        if (link.id.isNotEmpty())
+        {
+            entry->setProperty("cloudId", link.id);
+            entry->setProperty("cloudRev", link.rev);
+            entry->setProperty("cloudUser", link.user);
+            sig += link.id + ":" + juce::String(link.rev) + ":" + (live ? projectName : projects[(size_t) i].name) + ";";
+        }
         list.add(juce::var(entry));
     }
     // The list is rewritten whenever it changes (tabs, files, unsaved marks); the backups of unsaved changes also on `force` (every 30 s).
@@ -502,7 +516,9 @@ void MainComponent::saveSession(bool force)
     {
         const bool live = i == activeProject;
         const bool isDirty = live ? dirty : projects[(size_t) i].dirty;
-        if (!isDirty)
+        const bool cloudOnly = (live ? currentFile : projects[(size_t) i].file) == juce::File()
+                               && (live ? cloudLink : projects[(size_t) i].cloud).id.isNotEmpty();   // no file to come back from
+        if (!isDirty && !cloudOnly)
         {
             projectBackup(i).deleteFile();
             continue;
@@ -538,8 +554,12 @@ void MainComponent::restoreLastSession()
                     p.dirty = true;                 // the unsaved changes come back, still marked as unsaved
                 else if (file.getFullPathName().isNotEmpty() && file.existsAsFile() && ProjectFile::fromJson(file.loadFileAsString(), p.song))
                     p.dirty = false;
+                else if (entry.hasProperty("cloudId") && projectBackup(i).existsAsFile() && ProjectFile::fromJson(projectBackup(i).loadFileAsString(), p.song))
+                    p.dirty = false;                // only in the cloud: the copy kept here
                 else
                     continue;                       // gone and nothing to restore
+                p.name = entry.getProperty("name", "").toString();
+                p.cloud = { entry.getProperty("cloudId", "").toString(), (int) entry.getProperty("cloudRev", 0), entry.getProperty("cloudUser", "").toString() };
                 p.file = file;
                 p.committed = p.song;
                 restored.push_back(std::move(p));

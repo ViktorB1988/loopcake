@@ -23,6 +23,8 @@ import { EnvPanel } from './env-panel.mjs';
 import { StepRecord } from './step-record.mjs';
 import { MidiLearn } from './midi-learn.mjs';
 import { LearnPanel } from './learn-panel.mjs';
+import { CloudApi } from './cloud-api.mjs';
+import { CloudPanel } from './cloud-panel.mjs';
 import { setTheme, THEME_NAMES, SWATCH_NAMES } from './palette.mjs';
 import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
@@ -567,9 +569,6 @@ function toggleChords() {
   $('chordflag').hidden = !chords.on;
   setStatus(chords.on ? 'Chord mode on: one key plays a chord in ' + keyName(chordKey(history.current, app.armed, chordFallback)) + '.' : 'Chord mode off.');
 }
-function chordKeyMenu(x, y) {
-  popupMenu(x, y, ['Chord key for empty tracks', ...Array.from({ length: 24 }, (_, k) => [keyName(k), () => { chordFallback = k; }, { checked: k === chordFallback }])]);
-}
 function midiMenu(x, y) {
   popupMenu(x, y, [
     ...(input.devices.length ? input.devices.map((name) => [name, () => { engine?.panic(); input.toggleDevice(name); }, { checked: !input.off.has(name) }])
@@ -577,7 +576,7 @@ function midiMenu(x, y) {
     null,
     ['Computer keys as piano', () => $('keys').click(), { checked: input.keysOn }],
     ['Chord mode', toggleChords, { checked: chords.on, shortcut: 'H' }],
-    ['Chord key for empty tracks...', () => setTimeout(() => chordKeyMenu(x, y))],
+    ['Chord key for empty tracks', { sub: Array.from({ length: 24 }, (_, k) => [keyName(k), () => { chordFallback = k; }, { checked: k === chordFallback }]) }],
   ]);
 }
 $('midistat').onclick = (e) => midiMenu(e.clientX, e.clientY);
@@ -621,36 +620,58 @@ $('sclose').onclick = closeSteps;
 const armed = () => app.armed >= 0;
 const press = (id) => () => $(id).click();
 const below = () => $('tl').getBoundingClientRect().top + 40;
+// ---- cloud storage
+const cloud = new CloudPanel($('cloud'), new CloudApi(), {
+  current: () => { const tab = projects.current; return { tab, name: tab.name, data: M.serializeProject(tab.history.current), link: tab.cloud }; },
+  saved: (tab, link) => { tab.cloud = link; tab.history.markSaved(); saveSoon(); },
+  open: (project, link) => {
+    if (rec) return false;
+    const song = M.loadProject(project.data);
+    if (!song) return false;
+    openSong(song, project.name, `Opened "${project.name}" from the cloud.`);
+    projects.current.cloud = link; saveSoon();
+    return true;
+  },
+  status: (text, err) => setStatus(text, err),
+});
+// An invite link: ...#invite=<token>. The token leaves the address bar at once.
+function takeInvite() {
+  const token = /^#invite=([\w-]+)$/.exec(location.hash)?.[1];
+  if (!token) return;
+  window.history.replaceState(null, '', location.pathname + location.search);   // (`history` is the song's undo history here)
+  cloud.invite(token);
+}
+window.addEventListener('hashchange', takeInvite);
+takeInvite();
 menuBar($('menubar'), [
-  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('file')], ['Save', '', press('save')], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null, ['Demo song', '', press('demo')]]],
+  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('file')], ['Save', '', press('save')], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null,
+    ['Open from cloud...', '', () => cloud.openList()], ['Save to cloud', '', () => cloud.save()], ['Cloud account...', '', () => cloud.account()], null, ['Demo song', '', press('demo')]]],
   ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo], null,
     ['Cut', 'Ctrl+X', () => app.cut()], ['Copy', 'Ctrl+C', () => app.copy()], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()]]],
   ['Track', [['Add track', '', () => app.addTrack()], ['Change instrument...', '', () => app.pickInstrument(app.armed, below()), armed],
     ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed],
     ['Effects...', 'E', () => app.openSound({ t: app.armed }), armed], ['Envelope...', '', () => app.openEnv({ t: app.armed }, below()), armed],
-    ['Rename...', 'F2', () => renameTrack(app.armed), armed], ['Colour...', '', () => colourMenu(), armed], ['Add lane', 'Ctrl+L', addLane, armed],
+    ['Rename...', 'F2', () => renameTrack(app.armed), armed], ['Colour', '', { sub: () => colourItems() }, armed], ['Add lane', 'Ctrl+L', addLane, armed],
     null, ['Chord mode', 'H', toggleChords, null, () => chords.on]]],
   ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', '', press('rec')], ['Back to the start', '', press('rewind')],
-    ['Metronome', 'M', press('metro')], ['Metronome speed...', '', () => choose(CLICK_STEPS, 'clickStep', (v) => engine?.setClickStep(v))],
+    ['Metronome', 'M', press('metro')], ['Metronome speed', '', choices(CLICK_STEPS, 'clickStep', (v) => engine?.setClickStep(v))],
     ['Count-in before recording', '', () => set('countIn', !settings.countIn), null, () => settings.countIn],
     null, ['Play with computer keys', '', press('keys')], ['MIDI learn...', '', () => { input.startMidi(); learnPanel.open(); }]]],
   ['View', [['Zoom in', '+', press('zin')], ['Zoom out', '-', press('zout')], ['Show the playhead', 'J', showPlayhead], null,
     ['Notes', '', toggleNotes], ['Step sequencer', 'G', toggleSteps], ['Mixer', 'X', toggleMixer], ['Keyboard', '', toggleKeyboard], null,
-    ['Theme...', '', () => choose(THEME_NAMES.map((n, i) => [i, n]), 'theme', (v) => { setTheme(v); repaint(); })],
-    ['Font size...', '', () => choose(FONT_PERCENTS.map((p) => [p, p + ' %']), 'fontPct', (v) => { scaleCanvasFonts(v); document.body.style.fontSize = 14 * v / 100 + 'px'; repaint(); })],
-    ['Track height...', '', () => choose(TRACK_PERCENTS.map((p) => [p, p + ' %']), 'trackPct', applyTrackHeight)]]],
+    ['Theme', '', choices(THEME_NAMES.map((n, i) => [i, n]), 'theme', (v) => { setTheme(v); repaint(); })],
+    ['Font size', '', choices(FONT_PERCENTS.map((p) => [p, p + ' %']), 'fontPct', (v) => { scaleCanvasFonts(v); document.body.style.fontSize = 14 * v / 100 + 'px'; repaint(); })],
+    ['Track height', '', choices(TRACK_PERCENTS.map((p) => [p, p + ' %']), 'trackPct', applyTrackHeight)]]],
 ]);
 function set(key, value) { settings[key] = value; saveSettings(settings); }
-// A list of the values of one setting, below the menu bar.
-function choose(options, key, apply) {
-  const r = $('menubar').getBoundingClientRect();
-  setTimeout(() => popupMenu(r.left + 120, r.bottom + 2, options.map(([v, label]) => [label, () => { set(key, v); apply(v); }, { checked: settings[key] === v }])));
+// The second level of a menu item: the values of one setting, or the track colours. (A declaration: the menu bar is built above.)
+function choices(options, key, apply) {
+  return { sub: () => options.map(([v, label]) => [label, () => { set(key, v); apply(v); }, { checked: settings[key] === v }]) };
 }
-function colourMenu() {
-  const t = app.armed, now = history.current.tracks[t].colour, r = $('menubar').getBoundingClientRect();
+function colourItems() {
+  const t = app.armed, now = history.current.tracks[t].colour;
   const colour = (k) => { if (!rec) app.edit(M.changeTrack(history.current, t, (o) => { o.colour = k; }), 'Colour'); };
-  setTimeout(() => popupMenu(r.left + 120, r.bottom + 2, [['Default', () => colour(-1), { checked: now < 0 }],
-    ...SWATCH_NAMES.map((name, k) => [name, () => colour(k), { checked: now === k }])]));
+  return [['Default', () => colour(-1), { checked: now < 0 }], ...SWATCH_NAMES.map((name, k) => [name, () => colour(k), { checked: now === k }])];
 }
 function applyTrackHeight(pct) {
   const v = timeline.view; v.baseH = Math.round(64 * pct / 100);
@@ -661,7 +682,7 @@ function repaint() { timeline.resize(); if (roll.isOpen) roll.redraw(); steps.re
 applyTrackHeight(settings.trackPct);
 timeline.resize(); buttons(); showPos(); showSong(); renderTabs();
 const mobile = initMobile({
-  app, timeline, roll, steps, input, chords, exportSong, midiMenu, toggleChords, toggleSteps, closeSteps,
+  app, timeline, roll, steps, input, chords, cloud, exportSong, midiMenu, toggleChords, toggleSteps, closeSteps,
   status: (text) => setStatus(text),
   scaleMask: () => scaleMask(chordKey(history.current, app.armed, chordFallback)),
   closePanels: () => { soundPanel.close(); arpPanel.close(); tonePanel.close(); envPanel.close(); learnPanel.close(); },
