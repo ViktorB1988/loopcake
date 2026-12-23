@@ -12,7 +12,7 @@ const v = new View(); v.song = song; v.width = 1000; v.height = 500;
 const at = (t, key) => v.headerRects(t).find((r) => r.key === key), mid = (r) => v.hitHeader(r.x + r.w / 2, r.y + r.h / 2);
 for (const key of ['solo', 'mute', 'collapse', 'instrument', 'arp', 'arpMore', 'env', 'fx', 'tone']) assert.equal(mid(at(1, key)).key, key);
 assert.equal(at(0, 'laneFX').lane, 1); assert.equal(at(1, 'laneFX'), undefined);
-assert.ok(at(0, 'fx').off && !at(0, 'arp').off);
+assert.ok(!at(0, 'fx').off && at(0, 'env').off && !at(0, 'arp').off);
 const vol = v.paramRects(0)[0];
 assert.equal(v.hitParam(vol.x + 1, vol.y + 3).key, 'volume');
 assert.equal(v.paramValue(vol, -50), 0); assert.equal(v.paramValue(vol, 5000), 1);
@@ -51,4 +51,10 @@ v.ppb = 3; assert.equal(v.snap(5.4), 4);
 // marquee
 v.ppb = 40; assert.deepEqual(v.clipsIn({ x0: v.beatToX(3), y0: RULER_H + 10, x1: v.beatToX(5), y1: RULER_H + 20 }), [[0, 0]]);
 assert.equal(v.clipsIn({ x0: 0, y0: 0, x1: 2000, y1: 2000 }).length, 3);
+// collapsed sections are squeezed to a fixed-width block
+{
+  const w = new View(); w.song = newSong(); w.ppb = 35; w.song.sections = [{ name: 'A', start: 4, end: 12, firstTrack: 0, lastTrack: 0, collapsed: true }];
+  assert.equal(w.warp(4), 4); assert.equal(w.warp(12), 6); assert.equal(w.warp(16), 10); assert.equal(w.unwarp(10), 16); assert.equal(w.unwarp(5), 8);
+  assert.equal(w.xToBeat(w.beatToX(20)), 20);
+}
 console.log('ALL GEOMETRY CHECKS PASSED');

@@ -46,3 +46,53 @@ export function addRecordedClip(song, track, notes, { startBeat, endBeat, quanti
   const r = M.changeTrack(song, track, (t) => { t.clips.push(clip); return true; });
   return { song: r.song, track, clip: r.song.tracks[track].clips.length - 1 };
 }
+
+// What the Loop button repeats: the given clips, else the whole song (rounded up to whole bars; an empty song: 4 bars). [lo, hi] or null.
+export function loopRange(song, sel) {
+  const clips = sel.map(([t, i]) => song.tracks[t]?.clips[i]).filter(Boolean);
+  let lo = 0, hi = 0;
+  if (clips.length) { lo = Math.min(...clips.map((c) => c.start)); hi = Math.max(...clips.map((c) => c.start + c.length)); }
+  else {
+    const bar = song.timeSigNum * 4 / song.timeSigDen;
+    const end = Math.max(0, ...song.tracks.flatMap((tr) => tr.clips.map((c) => c.start + c.length)));
+    hi = Math.ceil((end || 4 * bar) / bar - 1e-9) * bar;
+  }
+  return hi > lo + 0.25 ? [lo, hi] : null;
+}
+
+// Loop recording: the notes count on over all passes. Cuts them into one list per pass, folded back into the loop
+// (a note held across the loop end continues at the start of the next pass).
+export function splitIntoPasses(notes, lo, length, passes) {
+  const result = Array.from({ length: passes + 1 }, () => []);
+  for (const n of notes) {
+    const s = n.start, e = n.start + n.length;
+    for (let k = 0; k <= passes; ++k) {
+      const ws = lo + k * length, we = ws + length, from = Math.max(s, ws), to = Math.min(e, we);
+      if ((to - from < 1e-6 && !(s >= ws && s < we)) || from >= we - 1e-9) continue;
+      result[k].push({ ...n, start: from - k * length, length: Math.max(0.0625, to - from) });
+    }
+  }
+  return result;
+}
+
+// Every pass becomes its own take: a clip on its own lane. `notes` in beats counted over all passes; `endBeat` is the
+// position in the loop where recording stopped. Returns { song, track, clip, takes } or null.
+export function addLoopTakes(song, track, notes, { lo, length, passes, endBeat, quantize = 0 }) {
+  if (!notes.length || !(track >= 0 && track < song.tracks.length)) return null;
+  const ns = notes.map((n) => ({ ...n }));
+  if (quantize > 0) for (const n of ns) { n.start = Math.max(0, Math.round(n.start / quantize) * quantize); n.length = Math.max(quantize, Math.round(n.length / quantize) * quantize); }
+  let takes = 0;
+  const r = M.changeTrack(song, track, (tr) => {
+    splitIntoPasses(ns, lo, length, passes).forEach((pass, k) => {
+      if (!pass.length) return;
+      const clip = M.newClip(lo, 1);
+      clip.notes = pass.map((n) => M.newNote(n.start - lo, n.length, n.pitch, f32(n.velocity)));
+      clip.length = k < passes ? length   // the pass that was running at the stop: only as long as it was played
+        : Math.min(length, Math.max(1, ...clip.notes.map((n) => n.start + n.length), endBeat - lo));
+      clip.lane = tr.clips.length ? M.newTakeLane(tr) : 0;
+      tr.clips.push(clip); ++takes;
+    });
+    return takes > 0;
+  });
+  return r && takes ? { song: r.song, track, clip: r.song.tracks[track].clips.length - 1, takes } : null;
+}

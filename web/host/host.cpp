@@ -62,6 +62,8 @@ extern "C"
     void host_set_armed(int track)      { core->setArmedTrack(track); }
     void host_set_solo_track(int track) { core->setSoloTrack(track); }
     void host_panic()                   { core->requestRelease(); }
+    void host_set_loop(int on, double start, double end) { core->setLoop(on != 0, start, end); }
+    int host_loop_passes()              { return core->getLoopPasses(); }   // wraps since recording began
 
     // Clips that play alone: clear, add (track, clip) pairs, then commit.
     void host_solo_clear()              { soloClips.clear(); }

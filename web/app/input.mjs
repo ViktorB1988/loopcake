@@ -9,6 +9,8 @@ export class Input {
     this.octave = 4; this.keysOn = false; this.down = new Map();   // computer key -> pitch
     this.shown = new Set(); this.count = 0;   // note-ons seen from any source (for diagnosing)
     this.midiText = 'MIDI: not started';
+    this.devices = []; this.rehook = null; this.off = new Set();   // device names switched off (remembered in this browser)
+    try { this.off = new Set(JSON.parse(localStorage.getItem('loopcake.midiOff') ?? '[]')); } catch { /* storage blocked */ }
     this.buildKeyboard(); this.attachKeys();
   }
   setStatus(t) { this.midiText = t; if (this.statusEl) this.statusEl.textContent = t; }
@@ -19,11 +21,21 @@ export class Input {
       const acc = await navigator.requestMIDIAccess();
       const hook = () => {
         const names = [];
-        acc.inputs.forEach((inp) => { names.push(inp.name); inp.onmidimessage = (m) => this.fromDevice(m); });
-        this.setStatus(names.length ? 'MIDI: ' + names.join(', ') : 'MIDI: no device found');
+        this.devices = [];
+        acc.inputs.forEach((inp) => {
+          const on = !this.off.has(inp.name);
+          this.devices.push(inp.name); if (on) names.push(inp.name);
+          inp.onmidimessage = on ? (m) => this.fromDevice(m) : null;
+        });
+        this.setStatus(names.length ? 'MIDI: ' + names.join(', ') : this.devices.length ? 'MIDI: all controllers switched off' : 'MIDI: no device found');
       };
-      hook(); acc.onstatechange = hook;
+      hook(); acc.onstatechange = hook; this.rehook = hook;
     } catch (e) { this.setStatus('MIDI: ' + (e.message || 'access denied')); }
+  }
+  toggleDevice(name) {
+    this.off.has(name) ? this.off.delete(name) : this.off.add(name);
+    try { localStorage.setItem('loopcake.midiOff', JSON.stringify([...this.off])); } catch { /* storage blocked */ }
+    this.rehook?.();
   }
   fromDevice(m) {
     const [s, a = 0, b = 0] = m.data, c = s & 0xf0;

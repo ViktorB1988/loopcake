@@ -34,3 +34,20 @@ assert.equal(r.song.tracks[0].clips[1].start, 3);
 assert.equal(addRecordedClip(song, 0, [], { startBeat: 0, endBeat: 4 }), null);
 assert.equal(noteForKey('a', 4), 60); assert.equal(noteForKey('K', 4), 72); assert.equal(noteForKey('q', 4), -1); assert.equal(noteForKey('a', 9), 120);
 console.log('ALL RECORD CHECKS PASSED');
+
+// loop range and loop takes
+{
+  const { loopRange, splitIntoPasses, addLoopTakes } = await import('./app/record.mjs');
+  const M = await import('./model.mjs');
+  const check = (ok, what) => { if (!ok) { console.error('FAIL', what); process.exit(1); } };
+  const song = M.newSong();
+  check(loopRange(song, []).join() === '0,16', 'empty song: 4 bars');
+  song.tracks[0].clips.push(M.newClip(4, 3));
+  check(loopRange(song, []).join() === '0,8' && loopRange(song, [[0, 0]]).join() === '4,7', 'song / clip range');
+  const passes = splitIntoPasses([{ start: 7, length: 2, pitch: 60, velocity: 1 }], 4, 4, 1);
+  check(passes[0][0].start === 7 && passes[0][0].length === 1 && passes[1][0].start === 4 && passes[1][0].length === 1, 'note across the loop end');
+  const res = addLoopTakes(song, 0, [{ start: 4, length: 1, pitch: 60, velocity: 1 }, { start: 9, length: 1, pitch: 62, velocity: 1 }], { lo: 4, length: 4, passes: 1, endBeat: 6 });
+  const [, a, b] = res.song.tracks[0].clips;
+  check(res.takes === 2 && a.lane !== b.lane && a.length === 4 && b.length === 2 && b.notes[0].start === 1, 'one take per pass');
+  console.log('loop takes ok');
+}

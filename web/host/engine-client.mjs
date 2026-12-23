@@ -9,6 +9,7 @@
 //   { type: 'solo', clips: [[track, clip], ...] }
 //   { type: 'midi', at, status, d1, d2 }   (at = audio-clock seconds)
 //   { type: 'panic' }
+//   { type: 'loop', on, start, end }                          { type: 'passes', passes }   (answer to recording: false)
 
 export class EngineClient {
   static async create(ctx, { wasmUrl, workletUrl }) {
@@ -30,6 +31,7 @@ export class EngineClient {
   #onReady; #pending = new Map(); #nextId = 1;
   onStatus = null; onRecorded = null; onError = null;
   beats = 0;
+  loopPasses = 0;                                             // of the recording that was stopped last
 
   constructor(ctx, node) {
     this.ctx = ctx; this.node = node;
@@ -37,6 +39,7 @@ export class EngineClient {
       const m = ev.data;
       if (m.type === 'ready') this.#onReady?.();
       else if (m.type === 'status') { this.beats = m.beats; this.onStatus?.(m); }
+      else if (m.type === 'passes') this.loopPasses = m.passes;
       else if (m.type === 'recorded') this.onRecorded?.(m.events);
       else if (m.type === 'snapshotLoaded') { this.#pending.get(m.id)?.(m.tracks); this.#pending.delete(m.id); }
     };
@@ -62,6 +65,7 @@ export class EngineClient {
   setMidiLatency(seconds) { this.#send({ type: 'set', midiLatency: seconds }); }
   setPosition(beats) { this.#send({ type: 'position', beats }); }
   panic() { this.#send({ type: 'panic' }); }
+  setLoop(on, start = 0, end = 0) { this.#send({ type: 'loop', on: !!on, start, end }); }
 
   // Recording with a count-in: `countIn` clicks, then the take starts at `startBeat`.
   startRecording(startBeat = 0, countIn = 3) {

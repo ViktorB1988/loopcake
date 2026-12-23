@@ -35,6 +35,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
       }
       case 'set':
         if ('playing' in m) e.host_set_playing(m.playing ? 1 : 0);
+        if ('recording' in m && !m.recording) this.port.postMessage({ type: 'passes', passes: e.host_loop_passes?.() ?? 0 });   // (before it is reset)
         if ('recording' in m) e.host_set_recording(m.recording ? 1 : 0);
         if ('metronome' in m) e.host_set_metronome(m.metronome ? 1 : 0);
         if ('clickStep' in m) e.host_set_click_step(m.clickStep);
@@ -50,6 +51,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
         for (const [t, c] of m.clips) e.host_solo_add(t, c);
         e.host_solo_commit();
         break;
+      case 'loop': e.host_set_loop?.(m.on ? 1 : 0, m.start, m.end); break;
       case 'midi': e.host_midi(m.at, m.status, m.d1, m.d2); break;
       case 'panic': e.host_panic(); break;
     }

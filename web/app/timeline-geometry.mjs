@@ -17,11 +17,38 @@ export class View {
   get barBeats() { return this.song.timeSigNum * 4 / this.song.timeSigDen; }
 
   // ---- time <-> x
-  beatToX(b) { return this.headerW + (b - this.viewStart) * this.ppb; }
-  xToBeat(x) { return this.viewStart + (x - this.headerW) / this.ppb; }
+  // Collapsed sections are squeezed to a block of fixed width: time is "warped" there, and viewStart is in warped beats.
+  squeezed() {
+    const out = [];
+    for (const s of (this.song.sections ?? []).filter((s) => s.collapsed).map((s) => ({ s: s.start, e: s.end })).sort((a, b) => a.s - b.s))
+      if (out.length && s.s <= out[out.length - 1].e) out[out.length - 1].e = Math.max(out[out.length - 1].e, s.e); else out.push(s);
+    return out;
+  }
+  blockBeats() { return Math.max(0.5, 70 / this.ppb); }
+  warp(b) {
+    let out = b; const lc = this.blockBeats();
+    for (const r of this.squeezed()) {
+      const len = r.e - r.s;
+      if (b >= r.e) out -= len - lc;
+      else { if (b > r.s) out -= (b - r.s) * (1 - lc / len); break; }
+    }
+    return out;
+  }
+  unwarp(w) {
+    let removed = 0; const lc = this.blockBeats();
+    for (const r of this.squeezed()) {
+      const ws = r.s - removed;
+      if (w < ws) break;
+      if (w <= ws + lc) return r.s + (w - ws) / lc * (r.e - r.s);
+      removed += r.e - r.s - lc;
+    }
+    return w + removed;
+  }
+  beatToX(b) { return this.headerW + (this.warp(b) - this.viewStart) * this.ppb; }
+  xToBeat(x) { return this.unwarp(this.viewStart + (x - this.headerW) / this.ppb); }
   visibleBeats() { return (this.width - this.headerW - SCROLL_W) / this.ppb; }
   zoomAt(factor, x) {   // keeps the beat under x where it is
-    const anchor = this.xToBeat(x);
+    const anchor = this.viewStart + (x - this.headerW) / this.ppb;
     this.ppb = Math.min(400, Math.max(1.5, this.ppb * factor));
     this.viewStart = Math.max(0, anchor - (x - this.headerW) / this.ppb);
   }
@@ -58,6 +85,33 @@ export class View {
     return Math.max(0, Math.min(this.laneCount(t) - 1, Math.floor((y - this.trackTop(t)) / this.laneH(t))));
   }
 
+  // ---- sections and markers
+  // Hidden inside a collapsed section (one block is shown instead).
+  inCollapsedSection(t, c) {
+    return (this.song.sections ?? []).some((s) => s.collapsed && t >= s.firstTrack && t <= s.lastTrack && c.start < s.end - 1e-9 && c.start + c.length > s.start + 1e-9);
+  }
+  sectionRect(s) {
+    const n = this.song.tracks.length, t0 = Math.max(0, Math.min(n - 1, s.firstTrack)), t1 = Math.max(0, Math.min(n - 1, s.lastTrack));
+    const x = this.beatToX(s.start), y = this.trackTop(t0);
+    return { x, y, w: this.beatToX(s.end) - x, h: this.trackTop(t1) + this.blockH(t1) - y - 2 };
+  }
+  sectionLabelRect(s) { const r = this.sectionRect(s); return { x: r.x + 3, y: r.y + r.h - 19, w: 22 + 7 * s.name.length, h: 16 }; }
+  // { k, toggle } for the section whose name tab (or collapsed block) is at the point, else null.
+  hitSection(x, y) {
+    if (x < this.headerW || y < RULER_H) return null;
+    const inside = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    for (let k = (this.song.sections ?? []).length; --k >= 0;) {
+      const s = this.song.sections[k], tab = this.sectionLabelRect(s);
+      if (inside(tab)) return { k, toggle: x < tab.x + 14 };
+      if (s.collapsed && inside(this.sectionRect(s))) return { k, toggle: false };
+    }
+    return null;
+  }
+  hitMarker(x, y) {   // the flag of a marker in the ruler: its index, or -1
+    if (y >= RULER_H || x < this.headerW) return -1;
+    return (this.song.markers ?? []).findIndex((m) => { const mx = this.beatToX(m.beat); return x >= mx - 2 && x <= mx + 12 + 7 * m.name.length && y < 16; });
+  }
+
   // ---- clips
   clipRect(t, i) {
     const c = this.song.tracks[t].clips[i];
@@ -76,12 +130,12 @@ export class View {
     add('auto', w - 70, top + 3, 18, 16, { off: true });
     add('instrument', 10, top + 21, w - 138, 14);
     add('arp', w - 122, top + 21, 24, 14); add('arpMore', w - 97, top + 21, 11, 14);
-    add('env', w - 84, top + 21, 36, 14, { off: true }); add('fx', w - 44, top + 21, 36, 14, { off: true });
+    add('env', w - 84, top + 21, 36, 14, { off: true }); add('fx', w - 44, top + 21, 36, 14);
     if (this.laneH(t) >= 60) add('tone', 10, top + 40, 96, 14);
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
-      add('laneSolo', w - 50, y + 3, 18, 16, { lane: l, off: true }); add('laneMute', w - 30, y + 3, 22, 16, { lane: l, off: true });
-      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + 22, 30, 14, { lane: l, off: true }));
+      add('laneSolo', w - 50, y + 3, 18, 16, { lane: l }); add('laneMute', w - 30, y + 3, 22, 16, { lane: l });
+      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + 22, 30, 14, { lane: l, off: label === 'ENV' }));
     }
     return out;
   }
@@ -111,6 +165,7 @@ export class View {
     const clips = this.song.tracks[t].clips;
     for (let i = clips.length; --i >= 0;) {
       if (!this.isCollapsed(t) && clips[i].lane !== lane) continue;
+      if (this.inCollapsedSection(t, clips[i])) continue;
       const r = this.clipRect(t, i);
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return { t, i };
     }
@@ -126,6 +181,7 @@ export class View {
   clipsIn(rect) {   // clips touching a rectangle { x0, y0, x1, y1 }: [[t, i], ...]
     const out = [];
     this.song.tracks.forEach((tr, t) => tr.clips.forEach((c, i) => {
+      if (this.inCollapsedSection(t, c)) return;
       const r = this.clipRect(t, i);
       if (r.x < rect.x1 && r.x + r.w > rect.x0 && r.y < rect.y1 && r.y + r.h > rect.y0) out.push([t, i]);
     }));

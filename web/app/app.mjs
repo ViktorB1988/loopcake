@@ -10,20 +10,38 @@ import { Picker } from './picker.mjs';
 import { ArpPanel } from './arp-panel.mjs';
 import { TonePanel } from './tone-panel.mjs';
 import { menuBar } from './menu.mjs';
-import { notesFromEvents, addRecordedClip } from './record.mjs';
+import { Projects } from './projects.mjs';
+import { Chords, chordKey, scaleMask, keyName } from './chords.mjs';
+import { midiFile, songEndBeat } from './export.mjs';
+import { SoundPanel } from './sound-panel.mjs';
+import { copyClips, pasteCopied } from './clipboard.mjs';
+import { popupMenu, popupText, closePopup } from './popup.mjs';
+import { notesFromEvents, addRecordedClip, addLoopTakes, loopRange } from './record.mjs';
 
 const $ = (id) => document.getElementById(id);
 let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0, ready = false;
 
-const history = new M.History(M.parseProject(demoProject()));
+// The open songs (tabs), restored from the last visit. `history` is always the one of the active tab.
+const STORE = 'loopcake.tabs';
+const stored = () => { try { return localStorage.getItem(STORE); } catch { return null; } };
+const projects = Projects.restore(stored()) ?? new Projects(M.parseProject(demoProject()), 'Demo song');
+let history = projects.current.history, saveTimer = 0;
+let lastSaved = null;   // what this window wrote last: an idle second window must not overwrite the other one's work
+function saveNow() {
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (timeline) { const v = timeline.view; projects.current.view = { ppb: v.ppb, viewStart: v.viewStart, scrollY: v.scrollY }; }
+  try { const text = projects.serialize(); if (text !== lastSaved) { localStorage.setItem(STORE, text); lastSaved = text; } }
+  catch { setStatus('Autosave failed (the browser storage is full or blocked): use File > Save.', true); }
+}
+function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); }
 const app = {
-  history, armed: 0, solo: -1,
+  get history() { return history; }, armed: 0, solo: -1,
   position: () => (ready ? engine.beats : lastBeats),
-  commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); afterEdit(); },
+  commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); soundPanel.close(); afterEdit(); },
   openRoll(t, i) { closeSteps(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
-  seek(beat) { lastBeats = beat; engine?.setPosition(beat); timeline.redraw(); steps.tick(); },
+  seek(beat) { lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
   // for the step sequencer
   isPlaying: () => playing,
   locked: () => !!rec,
@@ -37,6 +55,34 @@ const app = {
   addTrack() { if (rec) return; const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); },
   selectionChanged() { steps.follow(); },
+  // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
+  renumbering() { this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
+  // ---- clipboard (outlives tab changes)
+  clipboard: null,
+  canPaste() { return !!this.clipboard; },
+  copy() { const g = copyClips(history.current, timeline.sel); if (g) { this.clipboard = g; setStatus(g.length === 1 ? 'Clip copied' : g.length + ' clips copied'); } return !!g; },
+  cut() { if (rec || !this.copy()) return false; return timeline.key({ key: 'delete' }); },
+  paste(at = null) {
+    if (rec) return false;
+    const r = pasteCopied(history.current, this.clipboard, at);
+    if (r) { this.commit(r.song, 'Paste', true); timeline.setSelection(r.placed); timeline.reveal(...r.placed[0]); this.selectionChanged(); }
+    return !!r;
+  },
+  // ---- effects and lane / clip sound
+  openSound(at) { if (rec) return; arpPanel.close(); tonePanel.close(); soundPanel.open(at); },
+  soundEdit(song, mergeKey) { history.commit(song, mergeKey); afterEdit(); },
+  // ---- tracks and lanes
+  moveTrack(from, to) {
+    if (rec) return;
+    const r = M.moveTrack(history.current, from, to);
+    if (!r) return;
+    const armed = this.armed;
+    this.armed = -1; this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = [];
+    this.commit(r.song, 'Move track');
+    this.arm(armed === from ? to : armed >= 0 ? armed + (armed > from && armed <= to ? -1 : armed >= to && armed < from ? 1 : 0) : to);
+  },
+  soloLanes: new Set(),   // "track:lane"
+  toggleLaneSolo(t, l) { const k = t + ':' + l; if (!this.soloLanes.delete(k)) this.soloLanes.add(k); applyLaneSolo(); timeline.redraw(); },
   // A slider of a track header: one drag (same `drag` number) is one undo step.
   setParam(t, key, value, drag) {
     if (rec) return;
@@ -72,12 +118,15 @@ const app = {
     });
   },
 };
-const timeline = new Timeline($('tl'), app);
+var timeline = new Timeline($('tl'), app);   // (var: saveNow may look before it exists)
 const roll = new Roll($('roll'), app);
 const steps = new Steps({ wrap: $('stepwrap'), canvas: $('steps'), title: $('steptitle'), hint: $('stephint'), grid: $('sgrid'),
   quantize: $('squant'), clear: $('sclear'), less: $('sless'), more: $('smore') }, app);
-const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => engine?.midi(st, a, b, ts) });
+const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => chords.midi(st, a, b, ts) });
+let chordFallback = 0;   // the key for chords while the armed track has no notes
+const chords = new Chords((st, a, b, ts) => engine?.midi(st, a, b, ts), () => scaleMask(chordKey(history.current, app.armed, chordFallback)));
 const picker = new Picker($('picker'));
+const soundPanel = new SoundPanel($('sound'), app);
 const arpPanel = new ArpPanel($('arp'));
 const tonePanel = new TonePanel($('tone'));
 const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
@@ -85,24 +134,90 @@ window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, 
 
 function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
 function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
+// Soloed lanes are played by handing the engine the clips that may sound.
+function applyLaneSolo() {
+  if (!engine) return;
+  const clips = [];
+  history.current.tracks.forEach((tr, t) => tr.clips.forEach((c, i) => { if (app.soloLanes.has(t + ':' + c.lane)) clips.push([t, i]); }));
+  engine.setSoloClips(app.soloLanes.size && !clips.length ? [[0, -1]] : clips);   // (only empty lanes soloed: silence)
+}
+// A soloed track or lane that is gone has no button left to switch it off.
+function pruneSolo() {
+  const tracks = history.current.tracks;
+  for (const k of app.soloLanes) { const [t, l] = k.split(':').map(Number); if (!tracks[t] || l >= M.laneCountOf(tracks[t])) app.soloLanes.delete(k); }
+  if (app.solo >= tracks.length) { app.solo = -1; engine?.setSoloTrack(-1); }
+}
 async function sync(song = history.current) {      // hand the song to the engine (playback position survives)
   if (!engine) return;
   const seq = ++loadSeq, at = ready ? engine.beats : null;
   const n = await engine.loadSong(writeSnapshot(song));
   if (n < 0 && seq === loadSeq) setStatus('The engine rejected the song', true);
   else if (playing === false) engine.setPosition(at ?? lastBeats);   // (a new engine knows no position yet; the playhead may move while it loads)
+  applyLaneSolo();
 }
+// The Loop button repeats the highlighted clips, else the whole song. A running loop keeps its clips when the highlight changes.
+let loopOn = false, loopSel = [], loopSent = '';
+function updateLoop() {
+  if (!engine) return;
+  let range = null;
+  if (rec?.loop) range = rec.loop;   // fixed while recording
+  else if (loopOn) {
+    if (!(playing && loopSent.startsWith('true'))) loopSel = timeline.sel.map((s) => [...s]);
+    range = loopRange(history.current, loopSel);
+  }
+  const key = range ? `true ${range[0]} ${range[1]}` : 'false';
+  if (key === loopSent) return;
+  loopSent = key; engine.setLoop(!!range, ...(range ?? []));
+  if (range && playing && !rec && engine.beats >= range[1]) engine.setPosition(range[0]);   // the loop changed under the play bar
+}
+$('loop').onclick = () => { if (rec) return; loopOn = !loopOn; loopSent = ''; $('loop').classList.toggle('on', loopOn); updateLoop(); $('loop').blur(); };
 function showSong() {
   if (document.activeElement !== $('bpm')) $('bpm').value = Math.round(history.current.bpm * 100) / 100;
   $('master').value = history.current.master;
   $('timesig').textContent = `${history.current.timeSigNum}/${history.current.timeSigDen}`;
 }
-function afterEdit() { timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); buttons(); showSong(); sync(); }
-function replaceSong(song, label, name = label) {
-  roll.close(); closeSteps(); app.solo = -1; engine?.setSoloTrack(-1); $('songname').textContent = name;
-  history.reset(song); timeline.sel = []; app.armed = Math.min(app.armed, song.tracks.length - 1);
-  timeline.view.viewStart = 0; timeline.view.scrollY = 0; lastBeats = 0;
-  afterEdit(); setStatus(label);
+function afterEdit() { closePopup(); pruneSolo(); timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); soundPanel.refresh(); buttons(); showSong(); updateLoop(); sync(); saveSoon(); }
+// ---- project tabs
+function showTab(label) {
+  history = projects.current.history;
+  const v = projects.current.view;
+  roll.close(); closeSteps(); soundPanel.close(); app.solo = -1; engine?.setSoloTrack(-1);
+  timeline.sel = []; app.soloLanes.clear(); app.armed = Math.max(0, Math.min(app.armed, history.current.tracks.length - 1)); engine?.setArmed(app.armed);
+  Object.assign(timeline.view, { ppb: v?.ppb ?? 40, viewStart: v?.viewStart ?? 0, scrollY: v?.scrollY ?? 0 });
+  lastBeats = 0; if (engine) { engine.beats = 0; engine.setPosition(0); }
+  renderTabs(); afterEdit(); if (label) setStatus(label);
+}
+// Every change of tab goes through here: the view of the tab being left is kept and recording blocks the change.
+function switchTab(change, label) {
+  if (rec) return setStatus('Stop the recording first.', true);
+  stopTransport(); saveNow();
+  if (change() !== false) showTab(label);
+}
+const openSong = (song, name, label) => switchTab(() => { projects.add(song, name); }, label);
+let closing = null, dragTab = -1;
+function renderTabs() {
+  const strip = $('songtabs'); strip.textContent = '';
+  projects.tabs.forEach((tab, i) => {
+    const el = document.createElement('span'); el.className = 'tab' + (i === projects.active ? ' on' : ''); el.draggable = true;
+    const name = document.createElement('span'); name.textContent = tab.name; name.className = 'name';
+    const x = document.createElement('button'); x.type = 'button';
+    x.textContent = closing === tab ? 'Close?' : '\u00d7'; x.title = closing === tab ? 'Click again to close: the song is removed from this browser' : 'Close';
+    x.onclick = (e) => {
+      e.stopPropagation();
+      if (e.detail > 1) return;
+      if (closing !== tab) { closing = tab; renderTabs(); setTimeout(() => { if (closing === tab) { closing = null; renderTabs(); } }, 4000); return; }
+      closing = null; switchTab(() => projects.close(i), 'Project closed');
+    };
+    el.onclick = () => { if (i !== projects.active) switchTab(() => projects.select(i)); };
+    el.ondblclick = (e) => popupText(e.clientX, e.clientY, 'Project name', tab.name, (n) => { if (projects.rename(i, n)) { renderTabs(); saveSoon(); } });
+    el.ondragstart = () => { dragTab = i; };
+    el.ondragover = (e) => e.preventDefault();
+    el.ondrop = (e) => { e.preventDefault(); if (projects.move(dragTab, i)) { renderTabs(); saveSoon(); } };
+    el.append(name, x); strip.append(el);
+  });
+  const add = document.createElement('button'); add.type = 'button'; add.className = 'add'; add.textContent = '+'; add.title = 'New song';
+  add.onclick = () => openSong(M.newSong(), 'Untitled', 'New song');
+  strip.append(add);
 }
 
 // ---- transport
@@ -124,10 +239,11 @@ async function boot() {
   engine.onError = (e) => setStatus(e.message, true);
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
-  engine.onStatus = () => { if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); steps.tick(); showPos(); };
+  engine.onStatus = () => { updateLoop(); if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); steps.tick(); showPos(); };
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   engine.setMetronome($('metro').classList.contains('on'));
   input.startMidi();
+  updateLoop();
   await sync(); setStatus('Audio engine running.');
   return true;
 }
@@ -151,27 +267,34 @@ function stopTransport() {
 function togglePlay() {
   if (!ready) return whenReady(togglePlay);
   if (playing) return stopTransport();
-  playing = true; engine.setPlaying(true); $('play').textContent = '\u25a0'; $('play').classList.add('on');
+  updateLoop(); playing = true; engine.setPlaying(true); $('play').textContent = '\u25a0'; $('play').classList.add('on');
 }
 function startRecording() {
   if (!ready) return whenReady(startRecording);
   if (playing) return;
   if (app.armed < 0) return setStatus('Arm a track first (click its header).', true);
-  const startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
-  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count };
-  roll.close();
-  engine.startRecording(startBeat, 3);
+  let startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
+  const loop = loopOn ? loopRange(history.current, timeline.sel) : null;
+  if (loop && (startBeat < loop[0] - 1e-9 || startBeat >= loop[1] - 1e-9)) startBeat = loop[0];   // recording starts inside the loop
+  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count, loop };
+  roll.close(); updateLoop();
+  engine.startRecording(startBeat, loop ? 0 : 3);   // no count-in when recording over a loop
   playing = true; $('play').textContent = '\u25a0'; $('play').classList.add('on'); $('rec').classList.add('on');
-  setStatus('Recording on track ' + (rec.track + 1) + ' after a 3-beat count-in. Stop to keep the take.');
+  setStatus('Recording on track ' + (rec.track + 1) + (loop ? ' over the loop: every pass becomes its own take.' : ' after a 3-beat count-in. Stop to keep the take.'));
 }
 function finishRecording() {
-  const r = rec, endBeat = Math.max(r.startBeat, engine.beats);
+  const r = rec, endBeat = r.loop ? engine.beats : Math.max(r.startBeat, engine.beats);
+  r.loopEnd = endBeat;
   setTimeout(() => {            // the engine hands over the last block's events a moment after stopping
     if (rec === r) rec = null;
     const latency = Number.isFinite(engine.outputLatency) ? engine.outputLatency : (ctx.outputLatency > 0 ? ctx.outputLatency : ctx.baseLatency || 0);   // (a stale cached engine-client has no outputLatency)
     const offset = latency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
-    const notes = notesFromEvents(r.events, { bpm: r.bpm, sampleRate: ctx.sampleRate, offsetSeconds: offset, startBeat: r.startBeat, endBeat });
-    const res = addRecordedClip(history.current, r.track, notes, { startBeat: r.startBeat, endBeat, quantize: +$('rq').value });
+    // With a loop the events count on over all passes, so does the end.
+    const length = r.loop ? r.loop[1] - r.loop[0] : 0, passes = r.loop ? engine.loopPasses : 0, end = endBeat + passes * length;
+    const notes = notesFromEvents(r.events, { bpm: r.bpm, sampleRate: ctx.sampleRate, offsetSeconds: offset, startBeat: r.startBeat, endBeat: end });
+    const res = r.loop
+      ? addLoopTakes(history.current, r.track, notes, { lo: r.loop[0], length, passes, endBeat: r.loopEnd, quantize: +$('rq').value })
+      : addRecordedClip(history.current, r.track, notes, { startBeat: r.startBeat, endBeat, quantize: +$('rq').value });
     if (!res) {
       const seen = input.count - r.inputs;
       return setStatus(seen === 0 ? 'Nothing was played: no key or MIDI note reached the app. ' + input.midiText + '. Press Keys to use the computer keyboard.'
@@ -179,7 +302,7 @@ function finishRecording() {
     }
     app.commit(res.song, 'Record');
     timeline.setSelection([[res.track, res.clip]]); timeline.reveal(res.track, res.clip); steps.follow();
-    setStatus(`Recorded ${notes.length} notes (compensated ${(offset * 1000).toFixed(0)} ms of latency).`);
+    setStatus(`Recorded ${notes.length} notes${res.takes > 1 ? ` in ${res.takes} takes` : ''} (compensated ${(offset * 1000).toFixed(0)} ms of latency).`);
   }, 200);
 }
 $('rec').onclick = () => (playing ? stopTransport() : startRecording());
@@ -191,32 +314,72 @@ $('play').onclick = togglePlay;
 $('rewind').onclick = () => app.seek(0);
 // The step sequencer keeps showing its clip over undo / redo (as in the desktop app): the highlight stays where the clip still exists.
 const keptSelection = () => (steps.isOpen ? timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]) : []);
-$('undo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.undo()) { timeline.sel = keptSelection(); afterEdit(); } };
-$('redo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.redo()) { timeline.sel = keptSelection(); afterEdit(); } };
+// Over undo / redo the sound panel stays only while its number still means the same track (a clip's number may not).
+function travel(step) {
+  arpPanel.close(); tonePanel.close();
+  const before = history.current;
+  if (!history[step]()) return;
+  const at = soundPanel.at, was = at && before.tracks[at.t], now = at && history.current.tracks[at.t];
+  if (at && (at.clip !== undefined || before.tracks.length !== history.current.tracks.length || was?.name !== now?.name || was?.instrument !== now?.instrument)) soundPanel.close();
+  timeline.sel = keptSelection(); afterEdit();
+}
+$('undo').onclick = () => travel('undo');
+$('redo').onclick = () => travel('redo');
 $('zin').onclick = () => { timeline.view.zoomAt(1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('zout').onclick = () => { timeline.view.zoomAt(1 / 1.4, timeline.view.headerW + 200); timeline.redraw(); };
-$('demo').onclick = () => replaceSong(M.parseProject(demoProject()), 'Demo song');
+$('demo').onclick = () => openSong(M.parseProject(demoProject()), 'Demo song', 'Demo song');
 $('file').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const song = M.loadProject(await f.text());
-  song ? replaceSong(song, 'Opened ' + f.name, f.name.replace(/\.(dawproj|json)$/i, '')) : setStatus(f.name + ' is not a Loopcake project', true);
+  song ? openSong(song, f.name.replace(/\.(dawproj|json)$/i, ''), 'Opened ' + f.name) : setStatus(f.name + ' is not a Loopcake project', true);
 };
 $('save').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([M.serializeProject(history.current)], { type: 'application/json' }));
-  a.download = 'song.dawproj'; a.click(); URL.revokeObjectURL(a.href); history.markSaved();
+  a.download = (projects.current.name.replace(/[\\/:*?"<>|]+/g, '_') || 'song') + '.dawproj'; a.click(); URL.revokeObjectURL(a.href); history.markSaved();
 };
+// ---- export
+function download(data, ext, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type }));
+  a.download = (projects.current.name.replace(/[\\/:*?"<>|]+/g, '_') || 'song') + ext; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+let exporting = null;
+function exportSong(kind) {
+  if (rec) return setStatus('Stop the recording first.', true);
+  const song = history.current, name = projects.current.name;
+  if (songEndBeat(song) <= 0) return setStatus('There is nothing to export yet. Record or draw some notes first.', true);
+  if (kind === 'mid') { download(midiFile(song), '.mid', 'audio/midi'); return setStatus('Exported ' + name + '.mid'); }
+  if (exporting) return setStatus('An export is already running.', true);
+  setStatus('Exporting WAV...');
+  const worker = exporting = new Worker(new URL('./export-worker.mjs', import.meta.url), { type: 'module' });
+  const done = (text, err) => { worker.terminate(); exporting = null; setStatus(text, err); };
+  worker.onmessage = ({ data }) => {
+    if (data.progress !== undefined) return setStatus(`Exporting WAV... ${Math.round(data.progress * 100)}%`);
+    if (data.error) return done('WAV export failed: ' + data.error, true);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([data.wav], { type: 'audio/wav' }));
+    a.download = (name.replace(/[\\/:*?"<>|]+/g, '_') || 'song') + '.wav'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    done('Exported ' + name + '.wav');
+  };
+  worker.onerror = (e) => done('WAV export failed: ' + (e.message || 'the worker did not start'), true);
+  worker.postMessage({ snapshot: writeSnapshot(song), song, wasmUrl: new URL('../host/engine.wasm', location.href).href });
+}
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
   else if (ctrl && k === 's') { e.preventDefault(); $('save').click(); }
+  else if (ctrl && ['c', 'x', 'v', 'a', 'd'].includes(k)) { if (document.activeElement === $('roll') ? roll.key(e) : timeline.key(e)) e.preventDefault(); }
   else if (k === ' ') { e.preventDefault(); togglePlay(); }
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'g') toggleSteps();
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 'e' && app.armed >= 0) app.openSound({ t: app.armed });
+  else if (soundPanel.isOpen && k === 'escape') soundPanel.close();
   else if (steps.isOpen && k === 'escape') steps.menu ? steps.closeMenu() : closeSteps();
   else if (steps.isOpen && steps.key(e)) e.preventDefault();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'r') $('rec').click();
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 'h') toggleChords();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 't') app.addTrack();
   else if (!ctrl && !input.keysOn && k === 'i' && app.armed >= 0) { e.preventDefault(); app.pickInstrument(app.armed, below()); }
   else if (k === 'enter' && !roll.isOpen && document.activeElement === $('tl') && timeline.sel.length) { e.preventDefault(); toggleNotes(); }
@@ -241,6 +404,27 @@ let masterDrag = 0;
 $('master').oninput = (e) => { const v = Math.fround(+e.target.value); engine?.setMaster(v); changeSong('master', v, 'master-' + masterDrag); };
 $('master').onchange = (e) => { ++masterDrag; e.target.blur(); };
 
+// ---- MIDI devices and chord mode
+function toggleChords() {
+  chords.on = !chords.on;
+  $('chordflag').hidden = !chords.on;
+  setStatus(chords.on ? 'Chord mode on: one key plays a chord in ' + keyName(chordKey(history.current, app.armed, chordFallback)) + '.' : 'Chord mode off.');
+}
+function chordKeyMenu(x, y) {
+  popupMenu(x, y, ['Chord key for empty tracks', ...Array.from({ length: 24 }, (_, k) => [keyName(k), () => { chordFallback = k; }, { checked: k === chordFallback }])]);
+}
+function midiMenu(x, y) {
+  popupMenu(x, y, [
+    ...(input.devices.length ? input.devices.map((name) => [name, () => { engine?.panic(); input.toggleDevice(name); }, { checked: !input.off.has(name) }])
+      : [['No MIDI controller connected', () => {}, { enabled: false }]]),
+    null,
+    ['Computer keys as piano', () => $('keys').click(), { checked: input.keysOn }],
+    ['Chord mode', toggleChords, { checked: chords.on, shortcut: 'H' }],
+    ['Chord key for empty tracks...', () => setTimeout(() => chordKeyMenu(x, y))],
+  ]);
+}
+$('midistat').onclick = (e) => midiMenu(e.clientX, e.clientY);
+$('chordflag').onclick = toggleChords;
 function toggleKeyboard() {
   const show = $('kbwrap').style.display !== 'flex';
   $('kbwrap').style.display = show ? 'flex' : 'none'; $('tabkb').classList.toggle('on', show); timeline.resize();
@@ -266,15 +450,21 @@ const armed = () => app.armed >= 0;
 const press = (id) => () => $(id).click();
 const below = () => $('tl').getBoundingClientRect().top + 40;
 menuBar($('menubar'), [
-  ['File', [['Open...', '', press('file')], ['Save', '', press('save')], null, ['Demo song', '', press('demo')]]],
-  ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo]]],
+  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', '', press('file')], ['Save', '', press('save')], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null, ['Demo song', '', press('demo')]]],
+  ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo], null,
+    ['Cut', 'Ctrl+X', () => app.cut()], ['Copy', 'Ctrl+C', () => app.copy()], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()]]],
   ['Track', [['Add track', '', () => app.addTrack()], ['Change instrument...', '', () => app.pickInstrument(app.armed, below()), armed],
-    ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed]]],
+    ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed],
+    ['Effects...', 'E', () => app.openSound({ t: app.armed }), armed], ['Chord mode', 'H', toggleChords]]],
   ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', '', press('rec')], ['Back to the start', '', press('rewind')],
     ['Metronome', '', press('metro')], null, ['Play with computer keys', '', press('keys')]]],
   ['View', [['Zoom in', '', press('zin')], ['Zoom out', '', press('zout')], null, ['Notes', '', toggleNotes], ['Step sequencer', 'G', toggleSteps], ['Keyboard', '', toggleKeyboard]]],
 ]);
-timeline.resize(); buttons(); showPos(); showSong();
+timeline.resize(); buttons(); showPos(); showSong(); renderTabs();
+{ const v = projects.current.view; if (v) { Object.assign(timeline.view, v); timeline.redraw(); } }
+{ const v = timeline.view; projects.current.view = { ppb: v.ppb, viewStart: v.viewStart, scrollY: v.scrollY }; lastSaved = projects.serialize(); }
+window.addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 
 function demoProject() {
   const clips = (n, fn) => Array.from({ length: n }, (_, bar) => ({ start: bar * 4, length: 4, notes: fn(bar, bar % 2 ? 53 : 57) }));

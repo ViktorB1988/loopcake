@@ -27,10 +27,17 @@ jobs:
           node web/test_instruments.mjs
           node web/test_arp.mjs
           node web/test_steps.mjs
+          node web/test_projects.mjs
+          node web/test_clipboard.mjs
+          node web/test_sound.mjs
+          node web/test_chords.mjs
       - name: Build the audio engine
         run: sh web/build.sh
       - name: Engine test
-        run: node web/test_host.mjs
+        run: |
+          set -e
+          node web/test_host.mjs
+          node web/test_export.mjs
       - name: Publish
         run: |
           set -e

@@ -3,6 +3,7 @@
 import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
+import { ContextMenus } from './context-menus.mjs';
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 
@@ -12,7 +13,7 @@ export class Timeline {
     this.canvas = canvas; this.app = app; this.view = new View();
     this.sel = [];            // selected clips [[track, clip], ...]
     this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
-    this.markerHit = null; this.drags = 0;
+    this.drags = 0; this.menus = new ContextMenus(app, this); this.dropLine = null;
     this.setSong(app.history.current);
     this.attach();
   }
@@ -22,15 +23,16 @@ export class Timeline {
   // Scrolls so that a clip is in view (both ways).
   reveal(t, i) {
     const v = this.view, c = v.song.tracks[t]?.clips[i]; if (!c) return;
-    if (c.start < v.viewStart || c.start > v.viewStart + v.visibleBeats() - 1) v.viewStart = Math.max(0, c.start - 1);
+    const at = v.warp(c.start);
+    if (at < v.viewStart || at > v.viewStart + v.visibleBeats() - 1) v.viewStart = Math.max(0, at - 1);
     const top = v.trackTop(t) + v.scrollY - RULER_H, h = v.blockH(t), vis = v.height - RULER_H;
     if (top < v.scrollY) v.scrollY = top; else if (top + h > v.scrollY + vis) v.scrollY = top + h - vis;
     v.clampScroll(); this.redraw();
   }
   // Page-flips the view when the playhead runs off the right edge (or is left of it).
   follow(beat) {
-    const v = this.view;
-    if (beat > v.viewStart + v.visibleBeats() - 0.5 || beat < v.viewStart) { v.viewStart = Math.max(0, beat - 1); this.redraw(); }
+    const v = this.view, at = v.warp(beat);
+    if (at > v.viewStart + v.visibleBeats() - 0.5 || at < v.viewStart) { v.viewStart = Math.max(0, at - 1); this.redraw(); }
   }
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
 
@@ -62,6 +64,7 @@ export class Timeline {
       ctx.fillStyle = alpha(C.accent, 0.15); ctx.strokeStyle = C.accent; ctx.lineWidth = 1;
       ctx.fillRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); ctx.strokeRect(m.x0 + .5, m.y0 + .5, m.x1 - m.x0, m.y1 - m.y0);
     }
+    if (this.dropLine !== null) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, this.dropLine - 2, v.width, 4); }
     this.drawScrollbar(ctx);
   }
 
@@ -69,13 +72,14 @@ export class Timeline {
     const v = this.view, top = v.trackTop(t), h = v.blockH(t), lh = v.laneH(t);
     if (top > v.height || top + h < RULER_H) return;
     const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t), armed = this.app.armed === t;
+    const solos = this.app.soloLanes;
     // lane backgrounds + grid
     for (let l = 0; l < lanes; ++l) {
       ctx.fillStyle = armed ? C.laneLit : C.laneSunk;
       ctx.fillRect(v.headerW, top + l * lh, v.width - v.headerW, lh - 1);
     }
     this.drawGrid(ctx, top, h);
-    tr.clips.forEach((c, i) => this.drawClip(ctx, t, i, c, col));
+    tr.clips.forEach((c, i) => { if (!v.inCollapsedSection(t, c)) this.drawClip(ctx, t, i, c, col); });
     if (tr.mute) { ctx.fillStyle = alpha(C.muteWash, 0.6); ctx.fillRect(v.headerW, top, v.width - v.headerW, h - 1); }   // dims clips and empty space alike
     // header
     ctx.fillStyle = armed ? C.headerArmed : C.bg; ctx.fillRect(0, top, v.headerW, h - 1);
@@ -94,9 +98,10 @@ export class Timeline {
       const lane = r.lane === undefined ? null : tr.laneSet[r.lane];
       const on = r.key === 'mute' ? tr.mute : r.key === 'solo' ? this.app.solo === t : r.key === 'arp' ? tr.arp.on
         : r.key === 'env' ? tr.env.custom : r.key === 'fx' ? tr.effects.length > 0
+        : r.key === 'laneSolo' ? solos.has(t + ':' + r.lane)
         : !!lane && ((r.key === 'laneFX' && lane.ownFx) || (r.key === 'laneARP' && lane.ownArp && lane.arp.on) || (r.key === 'laneMute' && lane.muted)
           || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan));
-      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', env: 'ENV', fx: 'FX', tone: synth ? 'Cutoff / Res' : 'Tone / Decay' }[r.key] ?? r.key.replace('lane', '');
+      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', env: 'ENV', fx: tr.effects.length ? `FX ${tr.effects.length}x` : 'FX', tone: synth ? 'Cutoff / Res' : 'Tone / Decay' }[r.key] ?? r.key.replace('lane', '');
       ctx.globalAlpha = r.off ? 0.45 : 1;
       ROUND(ctx, r.x, r.y, r.w, r.h, 4); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
       ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
@@ -120,7 +125,9 @@ export class Timeline {
   drawGrid(ctx, top, h) {
     const v = this.view, bb = v.barBeats, first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
     const subs = v.ppb >= 80 ? 4 : v.ppb >= 28 ? 2 : 1;
+    const hidden = v.squeezed(), inBlock = (b) => hidden.some((r) => b > r.s + 1e-9 && b < r.e - 1e-9);
     for (let b = first; b <= last; ++b) {
+      if (inBlock(b)) continue;
       for (let s = subs; --s >= 0;) {   // finest lines first so the beat line draws over them
         if (!s) break;
         ctx.fillStyle = alpha(C.gridSub, 0.35); ctx.fillRect(Math.round(v.beatToX(b + s / subs)), top, 1, h - 1);
@@ -158,6 +165,10 @@ export class Timeline {
       });
     }
     ctx.restore();
+    if (bar && M.clipOverrides(c) && r.w > 60) {   // the clip has sound settings of its own
+      ctx.fillStyle = C.accent; ctx.fillRect(r.x + r.w - 32, r.y + 1.5, 28, 10);
+      ctx.fillStyle = C.bg; ctx.font = '8.5px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('SND', r.x + r.w - 18, r.y + 7); ctx.textAlign = 'left';
+    }
     if (bar) {
       ctx.save(); ctx.beginPath(); ctx.rect(Math.max(r.x + 2, v.headerW), r.y, Math.max(0, r.x + r.w - 2 - Math.max(r.x + 2, v.headerW)), 13); ctx.clip();
       ctx.fillStyle = alpha(C.text, 0.95 * fade); ctx.textAlign = 'left'; ctx.font = '10.5px system-ui, sans-serif';
@@ -168,11 +179,17 @@ export class Timeline {
 
   drawSections(ctx) {
     const v = this.view;
+    ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height); ctx.clip();
     this.song.sections.forEach((s) => {
-      const x0 = v.beatToX(s.start), x1 = v.beatToX(s.end), y0 = v.trackTop(Math.max(0, s.firstTrack)), y1 = v.trackTop(s.lastTrack) + v.blockH(s.lastTrack);
-      ctx.strokeStyle = alpha(C.accent, 0.7); ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
-      ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0, y1 - y0 - 2); ctx.setLineDash([]);
+      const r = v.sectionRect(s), tab = v.sectionLabelRect(s);
+      if (s.collapsed) { ROUND(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 5); ctx.fillStyle = alpha(C.accent, 0.28); ctx.fill(); }
+      ctx.strokeStyle = alpha(C.accent, 0.85); ctx.lineWidth = 1.5; ctx.strokeRect(r.x + .5, r.y + .5, r.w, r.h);
+      ROUND(ctx, tab.x, tab.y, tab.w, tab.h, 4); ctx.fillStyle = C.accent; ctx.fill();
+      ctx.fillStyle = C.bg; ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText((s.collapsed ? '\u25b8 ' : '\u25be ') + s.name, tab.x + 4, tab.y + 9);
+      ctx.font = '12px system-ui, sans-serif';
     });
+    ctx.restore();
   }
 
   drawHint(ctx) {
@@ -189,7 +206,9 @@ export class Timeline {
     const first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
     const barStep = Math.max(1, Math.ceil(46 / (v.ppb * bb)));   // label every n-th bar when zoomed out
     ctx.textAlign = 'left'; ctx.fillStyle = C.dim;
+    const hidden = v.squeezed();
     for (let b = first; b <= last; ++b) {
+      if (hidden.some((r) => b >= r.s - 1e-9 && b < r.e - 1e-9)) continue;
       const x = Math.round(v.beatToX(b)), bar = b % bb === 0, n = Math.floor(b / bb) + 1;
       if (bar) {
         if ((n - 1) % barStep) continue;
@@ -204,11 +223,6 @@ export class Timeline {
       const x = v.beatToX(m.beat);
       ctx.fillStyle = C.armedMark; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x, 8); ctx.fill();
       ctx.fillStyle = C.armedMark; ctx.fillText(m.name, x + 9, 8);
-    });
-    song.sections.forEach((s) => {
-      const x0 = v.beatToX(s.start), x1 = v.beatToX(s.end);
-      ctx.fillStyle = alpha(C.accent, 0.35); ctx.fillRect(x0, RULER_H - 4, x1 - x0, 4);
-      ctx.fillStyle = C.accent; ctx.fillText(s.name, x0 + 4, RULER_H - 11);
     });
     ctx.restore();
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.headerW, RULER_H);
@@ -248,6 +262,16 @@ export class Timeline {
     const { x, y } = this.pos(e), v = this.view, song = this.app.history.current;
     this.canvas.setPointerCapture(e.pointerId);
     this.canvas.focus();
+    if (e.button === 2) return this.rightClick(e, x, y);
+    if (e.button === 1) { e.preventDefault(); this.drag = { kind: 'pan', x, y, start: v.viewStart, sy: v.scrollY }; return; }
+    const mk = v.hitMarker(x, y);
+    if (mk >= 0) { this.drag = { kind: 'marker', k: mk, song, moved: false, x0: x }; return; }
+    const sec = v.hitSection(x, y);
+    if (sec) {
+      if (sec.toggle) return this.menus.toggleSection(sec.k);
+      this.sel = M.clipsInSection(song, song.sections[sec.k]); this.app.selectionChanged?.();
+      this.drag = { kind: 'section', k: sec.k, song, x0: x, beat0: v.xToBeat(x), moved: false }; return this.redraw();
+    }
     if (y < RULER_H && x >= v.headerW) {                                   // ruler: move the playhead
       this.drag = { kind: 'seek' };
       return this.app.seek(v.snap(v.xToBeat(x), e.altKey));
@@ -256,6 +280,8 @@ export class Timeline {
       if (y < RULER_H) return this.app.addTrack();
       const p = v.hitParam(x, y);
       if (p) { this.drag = { kind: 'param', p, id: ++this.drags }; return this.app.setParam(p.t, p.key, v.paramValue(p, x), this.drags); }
+      const t = v.trackAt(y);
+      if (t >= 0 && !v.hitHeader(x, y)) this.drag = { kind: 'track', t, y0: y, to: -1 };   // the header itself can be dragged to reorder
       return this.headerDown(x, y, e);
     }
     const hit = v.hitClip(x, y);
@@ -280,6 +306,20 @@ export class Timeline {
     this.redraw();
   }
 
+  rightClick(e, x, y) {
+    const v = this.view;
+    if (y < RULER_H) {
+      if (x < v.headerW) return;
+      const k = v.hitMarker(x, y);
+      return k >= 0 ? this.menus.marker(e, k) : this.menus.ruler(e, v.xToBeat(x));
+    }
+    const sec = v.hitSection(x, y); if (sec) return this.menus.section(e, sec.k);
+    const t = v.trackAt(y); if (t < 0) return;
+    if (x < v.headerW) return this.menus.track(e, t);
+    const hit = v.hitClip(x, y);
+    return hit ? this.menus.clip(e, hit.t, hit.i) : this.menus.lane(e, t, v.laneAt(t, y), v.xToBeat(x));
+  }
+
   headerDown(x, y) {
     const v = this.view, t = v.trackAt(y);
     if (t < 0) return;
@@ -287,6 +327,10 @@ export class Timeline {
     const below = this.canvas.getBoundingClientRect().top + (r ? r.y + r.h + 2 : 0);
     if (!r) return this.app.arm(t);
     if (r.off) return;
+    if (r.key === 'laneMute') return edit((tr) => { this.ownLane(tr, r.lane).muted = !tr.laneSet[r.lane]?.muted; }, 'Mute lane');
+    if (r.key === 'laneSolo') return this.app.toggleLaneSolo(t, r.lane);
+    if (r.key === 'fx') return this.app.openSound({ t }, this.canvas.getBoundingClientRect().left + r.x, below, 'fx');
+    if (r.lane !== undefined) return this.app.openSound({ t, lane: r.lane }, this.canvas.getBoundingClientRect().left + r.x, below, r.key.replace('lane', '').toLowerCase());
     if (r.key === 'mute') return edit((tr) => { tr.mute = !tr.mute; }, 'Mute');
     if (r.key === 'collapse') return edit((tr) => { tr.collapsed = !tr.collapsed; }, 'Collapse');
     if (r.key === 'solo') return this.app.toggleSolo(t);
@@ -296,9 +340,28 @@ export class Timeline {
     if (r.key === 'tone') return this.app.openTone(t, below);
   }
 
+  // The settings block of a lane, filling the list up to it.
+  ownLane(tr, l) { while (tr.laneSet.length <= l) tr.laneSet.push(M.newLane()); return tr.laneSet[l]; }
+
   move(e) {
     const { x, y } = this.pos(e), v = this.view, d = this.drag;
     if (!d) return this.hoverAt(x, y);
+    if (d.kind === 'pan') { v.viewStart = d.start - (x - d.x) / v.ppb; v.scrollY = d.sy - (y - d.y); v.clampScroll(); return this.redraw(); }
+    if (d.kind === 'marker' || d.kind === 'section') {
+      if (!d.moved && Math.abs(x - d.x0) < 4) return;
+      d.moved = true;
+      const r = d.kind === 'marker' ? M.moveMarker(d.song, d.k, v.snap(v.xToBeat(x), e.altKey))
+        : M.moveSection(d.song, d.k, v.snap(v.xToBeat(x), e.altKey) - v.snap(d.beat0, e.altKey));
+      if (r && !(d.kind === 'section' && this.collides(r.song, M.clipsInSection(r.song, r.song.sections[d.k])))) this.preview = r.song;
+      return this.redraw();
+    }
+    if (d.kind === 'track') {
+      if (d.to < 0 && Math.abs(y - d.y0) < 8) return;
+      const n = v.song.tracks.length, over = v.trackAt(y);
+      d.to = over >= 0 ? over : y < d.y0 ? 0 : n - 1;
+      this.dropLine = d.to > d.t ? v.trackTop(d.to) + v.blockH(d.to) : v.trackTop(d.to);
+      return this.redraw();
+    }
     if (d.kind === 'param') return this.app.setParam(d.p.t, d.p.key, v.paramValue(d.p, x), d.id);
     if (d.kind === 'seek') return this.app.seek(v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey));
     if (d.kind === 'marquee') {
@@ -336,7 +399,15 @@ export class Timeline {
 
   up() {
     const d = this.drag; this.drag = null;
+    this.dropLine = null;
     if (d?.kind === 'marquee') { this.marquee = null; this.app.selectionChanged?.(); return this.redraw(); }
+    if (d?.kind === 'track') { if (d.to >= 0 && d.to !== d.t) this.app.moveTrack(d.t, d.to); return this.redraw(); }
+    if (d?.kind === 'marker' || d?.kind === 'section') {
+      const song = this.preview; this.preview = null;
+      if (d.moved && song) { this.app.commit(song, d.kind === 'marker' ? 'Move marker' : 'Move section'); this.setSong(this.app.history.current); }
+      else if (!d.moved && d.kind === 'marker') this.app.seek(d.song.markers[d.k].beat);
+      return this.redraw();
+    }
     if ((d?.kind === 'move' || d?.kind === 'trim') && d.moved && this.preview) {
       const song = this.preview; this.preview = null;
       if (this.dropOK) this.app.commit(song, d.kind === 'move' ? 'Move clips' : 'Trim clip');
@@ -344,7 +415,7 @@ export class Timeline {
     } else this.preview = null;
     this.redraw();
   }
-  cancel() { this.drag = null; this.marquee = null; this.preview = null; this.redraw(); }
+  cancel() { this.drag = null; this.marquee = null; this.preview = null; this.dropLine = null; this.redraw(); }
 
   hoverAt(x, y) {
     const v = this.view; let cur = 'default';
@@ -359,7 +430,7 @@ export class Timeline {
 
   dbl(e) {   // double click on an empty lane: a new empty clip of one bar
     const { x, y } = this.pos(e), v = this.view;
-    if (x < v.headerW || y < RULER_H) return;
+    if (x < v.headerW || y < RULER_H || v.hitSection(x, y)) return;
     const hit = v.hitClip(x, y);
     if (hit) { this.sel = [[hit.t, hit.i]]; return this.app.openRoll(hit.t, hit.i); }
     const t = v.trackAt(y); if (t < 0) return;
@@ -381,12 +452,15 @@ export class Timeline {
   key(e) {
     const song = this.app.history.current, k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
     const valid = this.sel.filter(([t, i]) => song.tracks[t]?.clips[i]);
+    if (ctrl && k === 'c') return this.app.copy();
+    if (ctrl && k === 'x') return this.app.cut();
+    if (ctrl && k === 'v') return this.app.paste();
     if (k === 'delete' || k === 'backspace') {
       const r = M.deleteClips(song, valid); if (!r) return false;
       this.sel = []; this.app.commit(r.song, 'Delete clips'); return true;   // (first: the clip numbers change)
     }
     if (ctrl && k === 'a') { this.sel = song.tracks.flatMap((tr, t) => tr.clips.map((_c, i) => [t, i])); this.redraw(); return true; }
-    if (ctrl && k === 'd' && valid.length) {
+    if (k === 'd' && valid.length) {
       let s = song; const placed = [];
       for (const [t, i] of [...valid].sort((a, b) => a[0] - b[0] || b[1] - a[1])) { const r = M.duplicateClip(s, t, i); if (r) { s = r.song; placed.push([r.track, r.clip]); } }
       this.sel = placed; this.app.commit(s, 'Duplicate clips'); return true;
