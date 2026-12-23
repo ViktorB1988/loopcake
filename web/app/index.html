@@ -59,6 +59,10 @@
  #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:#2b1f38;border-top:1px solid #5a4670;color:#8f7a9e;font-size:12px}
  #foot a{color:#b9a3c4}
  @media (max-width:1100px){#foot .shortcuts{display:none}}
+#stepwrap{display:none;flex:0 0 300px;flex-direction:column;border-top:2px solid #ff85bd;min-height:0}
+#stepbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#2b1f38;white-space:nowrap;overflow:hidden}
+#stepbar button{padding:1px 10px;color:#f2799f} #stephint{flex:1;text-align:right;color:#b9a3c4;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+#steps{flex:1;min-height:0;width:100%;display:block;touch-action:none;outline:none}
 </style></head><body>
 <nav id="menubar"></nav>
 <div id="songtabs">
@@ -93,13 +97,18 @@
  <button id="rquant">Quantize (Q)</button><button id="rclose">Close (Esc)</button>
  <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
  <canvas id="roll" tabindex="0"></canvas></div>
+<div id="stepwrap"><div id="stepbar"><b id="steptitle">Step sequencer</b><span id="stephint"></span>
+ <button id="squant" title="Move every step exactly onto a column">Quantize</button><button id="sgrid" title="Column width: 1/32, 1/16, 1/8 or 1/4 note">Grid 1/16</button>
+ <button id="sclear" title="Remove every step of this clip (Ctrl+Z brings them back)">Clear</button><button id="sless" title="One bar shorter">- bar</button>
+ <button id="smore" title="One bar longer">+ bar</button><button id="sclose" title="Close (Esc or G)">&times;</button></div>
+ <canvas id="steps" tabindex="0"></canvas></div>
 <div id="kbwrap">
  <button id="keys" title="Play with the computer keyboard">Keys</button><span id="octave"></span><div id="kb"></div>
  <label title="Extra delay correction for recording">Offset <input id="roff" type="number" value="0" step="5"> ms</label>
 </div>
 <div id="tabs">
- <button id="tabnotes">Notes</button><button disabled title="Step sequencer: not in the web version yet">Steps</button>
- <span class="hint">Click a clip, then press <kbd>Enter</kbd> to edit its notes <kbd class="off">G</kbd> <span class="off">step sequencer</span></span>
+ <button id="tabnotes">Notes</button><button id="tabsteps" title="Step sequencer (G)">Steps</button>
+ <span class="hint">Click a clip, then press <kbd>Enter</kbd> to edit its notes <kbd>G</kbd> <span>step sequencer</span></span>
  <button id="tabkb">Keyboard</button>
  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
  <button disabled title="Not in the web version yet">Mixer</button>
@@ -107,7 +116,7 @@
 <div id="foot">
  <span id="midistat">MIDI: not started</span>
  <span id="status">Audio starts with your first click or key press.</span>
- <span class="shortcuts">Space play &nbsp; R rec &nbsp; T track &nbsp; I instrument &nbsp; Enter edit &nbsp; S split &nbsp; Del &nbsp; Ctrl+D copy &nbsp; Ctrl+Z undo &nbsp; Ctrl+S save</span>
+ <span class="shortcuts">Space play &nbsp; R rec &nbsp; T track &nbsp; I instrument &nbsp; G steps &nbsp; Enter edit &nbsp; S split &nbsp; Del &nbsp; Ctrl+D copy &nbsp; Ctrl+Z undo &nbsp; Ctrl+S save</span>
  <a href="https://github.com/ViktorB1988/loopcake" target="_blank" rel="noopener" title="Free software under the GPLv3">Source (GPLv3)</a>
  <a href="../legal/impressum.html" target="_blank">Impressum</a>
  <a href="../legal/datenschutz.html" target="_blank">Datenschutz</a>

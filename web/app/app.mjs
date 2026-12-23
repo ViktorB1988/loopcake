@@ -4,6 +4,7 @@ import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
 import { Timeline } from './timeline.mjs';
 import { Roll } from './roll.mjs';
+import { Steps } from './steps.mjs';
 import { Input } from './input.mjs';
 import { Picker } from './picker.mjs';
 import { ArpPanel } from './arp-panel.mjs';
@@ -19,13 +20,23 @@ const app = {
   history, armed: 0, solo: -1,
   position: () => (ready ? engine.beats : lastBeats),
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); afterEdit(); },
-  openRoll(t, i) { $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
+  openRoll(t, i) { closeSteps(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
-  seek(beat) { lastBeats = beat; engine?.setPosition(beat); timeline.redraw(); },
+  seek(beat) { lastBeats = beat; engine?.setPosition(beat); timeline.redraw(); steps.tick(); },
+  // for the step sequencer
+  isPlaying: () => playing,
+  locked: () => !!rec,
+  selectedClip: (t) => timeline.sel.find(([a, b]) => a === t && history.current.tracks[t]?.clips[b])?.[1] ?? -1,
+  selectClip(t, i) { timeline.setSelection([[t, i]]); steps.follow(); },
+  audition(t, pitch) {
+    if (rec) return;
+    this.arm(t);
+    engine?.midi(0x90, pitch, 90); setTimeout(() => engine?.midi(0x80, pitch, 0), 170);
+  },
   addTrack() { if (rec) return; const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
-  toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); },
-  selectionChanged() {},
+  toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); },
+  selectionChanged() { steps.follow(); },
   // A slider of a track header: one drag (same `drag` number) is one undo step.
   setParam(t, key, value, drag) {
     if (rec) return;
@@ -63,6 +74,8 @@ const app = {
 };
 const timeline = new Timeline($('tl'), app);
 const roll = new Roll($('roll'), app);
+const steps = new Steps({ wrap: $('stepwrap'), canvas: $('steps'), title: $('steptitle'), hint: $('stephint'), grid: $('sgrid'),
+  quantize: $('squant'), clear: $('sclear'), less: $('sless'), more: $('smore') }, app);
 const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => engine?.midi(st, a, b, ts) });
 const picker = new Picker($('picker'));
 const arpPanel = new ArpPanel($('arp'));
@@ -84,9 +97,9 @@ function showSong() {
   $('master').value = history.current.master;
   $('timesig').textContent = `${history.current.timeSigNum}/${history.current.timeSigDen}`;
 }
-function afterEdit() { timeline.setSong(history.current); if (roll.isOpen) roll.sync(); buttons(); showSong(); sync(); }
+function afterEdit() { timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); buttons(); showSong(); sync(); }
 function replaceSong(song, label, name = label) {
-  roll.close(); app.solo = -1; engine?.setSoloTrack(-1); $('songname').textContent = name;
+  roll.close(); closeSteps(); app.solo = -1; engine?.setSoloTrack(-1); $('songname').textContent = name;
   history.reset(song); timeline.sel = []; app.armed = Math.min(app.armed, song.tracks.length - 1);
   timeline.view.viewStart = 0; timeline.view.scrollY = 0; lastBeats = 0;
   afterEdit(); setStatus(label);
@@ -111,7 +124,7 @@ async function boot() {
   engine.onError = (e) => setStatus(e.message, true);
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
-  engine.onStatus = () => { if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); showPos(); };
+  engine.onStatus = () => { if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); steps.tick(); showPos(); };
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   engine.setMetronome($('metro').classList.contains('on'));
   input.startMidi();
@@ -131,7 +144,7 @@ function showPos() {
 }
 function stopTransport() {
   if (!engine || !playing) return;
-  playing = false; engine.stop();
+  playing = false; engine.stop(); steps.tick();
   $('play').textContent = '\u25b6'; $('play').classList.remove('on'); $('rec').classList.remove('on');
   if (rec) finishRecording();
 }
@@ -165,7 +178,7 @@ function finishRecording() {
         : `Nothing was kept: ${seen} notes were played but the engine recorded ${r.events.length / 4} events (is track ${r.track + 1} armed? is the song loaded?).`, true);
     }
     app.commit(res.song, 'Record');
-    timeline.setSelection([[res.track, res.clip]]); timeline.reveal(res.track, res.clip);
+    timeline.setSelection([[res.track, res.clip]]); timeline.reveal(res.track, res.clip); steps.follow();
     setStatus(`Recorded ${notes.length} notes (compensated ${(offset * 1000).toFixed(0)} ms of latency).`);
   }, 200);
 }
@@ -176,8 +189,10 @@ function showOctave() { $('octave').textContent = input.keysOn ? 'A W S E D F ..
 setInterval(showOctave, 500);
 $('play').onclick = togglePlay;
 $('rewind').onclick = () => app.seek(0);
-$('undo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.undo()) { timeline.sel = []; afterEdit(); } };
-$('redo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.redo()) { timeline.sel = []; afterEdit(); } };
+// The step sequencer keeps showing its clip over undo / redo (as in the desktop app): the highlight stays where the clip still exists.
+const keptSelection = () => (steps.isOpen ? timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]) : []);
+$('undo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.undo()) { timeline.sel = keptSelection(); afterEdit(); } };
+$('redo').onclick = () => { arpPanel.close(); tonePanel.close(); if (history.redo()) { timeline.sel = keptSelection(); afterEdit(); } };
 $('zin').onclick = () => { timeline.view.zoomAt(1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('zout').onclick = () => { timeline.view.zoomAt(1 / 1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('demo').onclick = () => replaceSong(M.parseProject(demoProject()), 'Demo song');
@@ -198,6 +213,9 @@ window.addEventListener('keydown', (e) => {
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
   else if (ctrl && k === 's') { e.preventDefault(); $('save').click(); }
   else if (k === ' ') { e.preventDefault(); togglePlay(); }
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 'g') toggleSteps();
+  else if (steps.isOpen && k === 'escape') steps.menu ? steps.closeMenu() : closeSteps();
+  else if (steps.isOpen && steps.key(e)) e.preventDefault();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'r') $('rec').click();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 't') app.addTrack();
   else if (!ctrl && !input.keysOn && k === 'i' && app.armed >= 0) { e.preventDefault(); app.pickInstrument(app.armed, below()); }
@@ -227,6 +245,13 @@ function toggleKeyboard() {
   const show = $('kbwrap').style.display !== 'flex';
   $('kbwrap').style.display = show ? 'flex' : 'none'; $('tabkb').classList.toggle('on', show); timeline.resize();
 }
+function closeSteps() { if (!steps.isOpen) return; steps.close(); $('tabsteps').classList.remove('on'); timeline.resize(); }
+function toggleSteps() {
+  if (steps.isOpen) return closeSteps();
+  roll.close();
+  if (!rec && timeline.sel.length && history.current.tracks[timeline.sel[0][0]]) app.arm(timeline.sel[0][0]);   // opened for the highlighted clip
+  steps.open(); $('tabsteps').classList.add('on'); timeline.resize();
+}
 function toggleNotes() {
   if (roll.isOpen) return roll.close();
   const sel = timeline.sel[0];
@@ -234,6 +259,8 @@ function toggleNotes() {
 }
 $('tabkb').onclick = toggleKeyboard;
 $('tabnotes').onclick = toggleNotes;
+$('tabsteps').onclick = toggleSteps;
+$('sclose').onclick = closeSteps;
 
 const armed = () => app.armed >= 0;
 const press = (id) => () => $(id).click();
@@ -245,7 +272,7 @@ menuBar($('menubar'), [
     ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed]]],
   ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', '', press('rec')], ['Back to the start', '', press('rewind')],
     ['Metronome', '', press('metro')], null, ['Play with computer keys', '', press('keys')]]],
-  ['View', [['Zoom in', '', press('zin')], ['Zoom out', '', press('zout')], null, ['Notes', '', toggleNotes], ['Keyboard', '', toggleKeyboard]]],
+  ['View', [['Zoom in', '', press('zin')], ['Zoom out', '', press('zout')], null, ['Notes', '', toggleNotes], ['Step sequencer', 'G', toggleSteps], ['Keyboard', '', toggleKeyboard]]],
 ]);
 timeline.resize(); buttons(); showPos(); showSong();
 

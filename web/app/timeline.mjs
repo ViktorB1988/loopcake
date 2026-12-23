@@ -383,19 +383,19 @@ export class Timeline {
     const valid = this.sel.filter(([t, i]) => song.tracks[t]?.clips[i]);
     if (k === 'delete' || k === 'backspace') {
       const r = M.deleteClips(song, valid); if (!r) return false;
-      this.app.commit(r.song, 'Delete clips'); this.sel = []; return true;
+      this.sel = []; this.app.commit(r.song, 'Delete clips'); return true;   // (first: the clip numbers change)
     }
     if (ctrl && k === 'a') { this.sel = song.tracks.flatMap((tr, t) => tr.clips.map((_c, i) => [t, i])); this.redraw(); return true; }
     if (ctrl && k === 'd' && valid.length) {
       let s = song; const placed = [];
       for (const [t, i] of [...valid].sort((a, b) => a[0] - b[0] || b[1] - a[1])) { const r = M.duplicateClip(s, t, i); if (r) { s = r.song; placed.push([r.track, r.clip]); } }
-      this.app.commit(s, 'Duplicate clips'); this.sel = placed; return true;
+      this.sel = placed; this.app.commit(s, 'Duplicate clips'); return true;
     }
     if (k === 's' && !ctrl && valid.length) {                               // split at the playhead
       let s = song, n = 0;
       for (const [t, i] of [...valid].sort((a, b) => a[0] - b[0] || b[1] - a[1])) { const r = M.splitClip(s, t, i, this.app.position()); if (r) { s = r.song; ++n; } }
       if (!n) return false;
-      this.app.commit(s, 'Split clips'); this.sel = []; return true;
+      this.sel = []; this.app.commit(s, 'Split clips'); return true;
     }
     if (k === 'enter' && valid.length) { this.app.openRoll(valid[0][0], valid[0][1]); return true; }
     if (k === 'm' && !ctrl && valid.length) {                               // mute / unmute clips

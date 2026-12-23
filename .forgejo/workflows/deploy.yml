@@ -26,6 +26,7 @@ jobs:
           node web/test_record.mjs
           node web/test_instruments.mjs
           node web/test_arp.mjs
+          node web/test_steps.mjs
       - name: Build the audio engine
         run: sh web/build.sh
       - name: Engine test
