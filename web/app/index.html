@@ -16,7 +16,7 @@
  #bar .mid{display:flex;gap:8px;align-items:center}
  label{display:flex;align-items:center;gap:6px;color:#b9a3c4} input[type=range]{accent-color:#ff85bd;width:110px}
  button.icon{min-width:44px;font-size:15px} button.rec i{display:inline-block;width:13px;height:13px;border-radius:50%;background:#d9453f;border:2px solid #fbeef855;vertical-align:-3px}
- button.rec.on i{background:#fff} #start:disabled{display:none}
+ button.rec.on i{background:#fff}
  #bpm{width:3.4em;text-align:right;font:bold 20px system-ui,sans-serif;background:none;border:0;border-radius:6px;color:#fbeef8;appearance:textfield;-moz-appearance:textfield}
  #bpm::-webkit-inner-spin-button{-webkit-appearance:none} #bpm:hover,#bpm:focus{background:#473659}
  #roff{width:56px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px}
@@ -68,10 +68,9 @@
 <div id="bar">
  <div class="side"></div>
  <div class="mid">
-  <button id="start">Start audio</button>
-  <button id="play" class="icon" disabled title="Play / stop (Space)">&#9654;</button>
-  <button id="rec" class="rec icon" disabled title="Record on the armed track (R)"><i></i></button>
-  <button id="metro" class="icon" disabled title="Metronome"><svg width="14" height="16" viewBox="0 0 14 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 1h6l3 14H1z M7 11l4-7"/></svg></button>
+  <button id="play" class="icon" title="Play / stop (Space)">&#9654;</button>
+  <button id="rec" class="rec icon" title="Record on the armed track (R)"><i></i></button>
+  <button id="metro" class="icon" title="Metronome"><svg width="14" height="16" viewBox="0 0 14 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 1h6l3 14H1z M7 11l4-7"/></svg></button>
   <button disabled title="Not in the web version yet">Loop</button>
  </div>
  <div class="side right">
@@ -84,7 +83,7 @@
 </div>
 <div id="banner" hidden><span>No MIDI input detected. Plug in your keyboard or controller - or play with the computer keyboard?</span><button id="usekeys">Use virtual keyboard</button><button id="nobanner" title="Close">&times;</button></div>
 <div hidden>
- <button id="rewind" disabled></button><button id="undo" disabled></button><button id="redo" disabled></button>
+ <button id="rewind"></button><button id="undo" disabled></button><button id="redo" disabled></button>
  <button id="zin"></button><button id="zout"></button><button id="demo"></button><button id="save"></button>
  <input id="file" type="file" accept=".dawproj,.json">
 </div>
@@ -107,7 +106,7 @@
 </div>
 <div id="foot">
  <span id="midistat">MIDI: not started</span>
- <span id="status">Press Start audio.</span>
+ <span id="status">Audio starts with your first click or key press.</span>
  <span class="shortcuts">Space play &nbsp; R rec &nbsp; T track &nbsp; I instrument &nbsp; Enter edit &nbsp; S split &nbsp; Del &nbsp; Ctrl+D copy &nbsp; Ctrl+Z undo &nbsp; Ctrl+S save</span>
  <a href="https://github.com/ViktorB1988/loopcake" target="_blank" rel="noopener" title="Free software under the GPLv3">Source (GPLv3)</a>
  <a href="../legal/impressum.html" target="_blank">Impressum</a>

@@ -12,12 +12,12 @@ import { menuBar } from './menu.mjs';
 import { notesFromEvents, addRecordedClip } from './record.mjs';
 
 const $ = (id) => document.getElementById(id);
-let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0;
+let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0, ready = false;
 
 const history = new M.History(M.parseProject(demoProject()));
 const app = {
   history, armed: 0, solo: -1,
-  position: () => (engine ? engine.beats : lastBeats),
+  position: () => (ready ? engine.beats : lastBeats),
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); afterEdit(); },
   openRoll(t, i) { $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
@@ -74,10 +74,10 @@ function setStatus(text, err = false) { $('status').textContent = text; $('statu
 function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
 async function sync(song = history.current) {      // hand the song to the engine (playback position survives)
   if (!engine) return;
-  const seq = ++loadSeq, at = engine.beats;
+  const seq = ++loadSeq, at = ready ? engine.beats : null;
   const n = await engine.loadSong(writeSnapshot(song));
   if (n < 0 && seq === loadSeq) setStatus('The engine rejected the song', true);
-  else if (playing === false) engine.setPosition(at);
+  else if (playing === false) engine.setPosition(at ?? lastBeats);   // (a new engine knows no position yet; the playhead may move while it loads)
 }
 function showSong() {
   if (document.activeElement !== $('bpm')) $('bpm').value = Math.round(history.current.bpm * 100) / 100;
@@ -93,21 +93,38 @@ function replaceSong(song, label, name = label) {
 }
 
 // ---- transport
-$('start').onclick = async () => {
+// Browsers only allow sound after a click or key press, so the engine starts on the first one. The promise is true once it is ready.
+let starting = null, queued = null;
+function startAudio() {
+  return starting ??= boot().then((ok) => { ready = ok; if (!ok) starting = null; return ok; });
+}
+// Play / record pressed before the engine is ready: only the last press counts, so that an impatient second one does not stop it again.
+function whenReady(action) {
+  queued = action;
+  startAudio().then((ok) => { const a = queued; queued = null; if (ok) a?.(); });
+}
+async function boot() {
   try {
     ctx = new AudioContext({ latencyHint: 'interactive' }); await ctx.resume();
     engine = await EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' });
-  } catch (e) { return setStatus('Audio engine: ' + e.message, true); }
+  } catch (e) { ctx?.close(); ctx = engine = null; setStatus('Audio engine: ' + e.message, true); return false; }
   engine.onError = (e) => setStatus(e.message, true);
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
   engine.onStatus = () => { if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); showPos(); };
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
-  for (const id of ['play', 'rewind', 'rec', 'metro']) $(id).disabled = false;
+  engine.setMetronome($('metro').classList.contains('on'));
   input.startMidi();
-  $('start').disabled = true;
   await sync(); setStatus('Audio engine running.');
+  return true;
+}
+// The events a browser accepts as a user gesture (Escape and the start of a touch do not count).
+const firstGesture = (e) => {
+  if (e.key === 'Escape' || (e.type === 'pointerdown' && e.pointerType !== 'mouse')) return;
+  startAudio();
+  if (ctx?.state === 'suspended') ctx.resume();   // if the browser did not count an earlier event, the first resume() is still waiting
 };
+for (const type of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(type, firstGesture, true);
 function showPos() {
   const b = app.position(), bb = history.current.timeSigNum * 4 / history.current.timeSigDen;
   $('pos').textContent = `${Math.floor(b / bb) + 1}.${Math.floor(b % bb) + 1}`;
@@ -119,12 +136,13 @@ function stopTransport() {
   if (rec) finishRecording();
 }
 function togglePlay() {
-  if (!engine) return;
+  if (!ready) return whenReady(togglePlay);
   if (playing) return stopTransport();
   playing = true; engine.setPlaying(true); $('play').textContent = '\u25a0'; $('play').classList.add('on');
 }
 function startRecording() {
-  if (!engine || playing) return;
+  if (!ready) return whenReady(startRecording);
+  if (playing) return;
   if (app.armed < 0) return setStatus('Arm a track first (click its header).', true);
   const startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
   rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count };
@@ -217,7 +235,7 @@ function toggleNotes() {
 $('tabkb').onclick = toggleKeyboard;
 $('tabnotes').onclick = toggleNotes;
 
-const on = () => !!engine, armed = () => app.armed >= 0;
+const armed = () => app.armed >= 0;
 const press = (id) => () => $(id).click();
 const below = () => $('tl').getBoundingClientRect().top + 40;
 menuBar($('menubar'), [
@@ -225,8 +243,8 @@ menuBar($('menubar'), [
   ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo]]],
   ['Track', [['Add track', '', () => app.addTrack()], ['Change instrument...', '', () => app.pickInstrument(app.armed, below()), armed],
     ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed]]],
-  ['Transport', [['Play / stop', 'Space', togglePlay, on], ['Record', '', press('rec'), on], ['Back to the start', '', press('rewind'), on],
-    ['Metronome', '', press('metro'), on], null, ['Play with computer keys', '', press('keys')]]],
+  ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', '', press('rec')], ['Back to the start', '', press('rewind')],
+    ['Metronome', '', press('metro')], null, ['Play with computer keys', '', press('keys')]]],
   ['View', [['Zoom in', '', press('zin')], ['Zoom out', '', press('zout')], null, ['Notes', '', toggleNotes], ['Keyboard', '', toggleKeyboard]]],
 ]);
 timeline.resize(); buttons(); showPos(); showSong();
