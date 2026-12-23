@@ -35,7 +35,8 @@ export class Roll {
   resize() {
     const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
-    this.view.width = r.width; this.view.height = r.height; this.dpr = dpr; this.view.clamp(); this.redraw();
+    this.view.width = r.width; this.view.height = r.height; this.dpr = dpr; this.view.clamp();
+    if (this.ref) this.draw();   // at once: the resized canvas is empty until then
   }
   redraw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.ref) this.draw(); }); } }
 

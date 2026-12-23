@@ -40,7 +40,9 @@ export class Timeline {
     const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
     this.view.width = r.width; this.view.height = r.height; this.dpr = dpr;
-    this.view.clampScroll(); this.redraw();
+    this.view.clampScroll();
+    // Setting the size empties the canvas: draw at once, or a blank frame is shown (the panels below flicker it).
+    if (this.view.song) this.draw(); else this.redraw();
   }
   redraw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; this.draw(); }); } }
 

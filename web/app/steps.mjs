@@ -75,7 +75,8 @@ export class Steps {
   resize() {
     const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
-    this.width = r.width; this.height = r.height; this.dpr = dpr; this.redraw();
+    this.width = r.width; this.height = r.height; this.dpr = dpr;
+    if (this.isOpen && this.ref) this.draw();   // at once: the resized canvas is empty until then
   }
   redraw() { if (this.isOpen && !this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.isOpen && this.ref) this.draw(); }); } }
 
