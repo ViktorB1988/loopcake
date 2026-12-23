@@ -4,13 +4,14 @@
 <style>
  html,body{height:100%;margin:0;background:#2b1f38;color:#fbeef8;font:14px system-ui,sans-serif}
  body{display:flex;flex-direction:column}
- #menubar{display:flex;align-items:center;gap:2px;padding:2px 6px;background:#1f1629;border-bottom:1px solid #5a4670}
+ /* bar colours as in the desktop app: menu and tabs = window colour, transport row and piano roll bar = roll dark, bottom tabs = panel */
+ #menubar{display:flex;align-items:center;gap:2px;padding:2px 6px;background:#2b1f38;border-bottom:1px solid #5a4670}
  #menubar .title{color:#ff85bd;font-weight:bold;margin:0 12px 0 4px}
  #menubar button{background:none;border:0;padding:3px 12px} #menubar button:hover,#menubar button.on{background:#473659;color:#fbeef8}
  .menu{position:fixed;display:flex;flex-direction:column;min-width:240px;padding:4px;background:#1f1629;border:1px solid #6d5688;border-radius:8px;box-shadow:0 8px 24px #0008;z-index:20}
  .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled){background:#473659}
  .menu kbd{font:inherit;color:#8f7a9e} .menu hr{width:100%;border:0;border-top:1px solid #5a4670;margin:4px 0}
- #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap}
+ #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap;background:#1d1428;border-top:1px solid #b89ad873}
  #bar .side{flex:1;display:flex;align-items:center;gap:14px;min-width:200px} #bar .side.right{justify-content:flex-end}
  #bar .mid{display:flex;gap:8px;align-items:center}
  label{display:flex;align-items:center;gap:6px;color:#b9a3c4} input[type=range]{accent-color:#ff85bd;width:110px}
@@ -19,7 +20,7 @@
  #bpm{width:3.4em;text-align:right;font:bold 20px system-ui,sans-serif;background:none;border:0;border-radius:6px;color:#fbeef8;appearance:textfield;-moz-appearance:textfield}
  #bpm::-webkit-inner-spin-button{-webkit-appearance:none} #bpm:hover,#bpm:focus{background:#473659}
  #roff{width:56px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px}
- #tabs{display:flex;gap:4px;padding:3px 10px;border-top:1px solid #5a4670}
+ #tabs{display:flex;gap:4px;padding:3px 10px;background:#30243f;border-top:1px solid #ff85bdb3}
  #tabs button{background:none;color:#b9a3c4;min-width:80px} #tabs button.on{background:#473659;color:#fbeef8}
  button{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:4px 12px;cursor:pointer}
  button:hover:not(:disabled){background:#5a4670} button:disabled{opacity:.4;cursor:default} button.on{background:#ff85bd;color:#1f1629}
@@ -27,7 +28,7 @@
  #status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #status.err{color:#ff6b6b}
  canvas{display:block;width:100%;min-height:0;outline:none;touch-action:none}
 #tl{flex:1} #rollwrap{display:none;flex:0 0 280px;flex-direction:column;border-top:2px solid #ff85bd}
- #rollbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#1f1629;color:#b9a3c4}
+ #rollbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#1d1428;color:#b9a3c4}
  #roll{flex:1}
  select{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:3px}
 #kbwrap{display:none;flex:0 0 auto;padding:4px 10px;background:#1f1629;border-top:1px solid #5a4670;align-items:center;gap:10px;color:#b9a3c4}
@@ -35,10 +36,10 @@
  .pk{position:absolute;top:0;height:100%;background:#fbeef8;border:1px solid #5a4670;border-radius:0 0 4px 4px;box-sizing:border-box}
  .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:#ff85bd}
  button.rec.on{background:#d9453f;color:#fff}
- #songtabs{display:flex;gap:4px;align-items:flex-end;padding:4px 8px 0;background:#1f1629;border-bottom:1px solid #5a4670}
+ #songtabs{display:flex;gap:4px;align-items:flex-end;padding:4px 8px 0;background:#2b1f38;border-bottom:1px solid #5a4670}
  #songtabs .tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:170px;padding:1px 4px 1px 12px;border:1px solid #ff85bd;border-bottom:0;border-radius:6px 6px 0 0;background:#2b1f38}
  #songtabs button{background:none;border:0;padding:0 8px}
- #banner{display:flex;gap:10px;align-items:center;align-self:center;margin:0 8px 6px;padding:3px 6px 3px 14px;background:#ff85bd;color:#1f1629;border-radius:6px;font-size:12px}
+ #banner{display:flex;gap:10px;align-items:center;align-self:center;margin:0 8px 6px;padding:3px 6px 3px 14px;background:#ff85bd;color:#1f1629;border-radius:6px;font-size:12px;box-shadow:0 0 0 100vmax #1d1428;clip-path:inset(-4px -100vmax -6px)}
  #banner[hidden]{display:none} #banner button{background:#c9698f;color:#1f1629;border:0;padding:2px 8px}
  #timesig,#bar .right button{min-width:48px}
  #tabs{align-items:center} #tabs .hint{flex:1;color:#b9a3c4;padding-left:8px;white-space:nowrap;overflow:hidden}
@@ -55,7 +56,7 @@
  #picker .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:4px 8px}
  #picker .item small{display:block;color:#b9a3c4} #picker .item:hover,#picker .item:focus{background:#473659} #picker .item.current{outline:1px solid #ff85bd}
  #picker .hint{padding:4px 10px 8px;color:#b9a3c4;font-size:12px}
- #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:#1f1629;border-top:1px solid #5a4670;color:#8f7a9e;font-size:12px}
+ #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:#2b1f38;border-top:1px solid #5a4670;color:#8f7a9e;font-size:12px}
  #foot a{color:#b9a3c4}
  @media (max-width:1100px){#foot .shortcuts{display:none}}
 </style></head><body>

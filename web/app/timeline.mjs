@@ -71,13 +71,14 @@ export class Timeline {
     const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t), armed = this.app.armed === t;
     // lane backgrounds + grid
     for (let l = 0; l < lanes; ++l) {
-      ctx.fillStyle = tr.mute ? C.muteWash : armed ? C.laneArmed : C.lane;
+      ctx.fillStyle = armed ? C.laneLit : C.laneSunk;
       ctx.fillRect(v.headerW, top + l * lh, v.width - v.headerW, lh - 1);
     }
     this.drawGrid(ctx, top, h);
     tr.clips.forEach((c, i) => this.drawClip(ctx, t, i, c, col));
+    if (tr.mute) { ctx.fillStyle = alpha(C.muteWash, 0.6); ctx.fillRect(v.headerW, top, v.width - v.headerW, h - 1); }   // dims clips and empty space alike
     // header
-    ctx.fillStyle = armed ? C.card : C.deep; ctx.fillRect(0, top, v.headerW, h - 1);
+    ctx.fillStyle = armed ? C.headerArmed : C.bg; ctx.fillRect(0, top, v.headerW, h - 1);
     ctx.fillStyle = tr.mute ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = '13px system-ui, sans-serif';
     ctx.fillText(coll ? '\u25b8' : '\u25be', 7, top + 12);
     ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 20); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, top + 12); ctx.restore();
@@ -97,7 +98,7 @@ export class Timeline {
           || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan));
       const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', env: 'ENV', fx: 'FX', tone: synth ? 'Cutoff / Res' : 'Tone / Decay' }[r.key] ?? r.key.replace('lane', '');
       ctx.globalAlpha = r.off ? 0.45 : 1;
-      ROUND(ctx, r.x, r.y, r.w, r.h, 3); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
+      ROUND(ctx, r.x, r.y, r.w, r.h, 4); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
       ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
       if (r.key === 'auto') {   // the little "volume line" icon
         ctx.strokeStyle = tr.volumeAuto.length ? C.accent : C.dim; ctx.lineWidth = 1.6; ctx.beginPath();
@@ -112,11 +113,8 @@ export class Timeline {
     ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = C.dim;
     if (!coll) for (let l = 1; l < lanes; ++l) ctx.fillText('Lane ' + (l + 1), 10, top + l * lh + 12);
     ctx.font = '12px system-ui, sans-serif';
-    if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.edge, 0.7); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
-    if (armed) {   // the armed track: an amber marker and frame
-      ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 4, h - 1);
-      ctx.strokeStyle = alpha(C.armedMark, 0.8); ctx.lineWidth = 1; ctx.strokeRect(0.5, top + 0.5, v.width - 1, h - 2);
-    }
+    if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.gridBar, 0.35); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
+    if (armed) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 5, h - 1); }   // the armed track: an amber marker
   }
 
   drawGrid(ctx, top, h) {
@@ -137,13 +135,14 @@ export class Timeline {
   drawClip(ctx, t, i, c, col) {
     const v = this.view, r = v.clipRect(t, i);
     if (r.x > v.width || r.x + r.w < v.headerW) return;
-    const sel = this.isSel(t, i), muted = c.muted;
+    const sel = this.isSel(t, i), muted = c.muted || this.song.tracks[t].mute;
+    const lit = this.app.armed === t, fade = muted ? 0.4 : 1, all = fade * (lit ? 1 : 0.75);   // as ClipStyle in the desktop app
     ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height); ctx.clip();
-    ROUND(ctx, r.x, r.y, r.w, r.h, 3);
-    ctx.fillStyle = alpha(col, muted ? 0.07 : sel ? 0.34 : 0.16); ctx.fill();
-    ctx.strokeStyle = sel ? C.text : alpha(col, muted ? 0.35 : 0.75); ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
+    ROUND(ctx, r.x, r.y, r.w, r.h, 4);
+    ctx.fillStyle = alpha(col, sel ? 0.42 : (lit ? 0.12 : 0.08) * all); ctx.fill();
+    ctx.strokeStyle = sel ? C.text : alpha(col, muted ? 0.7 * all : lit ? 0.85 : 0.7); ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
     const bar = !v.isCollapsed(t);
-    if (bar) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, 13, [3, 3, 0, 0]); ctx.fillStyle = alpha(col, muted ? 0.14 : 0.52); ctx.fill(); }
+    if (bar) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, 13, [4, 4, 0, 0]); ctx.fillStyle = alpha(col, 0.45 * (lit ? 1 : 0.85) * fade); ctx.fill(); }
     // mini note preview
     let lo = 127, hi = 0, any = false;
     M.forEachClipNote(c, (_a, _l, n) => { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); any = true; });
@@ -154,14 +153,14 @@ export class Timeline {
         const x = v.beatToX(abs), w = Math.max(2, len * v.ppb - 1);
         if (x + w < v.headerW || x > v.width) return;
         const y = r.y + 4 + (bar ? 13 : 0) + (hi - n.pitch) * (room / span);
-        ctx.fillStyle = n.muted ? alpha(C.text, 0.3) : alpha(pitchColour(n.pitch), 0.35 + 0.65 * n.velocity);
+        ctx.fillStyle = n.muted ? alpha(C.text, 0.3) : alpha(pitchColour(n.pitch), muted ? all : lit ? 0.9 : 0.75);
         ctx.beginPath(); ctx.roundRect(x, y, w, nh, nh / 2); ctx.fill();
       });
     }
     ctx.restore();
     if (bar) {
       ctx.save(); ctx.beginPath(); ctx.rect(Math.max(r.x + 2, v.headerW), r.y, Math.max(0, r.x + r.w - 2 - Math.max(r.x + 2, v.headerW)), 13); ctx.clip();
-      ctx.fillStyle = muted ? C.dim : C.text; ctx.textAlign = 'left'; ctx.font = '10.5px system-ui, sans-serif';
+      ctx.fillStyle = alpha(C.text, 0.95 * fade); ctx.textAlign = 'left'; ctx.font = '10.5px system-ui, sans-serif';
       ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || (v.laneCount(t) > 1 ? 'Take ' + (c.lane + 1) : 'Clip ' + (i + 1))), Math.max(r.x + 5, v.headerW + 5), r.y + 7);
       ctx.font = '12px system-ui, sans-serif'; ctx.restore();
     }
@@ -185,7 +184,7 @@ export class Timeline {
 
   drawRuler(ctx) {
     const v = this.view, song = this.song, bb = v.barBeats;
-    ctx.fillStyle = C.deep; ctx.fillRect(0, 0, v.width, RULER_H);
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.width, RULER_H);
     ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, 0, v.width - v.headerW, RULER_H); ctx.clip();
     const first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
     const barStep = Math.max(1, Math.ceil(46 / (v.ppb * bb)));   // label every n-th bar when zoomed out
@@ -195,10 +194,10 @@ export class Timeline {
       if (bar) {
         if ((n - 1) % barStep) continue;
         ctx.fillStyle = C.gridBar; ctx.fillRect(x, 6, 1, RULER_H - 6);
-        ctx.fillStyle = C.text; ctx.fillText(v.ppb >= 28 ? n + '.1' : String(n), x + 4, 17);
+        ctx.fillStyle = C.dim; ctx.fillText(v.ppb >= 28 ? n + '.1' : String(n), x + 4, 17);
       } else if (v.ppb >= 28) {
         ctx.fillStyle = C.gridBeat; ctx.fillRect(x, RULER_H - 8, 1, 8);
-        ctx.fillStyle = C.faint; ctx.fillText(`${n}.${(b % bb) + 1}`, x + 4, 17);
+        ctx.fillStyle = alpha(C.dim, 0.65); ctx.fillText(`${n}.${(b % bb) + 1}`, x + 4, 17);
       }
     }
     song.markers.forEach((m) => {
@@ -212,7 +211,7 @@ export class Timeline {
       ctx.fillStyle = C.accent; ctx.fillText(s.name, x0 + 4, RULER_H - 11);
     });
     ctx.restore();
-    ctx.fillStyle = C.deep; ctx.fillRect(0, 0, v.headerW, RULER_H);
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.headerW, RULER_H);
     ctx.fillStyle = C.dim; ctx.fillText('+ Add track', 12, RULER_H / 2);
     ctx.fillStyle = C.edge; ctx.fillRect(0, RULER_H - 1, v.width, 1);
   }

@@ -1,8 +1,10 @@
 // Colours of the default "Midnight berry" theme (Source/Palette.h). Track colours are layers of the cake, notes are sprinkles.
 export const C = {
-  bg: '#2b1f38', text: '#fbeef8', dim: '#b9a3c4', control: '#473659', accent: '#ff85bd', alert: '#ff6b6b', card: '#30243f', edge: '#5a4670',
-  laneArmed: '#4a3052', lane: '#36294a', deep: '#1f1629', gridBeat: '#7a62a0', gridSub: '#5f4a82', gridBar: '#b89ad8', playhead: '#fff0b8',
+  bg: '#2b1f38', text: '#fbeef8', dim: '#b9a3c4', control: '#473659', accent: '#ff85bd', alert: '#ff6b6b', edge: '#5a4670',
+  deep: '#1f1629', gridBeat: '#7a62a0', gridSub: '#5f4a82', gridBar: '#b89ad8', playhead: '#fff0b8',
   panel: '#3a2c4a', panelEdge: '#6d5688', highlight: '#7a2f55', faint: '#8f7a9e', recording: '#d9453f', armedMark: '#f0b46a', muteWash: '#1c1c20',
+  headerArmed: '#45304f', laneSunk: '#281e37', laneLit: '#3b2846',   // lanes are lane.darker(0.35); lit = 55 % towards laneArmed
+  rollBg: '#1d1428', rowWhite: '#271b34', rowBlack: '#1d1428', rollSub: '#2f2340', rollBar: '#6e5a82',
 };
 export const SWATCHES = ['#f2799f', '#f594b8', '#ffb08a', '#ffcb8a', '#d79cf0', '#b49bf5', '#8f9df2', '#8cc4f2'];
 export const SWATCH_NAMES = ['Cherry', 'Rose', 'Peach', 'Apricot', 'Orchid', 'Wisteria', 'Periwinkle', 'Ice'];

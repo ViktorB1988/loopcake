@@ -46,17 +46,17 @@ export class Roll {
     const tr = song.tracks[this.ref.t], col = trackColour(tr), gb = v.gridBottom();
     v.clipStart = c.start; v.clipLength = c.length;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.width, v.height);
+    ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, v.width, v.height);
     ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'middle';
     const extent = c.loop > 0 ? c.loop : c.length, x0 = v.beatToX(0), x1 = v.beatToX(extent);
     ctx.save(); ctx.beginPath(); ctx.rect(KEY_W, RULER_H, v.width - KEY_W, gb - RULER_H); ctx.clip();
     // rows
     for (let p = v.topPitch, y = RULER_H; y < gb; --p, y += v.rowH) {
-      ctx.fillStyle = isBlack(p) ? C.deep : C.lane; ctx.fillRect(KEY_W, y, v.width, v.rowH);
+      ctx.fillStyle = isBlack(p) ? C.rowBlack : C.rowWhite; ctx.fillRect(KEY_W, y, v.width, v.rowH);
       if (p % 12 === 0) { ctx.fillStyle = alpha(C.gridBar, 0.25); ctx.fillRect(KEY_W, y + v.rowH - 1, v.width, 1); }
     }
     // outside the clip (or the loop pattern): shaded
-    ctx.fillStyle = alpha(C.muteWash, 0.55);
+    ctx.fillStyle = alpha(C.rollBg, 0.6);
     ctx.fillRect(KEY_W, RULER_H, Math.max(0, x0 - KEY_W), gb - RULER_H); ctx.fillRect(x1, RULER_H, v.width, gb - RULER_H);
     // grid
     const bb = M.barBeats(song), step = v.snapStep, first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
@@ -64,7 +64,7 @@ export class Roll {
       const rel = a - c.start, x = Math.round(v.beatToX(rel));
       const beat = Math.abs(a - Math.round(a)) < 1e-9, bar = beat && Math.round(a) % bb === 0;
       if (!beat && v.ppb * step < 10) continue;
-      ctx.fillStyle = bar ? alpha(C.gridBar, 0.6) : beat ? alpha(C.gridBeat, 0.45) : alpha(C.gridSub, 0.3); ctx.fillRect(x, RULER_H, 1, gb - RULER_H);
+      ctx.fillStyle = bar ? C.rollBar : beat ? C.control : C.rollSub; ctx.fillRect(x, RULER_H, 1, gb - RULER_H);
     }
     // notes (repeats of a looped clip dim)
     if (c.loop > 0) for (let r = 1; r * c.loop < c.length; ++r) for (const n of c.notes) this.drawNote(ctx, { ...n, start: n.start + r * c.loop }, col, false, true);
@@ -111,7 +111,7 @@ export class Roll {
 
   drawRuler(ctx, c, bb) {
     const v = this.view;
-    ctx.fillStyle = C.deep; ctx.fillRect(0, 0, v.width, RULER_H);
+    ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, v.width, RULER_H);
     ctx.save(); ctx.beginPath(); ctx.rect(KEY_W, 0, v.width - KEY_W, RULER_H); ctx.clip();
     const first = Math.floor(v.viewStart + c.start), last = Math.ceil(v.xToBeat(v.width) + c.start);
     for (let b = first; b <= last; ++b) {
@@ -124,7 +124,7 @@ export class Roll {
 
   drawVelocity(ctx, c, col) {
     const v = this.view, top = v.height - VEL_H - SB;
-    ctx.fillStyle = C.deep; ctx.fillRect(0, top, v.width, VEL_H);
+    ctx.fillStyle = C.rollBg; ctx.fillRect(0, top, v.width, VEL_H);
     ctx.fillStyle = C.dim; ctx.textAlign = 'right'; ctx.fillText('velocity', KEY_W - 4, top + VEL_H / 2); ctx.textAlign = 'left';
     ctx.save(); ctx.beginPath(); ctx.rect(KEY_W, top, v.width - KEY_W, VEL_H); ctx.clip();
     c.notes.forEach((n, k) => {
