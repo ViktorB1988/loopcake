@@ -142,19 +142,22 @@ export class RollTouch extends Fingers {
     const r = this.owner, v = r.view, c = r.clip(r.app.history.current);
     g.e = fake(e); g.pitch = v.topPitch; g.view = v.viewStart;
     if (!c) return;
-    if (y < ROLL_RULER && x >= KEY_W) { g.on = 'seek'; return r.down(g.e); }
+    const long = () => this.hold(g, () => { r.cancel(); r.menu(x, y, g.e.clientX, g.e.clientY); });   // long press: the menu
+    if (y < ROLL_RULER && x >= KEY_W) { g.on = 'seek'; long(); return r.down(g.e); }
     if (y > v.height - VEL_H - SB) { g.on = 'vel'; return r.down(g.e); }
     if (x < KEY_W) { g.on = 'keys'; return; }
     g.k = v.hitNote(c.notes, x, y);
-    g.on = this.mode === 'erase' ? 'erase' : g.k >= 0 ? 'note' : 'empty';
+    g.on = this.mode === 'erase' && !r.tools.pick ? 'erase' : g.k >= 0 ? 'note' : 'empty';   // (picking a template erases nothing)
     if (g.on === 'erase') this.erase(x, y);
+    else long();
   }
   drag(e, { x, y }, g) {
     const r = this.owner, v = r.view;
-    if (!r.isOpen) return;   // closed by another finger
+    if (!r.isOpen || g.held) return;   // closed by another finger, or a long press opened the menu
     if (g.on === 'seek' || g.on === 'vel') return r.move(e);
     if (g.on === 'erase') return this.erase(x, y);
     if (g.on === 'keys') { v.topPitch = g.pitch + Math.round((y - g.y0) / v.rowH); v.clamp(); return r.redraw(); }
+    if (r.tools.pick) return;   // a swipe while picking a template draws nothing
     if (!g.dragging) {
       g.dragging = true;
       if (g.on === 'note') {
@@ -174,10 +177,12 @@ export class RollTouch extends Fingers {
   }
   end(e, { x, y }, g) {
     const r = this.owner;
+    if (g.held) return;
     if (g.on === 'seek' || g.on === 'vel') return r.up();
-    if (g.on === 'erase') { const s = r.preview; r.preview = null; if (s) r.app.commit(s, 'Delete notes', true); r.sel = []; return r.redraw(); }
+    if (g.on === 'erase') { const s = r.preview; r.preview = null; if (s) r.commit(s, 'Delete notes'); r.sel = []; return r.redraw(); }
     if (g.dragging) return r.up();
     if (g.moved) return;
+    if (r.tools.pick) { r.tools.pickNote(g.on === 'note' ? g.k : -1); return; }
     if (g.on === 'note') {
       r.sel = this.mode === 'select' ? (r.sel.includes(g.k) ? r.sel.filter((q) => q !== g.k) : [...r.sel, g.k]) : [g.k];
       r.redraw();

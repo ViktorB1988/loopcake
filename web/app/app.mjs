@@ -38,9 +38,10 @@ function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 7
 const app = {
   get history() { return history; }, armed: 0, solo: -1,
   position: () => (ready ? engine.beats : lastBeats),
+  notice(text) { setStatus(text, true); },
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); soundPanel.close(); afterEdit(); },
-  openRoll(t, i) { closeSteps(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i); },
-  rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
+  openRoll(t, i) { closeSteps(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i, timeline.sel); },
+  rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = roll.group ? `Notes: ${roll.group.length} clips` : `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
   seek(beat) { lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
   // for the step sequencer
@@ -55,7 +56,7 @@ const app = {
   },
   addTrack() { if (rec) return; const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); },
-  selectionChanged() { steps.follow(); },
+  selectionChanged() { followRoll(); steps.follow(); },
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
   renumbering() { this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
   // ---- clipboard (outlives tab changes)
@@ -380,9 +381,11 @@ window.addEventListener('keydown', (e) => {
   if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
   else if (ctrl && k === 's') { e.preventDefault(); $('save').click(); }
-  else if (ctrl && ['c', 'x', 'v', 'a', 'd'].includes(k)) { if (document.activeElement === $('roll') ? roll.key(e) : timeline.key(e)) e.preventDefault(); }
+  else if (ctrl && ['c', 'x', 'v', 'a', 'd'].includes(k)) {   // in the Notes view they work on notes; without any, on clips as usual
+    if (document.activeElement === $('roll') ? roll.key(e) || ('cxv'.includes(k) && timeline.key(e)) : timeline.key(e)) e.preventDefault();
+  }
   else if (k === ' ') { e.preventDefault(); togglePlay(); }
-  else if (!ctrl && !input.keysOn && !e.repeat && k === 'g') toggleSteps();
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 'g' && document.activeElement !== $('roll')) toggleSteps();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'e' && app.armed >= 0) app.openSound({ t: app.armed });
   else if (soundPanel.isOpen && k === 'escape') soundPanel.close();
   else if (steps.isOpen && k === 'escape') steps.menu ? steps.closeMenu() : closeSteps();
@@ -397,6 +400,13 @@ window.addEventListener('keydown', (e) => {
 $('snap').onchange = (e) => { roll.view.snapIndex = +e.target.value; e.target.blur(); roll.redraw(); };
 $('rq').onchange = (e) => e.target.blur();   // or the computer keys would not play while it has the focus
 $('rquant').onclick = () => roll.key({ key: 'q' });
+$('requal').onclick = () => roll.tools.startPick('length');
+$('rgaps').onclick = () => roll.tools.startPick('gap');
+$('rripple').onclick = () => roll.tools.toggleRipple();
+$('rothers').onclick = () => { roll.others = (roll.others + 1) % 3; roll.showState(); roll.redraw(); };
+$('rless').onclick = () => roll.tools.changeBars(-1);
+$('rmore').onclick = () => roll.tools.changeBars(1);
+$('rmenu').onclick = (e) => roll.tools.menu(e.clientX, e.clientY);
 $('rclose').onclick = () => roll.close();
 // ---- tempo, master, bottom tabs, menus, the "no MIDI" banner
 let bannerClosed = false;
@@ -444,6 +454,15 @@ function toggleSteps() {
   roll.close();
   if (!rec && timeline.sel.length && history.current.tracks[timeline.sel[0][0]]) app.arm(timeline.sel[0][0]);   // opened for the highlighted clip
   steps.open(); $('tabsteps').classList.add('on'); timeline.resize();
+}
+// An open Notes view shows what is highlighted in the timeline: one clip, or several edited together.
+function followRoll() {
+  if (!roll.isOpen) return;
+  const sel = timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]);
+  if (!sel.length) return;
+  const main = sel.find(([t, i]) => t === roll.ref.t && i === roll.ref.i) ?? sel[sel.length - 1];
+  const shown = roll.group ?? [[roll.ref.t, roll.ref.i]];
+  if (shown.map(String).sort().join(';') !== sel.map(String).sort().join(';')) roll.open(...main, sel, false);
 }
 function toggleNotes() {
   if (roll.isOpen) return roll.close();

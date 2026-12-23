@@ -27,9 +27,9 @@
  input[type=file]{display:none} #pos{font:bold 20px system-ui,sans-serif;font-variant-numeric:tabular-nums;min-width:68px}
  #status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #status.err{color:#ff6b6b}
  canvas{display:block;width:100%;min-height:0;outline:none;touch-action:none}
-#tl{flex:1} #rollwrap{display:none;flex:0 0 280px;flex-direction:column;border-top:2px solid #ff85bd}
- #rollbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:#1d1428;color:#b9a3c4}
- #roll{flex:1}
+#tl{flex:1} #rollwrap{display:none;flex:0 0 280px;min-height:0;flex-direction:column;border-top:2px solid #ff85bd}
+ #rollbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:3px 10px;background:#1d1428;color:#b9a3c4}
+ #roll{flex:1;min-height:0}
  select{font:inherit;color:#fbeef8;background:#473659;border:1px solid #5a4670;border-radius:6px;padding:3px}
 #kbwrap{display:none;flex:0 0 auto;padding:4px 10px;background:#1f1629;border-top:1px solid #5a4670;align-items:center;gap:10px;color:#b9a3c4}
  #kb{position:relative;height:64px;flex:1;touch-action:none;user-select:none}
@@ -101,7 +101,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 .phone #tl{min-height:0}
 .phone[data-tab=notes] #tl,.phone[data-tab=steps] #tl,.phone[data-tab=pads] #tl{display:none}
 .phone #rollwrap,.phone #stepwrap{flex:1 1 0;min-height:0;border-top:0}
-.phone #rollbar{overflow-x:auto;white-space:nowrap} .phone #stepbar{overflow-x:auto} .phone #steptitle{display:none}
+.phone #rollbar{overflow-x:auto;white-space:nowrap;flex-wrap:nowrap} .phone #rollbar>*{flex:none} .phone #stepbar{overflow-x:auto} .phone #steptitle{display:none}
 .phone #mseg{padding:6px 8px 0} .phone #mseg button,.phone #mpadbar button{flex:1}
 .phone #mpadbar{display:none;padding:6px 8px} .phone[data-tab=pads] #mpadbar{display:flex}
 .phone #mpadbar .name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -144,7 +144,10 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 <canvas id="tl" tabindex="0"></canvas>
 <div id="rollwrap"><div id="rollbar"><b id="rolltitle" style="color:#fbeef8">Notes</b>
  Snap <select id="snap"><option value="0">1/4</option><option value="1">1/8</option><option value="2" selected>1/16</option><option value="3">1/32</option></select>
- <button id="rquant">Quantize (Q)</button><button id="rclose">Close (Esc)</button>
+ <button id="rquant">Quantize (Q)</button>
+<button id="requal" title="Give notes the length of a note you click (L)">Equal length</button><button id="rgaps" title="Space notes like two notes you click (G)">Even gaps</button>
+<button id="rripple" title="Ripple: deleting a note, or Equal length, moves the later notes along">Ripple</button><button id="rothers" title="Show the other clips and tracks faintly behind the notes">Show others: off</button>
+<button id="rless" title="One bar shorter">- bar</button><button id="rmore" title="One bar longer">+ bar</button><button id="rmenu" title="All note tools (right-click in the notes)">Tools...</button><button id="rclose">Close (Esc)</button>
  <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
  <canvas id="roll" tabindex="0"></canvas></div>
 <div id="stepwrap"><div id="stepbar"><b id="steptitle">Step sequencer</b><span id="stephint"></span>

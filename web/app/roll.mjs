@@ -4,6 +4,8 @@ import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName } from './roll-geometry.mjs';
 import { RollTouch } from './touch.mjs';
+import { RollTools } from './roll-tools.mjs';
+import { buildGroup, writeGroup, validRefs, inGap, gaps } from './roll-group.mjs';
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 const f32 = Math.fround;
@@ -13,25 +15,42 @@ export class Roll {
     this.canvas = canvas; this.app = app; this.view = new RollView();
     this.ref = null; this.sel = []; this.drag = null; this.preview = null; this.marquee = null; this.lastLen = 0; this.guides = [];
     this.touch = new RollTouch(this); this.touchUi = false;
+    this.tools = new RollTools(this); this.others = 0;   // shown faintly behind: 0 nothing, 1 the track's other clips, 2 also other tracks
     this.attach();
   }
   get isOpen() { return !!this.ref; }
   song() { return this.preview ?? this.app.history.current; }
-  clip(song = this.song()) { return this.ref ? song.tracks[this.ref.t]?.clips[this.ref.i] : null; }
-
-  open(t, i) {
-    this.ref = { t, i }; this.sel = []; this.preview = null;
-    const c = this.clip(this.app.history.current); if (!c) return this.close();
-    this.sync(true); this.canvas.focus(); this.app.rollChanged?.();
+  // The clip being edited. With several highlighted clips (`group`: their [track, clip] pairs) it is the temporary clip that holds all their
+  // notes; it is kept per song, so that note numbers stay the same across the roll's own edits.
+  clip(song = this.song()) {
+    if (!this.ref) return null;
+    if (!this.group) return song.tracks[this.ref.t]?.clips[this.ref.i];
+    let merged = this.merged.get(song);
+    if (!merged && validRefs(song, this.group).length === this.group.length) this.merged.set(song, merged = buildGroup(song, this.group));
+    return merged;
   }
-  close() { this.ref = null; this.drag = null; this.preview = null; this.app.rollChanged?.(); }
+
+  open(t, i, members = null, focus = true) {
+    this.group = members?.length > 1 && members.some(([a, b]) => a === t && b === i) ? members.map((m) => [...m]) : null;
+    this.merged = new WeakMap(); this.expected = null;
+    this.ref = { t, i }; this.sel = []; this.preview = null; this.tools.reset(); this.showState();
+    const c = this.clip(this.app.history.current); if (!c) return this.close();
+    this.sync(true); if (focus) this.canvas.focus(); this.app.rollChanged?.();
+  }
+  close() { this.ref = null; this.drag = null; this.preview = null; this.tools.reset(); this.app.rollChanged?.(); }
   // call after the song changed (undo, edits elsewhere): closes when the clip is gone
   sync(fit = false) {
+    if (this.group) {
+      if (validRefs(this.app.history.current, this.group).length < this.group.length) { this.group = null; this.sel = []; this.app.rollChanged?.(); }
+      else if (!fit && this.app.history.current !== this.expected) this.sel = [];   // changed elsewhere (undo ...): the numbers may differ
+    }
+    if (this.tools.pick && this.app.history.current !== this.expected) this.tools.pick.first = -1;   // (the note picked first may be another one now)
+    this.expected = this.app.history.current;
     const c = this.clip(this.app.history.current);
     if (!c) return this.close();
     this.sel = this.sel.filter((k) => k < c.notes.length);
     const v = this.view; v.clipStart = c.start; v.clipLength = c.length;
-    if (fit) { v.viewStart = -0.25; v.ppb = Math.max(20, Math.min(120, (v.width - KEY_W - 20) / Math.max(1, c.loop > 0 ? c.loop : c.length))); v.ensureVisible(c.notes); }
+    if (fit) { v.viewStart = -0.25; v.ppb = Math.max(20, Math.min(120, (v.width - KEY_W - 20) / Math.max(1, c.loop > 0 ? c.loop : c.length))); const main = this.group?.findIndex(([a, b]) => a === this.ref.t && b === this.ref.i); v.ensureVisible(this.group ? c.notes.filter((n) => n.src === main) : c.notes); }
     this.redraw();
   }
   resize() {
@@ -41,6 +60,9 @@ export class Roll {
     if (this.ref) this.draw();   // at once: the resized canvas is empty until then
   }
   redraw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.ref) this.draw(); }); } }
+
+  // Commits a song made by this view.
+  commit(song, label) { this.expected = song; this.app.commit(song, label, true); }
 
   // ---- drawing --------------------------------------------------------------------------------------------------
   draw() {
@@ -61,6 +83,7 @@ export class Roll {
     // outside the clip (or the loop pattern): shaded
     ctx.fillStyle = alpha(C.rollBg, 0.6);
     ctx.fillRect(KEY_W, RULER_H, Math.max(0, x0 - KEY_W), gb - RULER_H); ctx.fillRect(x1, RULER_H, v.width, gb - RULER_H);
+    if (this.group) { ctx.fillStyle = alpha(C.deep, 0.75); for (const [a, b] of gaps(c)) ctx.fillRect(v.beatToX(a), RULER_H, (b - a) * v.ppb, gb - RULER_H); }
     // grid
     const bb = M.barBeats(song), step = v.snapStep, first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
     for (let a = Math.floor((v.viewStart + c.start) / step) * step; a <= v.xToBeat(v.width) + c.start; a += step) {
@@ -69,6 +92,9 @@ export class Roll {
       if (!beat && v.ppb * step < 10) continue;
       ctx.fillStyle = bar ? C.rollBar : beat ? C.control : C.rollSub; ctx.fillRect(x, RULER_H, 1, gb - RULER_H);
     }
+    const mark = this.tools.beatMark;
+    if (mark !== null) { ctx.fillStyle = alpha(C.accent, 0.25); ctx.fillRect(v.beatToX(mark), RULER_H, v.ppb, gb - RULER_H); }
+    if (this.others) this.drawOthers(ctx, song, c);
     // notes (repeats of a looped clip dim)
     if (c.loop > 0) for (let r = 1; r * c.loop < c.length; ++r) for (const n of c.notes) this.drawNote(ctx, { ...n, start: n.start + r * c.loop }, col, false, true);
     c.notes.forEach((n, k) => this.drawNote(ctx, n, col, this.sel.includes(k), false));
@@ -79,6 +105,10 @@ export class Roll {
       const m = this.marquee; ctx.fillStyle = alpha(C.accent, 0.15); ctx.strokeStyle = C.accent;
       ctx.fillRect(m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0); ctx.strokeRect(m.x0 + .5, m.y0 + .5, m.x1 - m.x0, m.y1 - m.y0);
     }
+    if (this.tools.pick?.first >= 0 && c.notes[this.tools.pick.first]) {
+      const q = v.noteRect(c.notes[this.tools.pick.first]); ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.strokeRect(q.x - 2, q.y - 2, q.w + 4, q.h + 4);
+    }
+    if (this.tools.hint) { ctx.fillStyle = C.text; ctx.textAlign = 'center'; ctx.fillText(this.tools.hint, (v.width + KEY_W) / 2, RULER_H + 12); ctx.textAlign = 'left'; }
     ctx.restore();
     this.drawKeys(ctx);
     this.drawRuler(ctx, c, bb);
@@ -91,6 +121,29 @@ export class Roll {
     const total = Math.max(extent + 2, v.xToBeat(v.width) + 1), tw = (v.width - KEY_W) * Math.min(1, (v.width - KEY_W) / v.ppb / total);
     ROUND(ctx, KEY_W + (v.width - KEY_W - tw) * Math.max(0, v.viewStart + 1) / Math.max(1e-6, total), v.height - SB + 3, Math.max(20, tw), 6, 3);
     ctx.fillStyle = alpha(C.gridBar, 0.5); ctx.fill();
+  }
+
+  // Notes around the clip, faint, to line things up.
+  drawOthers(ctx, song, c) {
+    const draw = (clip, col) => {
+      for (let base = 0; base < clip.length - 1e-9; base += clip.loop > 0 ? clip.loop : clip.length)
+        for (const n of clip.notes) {
+          const at = base + n.start;
+          if (at >= -1e-9 && at < clip.length - 1e-9) this.drawNote(ctx, { ...n, start: clip.start + at - c.start }, col, false, true);
+        }
+    };
+    if (this.others > 1) song.tracks.forEach((tr, t) => { if (t !== this.ref.t) tr.clips.forEach((o, i) => { if (!this.member(t, i)) draw(o, trackColour(tr)); }); });
+    const own = song.tracks[this.ref.t];
+    own.clips.forEach((o, i) => { if (!this.member(this.ref.t, i)) draw(o, trackColour(own)); });
+  }
+  member(t, i) { return this.group ? this.group.some(([a, b]) => a === t && b === i) : t === this.ref.t && i === this.ref.i; }
+  showState() {   // the toolbar buttons follow the modes
+    const $ = (id) => document.getElementById(id);
+    $('requal').classList.toggle('on', this.tools.pick?.kind === 'length');
+    $('rgaps').classList.toggle('on', this.tools.pick?.kind === 'gap');
+    $('rripple').classList.toggle('on', this.tools.ripple);
+    $('rothers').classList.toggle('on', this.others > 0);
+    $('rothers').textContent = ['Show others: off', 'Show other clips', 'Show clips + tracks'][this.others];
   }
 
   drawNote(ctx, n, col, sel, ghost) {
@@ -140,8 +193,13 @@ export class Roll {
 
   // ---- editing --------------------------------------------------------------------------------------------------
   // Applies fn(clip) to a copy of the song's clip; returns the new song (or null).
-  withClip(song, fn) {
-    const r = M.changeTrack(song, this.ref.t, (tr) => fn(tr.clips[this.ref.i]));
+  withClip(song, fn) { return this.edit(song, fn); }
+  // fn(clip, clips, index of the clip in clips) on a copy; with several clips the changed notes go back to their clips.
+  edit(song, fn) {
+    if (!this.group) return M.changeTrack(song, this.ref.t, (tr) => { fn(tr.clips[this.ref.i], tr.clips, this.ref.i); })?.song ?? null;
+    const merged = structuredClone(this.clip(song));
+    const r = M.changeSong(song, (s) => { fn(merged, [merged], 0); writeGroup(s, this.group, merged, M.barBeats(s)); });
+    if (r) this.merged.set(r.song, merged);
     return r?.song ?? null;
   }
   pos(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
@@ -162,7 +220,9 @@ export class Roll {
   down(e) {
     if (!this.ref) return;
     const { x, y } = this.pos(e), v = this.view, song = this.app.history.current, c = this.clip(song);
-    this.canvas.setPointerCapture(e.pointerId); this.canvas.focus();
+    this.canvas.focus();
+    if (e.button === 2) return this.menu(x, y, e.clientX, e.clientY);
+    this.canvas.setPointerCapture(e.pointerId);
     if (y < RULER_H && x >= KEY_W) { this.drag = { kind: 'seek' }; return this.app.seek(c.start + v.snap(v.xToBeat(x), e.altKey)); }
     const vk = v.hitVel(c.notes, x, y);
     if (vk >= 0 || (y > v.height - VEL_H - SB && y < v.height - SB && x >= KEY_W)) {
@@ -171,6 +231,7 @@ export class Roll {
       this.drag = { kind: 'vel', song, k: vk, moved: false }; return this.redraw();
     }
     const k = v.hitNote(c.notes, x, y);
+    if (this.tools.pick) return this.tools.pickNote(k);
     if (k < 0) {
       this.drag = { kind: 'marquee', x0: x, y0: y, base: e.shiftKey ? this.sel : [] };
       if (!e.shiftKey) this.sel = [];
@@ -183,6 +244,16 @@ export class Roll {
     this.drag = { kind: edge === 'r' ? 'resize' : edge === 'l' ? 'resizeStart' : 'move', song, k, edge, x0: x, y0: y, beat0: v.xToBeat(x), pitch0: n.pitch,
       start0: n.start, moved: false, orig: this.sel.map((q) => ({ ...c.notes[q] })), sel: [...this.sel] };
     this.redraw();
+  }
+
+  // Right click or long press at a point of the canvas (page position for the popup).
+  menu(x, y, px, py) {
+    const c = this.clip(this.app.history.current), v = this.view;
+    if (!c || this.tools.cancelPick()) return;
+    if (y < RULER_H) { if (x >= KEY_W && !this.group) this.tools.rulerMenu(px, py, v.xToBeat(x)); return; }
+    const k = v.hitNote(c.notes, x, y);
+    if (k >= 0 && !this.sel.includes(k)) { this.sel = [k]; this.redraw(); }
+    this.tools.menu(px, py);
   }
 
   move(e) {
@@ -208,6 +279,7 @@ export class Roll {
       let dt = v.snap(d.start0 + (v.xToBeat(x) - d.beat0), off) - d.start0;
       const dp = v.yToPitch(y) - d.pitch0 - (v.yToPitch(d.y0) - d.pitch0);
       const minStart = Math.min(...d.orig.map((n) => n.start)); dt = Math.max(dt, -minStart);
+      if (this.group && inGap(c0, d.start0 + dt)) return;   // (nothing can be dropped between the clips)
       const maxPitch = Math.max(...d.orig.map((n) => n.pitch)), minPitch = Math.min(...d.orig.map((n) => n.pitch));
       const dpp = Math.max(-minPitch, Math.min(127 - maxPitch, dp));
       s = this.withClip(d.song, (cl) => { d.sel.forEach((k, j) => { cl.notes[k].start = d.orig[j].start + dt; cl.notes[k].pitch = d.orig[j].pitch + dpp; }); return true; });
@@ -239,7 +311,7 @@ export class Roll {
     if (d?.kind === 'marquee') { this.marquee = null; return this.redraw(); }
     if (d?.moved && this.preview) {
       const s = this.preview; this.preview = null;
-      this.app.commit(s, d.kind === 'vel' ? 'Velocity' : d.kind === 'move' ? 'Move notes' : 'Resize notes', true);
+      this.commit(s, d.kind === 'vel' ? 'Velocity' : d.kind === 'move' ? 'Move notes' : 'Resize notes');
     } else this.preview = null;
     this.redraw();
   }
@@ -250,6 +322,7 @@ export class Roll {
   }
 
   dbl(e) {   // double click on empty space: a new note of the last used length
+    if (e.button !== 0 || this.tools.pick) return;
     const { x, y } = this.pos(e), c = this.clip(this.app.history.current);
     if (c && this.view.hitNote(c.notes, x, y) < 0) this.addNote(x, y, true);
   }
@@ -258,12 +331,12 @@ export class Roll {
     const v = this.view, c = this.clip(this.app.history.current);
     if (!c || x < KEY_W || y < RULER_H || y > v.gridBottom()) return -1;
     const extent = c.loop > 0 ? c.loop : c.length, start = Math.max(0, Math.floor((v.xToBeat(x) + c.start) / v.snapStep + 1e-9) * v.snapStep - c.start);
-    if (start >= extent) return -1;
+    if (start >= extent || (this.group && inGap(c, start))) return -1;
     const len = Math.min(this.lastLen || v.snapStep, extent - start), pitch = Math.max(0, Math.min(127, v.yToPitch(y)));
     const s = this.withClip(this.app.history.current, (cl) => { cl.notes.push(M.newNote(start, len, pitch, f32(0.8))); return true; });
     if (!s) return -1;
     const k = this.clip(s).notes.length - 1;
-    if (commit) { this.app.commit(s, 'Add note', true); this.sel = [k]; this.redraw(); } else this.preview = s;
+    if (commit) { this.commit(s, 'Add note'); this.sel = [k]; this.redraw(); } else this.preview = s;
     return k;
   }
 
@@ -282,15 +355,17 @@ export class Roll {
     const song = this.app.history.current, c = this.clip(song), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, v = this.view;
     if (!c) return false;
     const sel = this.sel.filter((q) => q < c.notes.length), all = ctrl && k === 'a';
-    const apply = (label, fn) => { const s = this.withClip(song, fn); if (!s) return false; if (JSON.stringify(this.clip(s).notes) === JSON.stringify(c.notes)) return true; this.app.commit(s, label, true); return true; };
-    if (k === 'escape') { this.close(); return true; }
+    const apply = (label, fn) => { const s = this.withClip(song, fn); if (!s) return false; if (JSON.stringify(this.clip(s).notes) === JSON.stringify(c.notes)) return true; this.commit(s, label); return true; };
+    if (k === 'escape') { if (!this.tools.cancelPick()) this.close(); return true; }
+    if (ctrl && k === 'c') return this.tools.copy();
+    if (ctrl && k === 'x') return this.tools.copy(true);
+    if (ctrl && k === 'v') return this.tools.paste();
+    if (!ctrl && k === 'g') { this.tools.startPick('gap'); return true; }
+    if (!ctrl && k === 'l') { this.tools.startPick('length'); return true; }
     if (all) { this.sel = c.notes.map((_n, q) => q); this.redraw(); return true; }
     if (!sel.length && k !== 'q') return false;
     const extent = c.loop > 0 ? c.loop : c.length;
-    if (k === 'delete' || k === 'backspace') {
-      const ok = apply('Delete notes', (cl) => { const gone = new Set(sel); cl.notes = cl.notes.filter((_n, q) => !gone.has(q)); return true; });
-      this.sel = []; return ok;
-    }
+    if (k === 'delete' || k === 'backspace') return this.tools.remove();
     if (k === 'arrowup' || k === 'arrowdown') {
       const d = (k === 'arrowup' ? 1 : -1) * (e.shiftKey ? 12 : 1);
       if (sel.some((q) => c.notes[q].pitch + d < 0 || c.notes[q].pitch + d > 127)) return true;
@@ -305,7 +380,7 @@ export class Roll {
       const d = (k === ']' ? 1 : -1) * v.snapStep;
       return apply('Note length', (cl) => { for (const q of sel) cl.notes[q].length = Math.max(MIN_LEN, cl.notes[q].length + d); return true; });
     }
-    if (k === 'm' && !ctrl) { const on = !sel.every((q) => c.notes[q].muted); return apply('Mute notes', (cl) => { for (const q of sel) cl.notes[q].muted = on; return true; }); }
+    if (k === 'm' && !ctrl) return this.tools.mute();
     if (k === 'q' && !ctrl) {   // quantize the selected notes, or all of them when none is selected
       const which = sel.length ? sel : c.notes.map((_n, q) => q);
       return apply('Quantize', (cl) => {
