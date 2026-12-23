@@ -1,0 +1,84 @@
+// The built-in instruments as the picker lists them (port of the list in Source/MainTracks.cpp): [label, description, search words]
+// per category. The label in lower case is the name in model.INSTRUMENTS, except where `name` says otherwise.
+import { INSTRUMENTS } from '../model.mjs';
+
+const LIST = `
+Classic|Synth|Subtractive: saw oscillator, low-pass filter|synth subtractive saw filter
+Classic|Piano|Electric piano, FM style|piano keys electric ep rhodes tine
+Classic|Drum machine=drums|16 synthesized pads, notes C1 and up|drum drums kit beat percussion kick snare
+Keys|Organ|Drawbar organ: sustained, no decay|organ drawbar hammond church keys
+Bass|Bass|Punchy saw plus sub-octave, low-pass filtered|bass sub low 808 bassline
+Bass|Sub bass|Pure low sine, very deep|sub bass sine deep low 808
+Bass|Reese bass|Three detuned saws that growl and drift|reese bass dnb drum and bass detuned growl techno dark
+Bass|FM bass|Hard, metallic FM bass that mellows out|fm bass growl metallic dx digital techno
+Bass|Moog bass|Fat, round saw + square bass with a soft sweep|moog bass analog fat round classic synth
+Bass|Wobble bass|Filter wobbling about 2.5 times a second|wobble bass dubstep lfo wub
+Bass|Rumble bass|Saturated deep sine: the dark rumble under a kick|rumble bass techno kick sub saturated dark low
+Bass|Pluck bass|Round plucked string bass|pluck bass string finger acoustic electric
+Acid|Acid bass|Resonant saw with a filter sweep on every note|acid bass 303 resonant squelch sweep tb
+Acid|Acid square|Square wave 303 bass with a filter sweep|acid square 303 bass resonant tb sweep
+Acid|Acid lead|Higher, squelchy saw lead|acid lead 303 squelch resonant melody
+Acid|Squelch|Extreme resonance and a fast filter zap|squelch zap resonant acid scream
+Acid|Acid stab|Short, snappy filtered chord stab|acid stab chord short house
+Acid|Rave stab|Five detuned saws, short and bright|rave stab supersaw hoover chord
+Acid|Acid pluck|Resonant saw pluck with a sweep|acid pluck 303 short sweep
+Leads and winds|Lead|Square lead with pulse-width movement|lead square pulse melody solo
+Leads and winds|Saw lead|Two detuned saws with vibrato|saw lead supersaw detuned trance solo
+Leads and winds|Chip lead|25 % pulse wave, 8-bit game sound|chip chiptune 8-bit game pulse square
+Leads and winds|Brass|Saw section whose filter opens after the attack|brass trumpet horn section stab
+Leads and winds|Flute|Soft sine with breath noise and vibrato|flute wind breath recorder woodwind
+Wood and brass|Clarinet|Hollow, woody reed (odd harmonics)|clarinet wood woodwind reed hollow orchestra
+Wood and brass|Oboe|Nasal, penetrating double reed|oboe wood woodwind reed nasal orchestra
+Wood and brass|Bassoon|Low, reedy and warm|bassoon wood woodwind reed low orchestra
+Wood and brass|Saxophone|Reedy sax with delayed vibrato and a little growl|sax saxophone alto tenor jazz wood brass reed
+Wood and brass|Trumpet|Bright brass that blats open on every note|trumpet brass horn bright fanfare
+Wood and brass|Trombone|Darker, slower brass|trombone brass slide horn dark
+Wood and brass|French horn|Mellow, round brass with a soft attack|french horn brass mellow round orchestra
+Wood and brass|Recorder|Pure, simple wooden flute with a little chiff|recorder wood flute woodwind pure simple
+Wood and brass|Pan flute|Airy flute with plenty of breath|pan flute panpipes breath airy wood woodwind
+Wooden percussion|Xylophone|Bright wooden bars with a quick 'tok'|xylophone wood mallet bars percussion marimba wooden
+Wooden percussion|Wood block|Short, hollow wooden knock|wood block woodblock knock percussion click wooden
+Wooden percussion|Temple block|Rounder, lower wooden thump|temple block wood thump percussion hollow wooden
+Wooden percussion|Log drum|Round slit-drum tone that drops in pitch|log drum slit drum wood tongue amapiano percussion wooden
+Wooden percussion|Claves|Two hard sticks: a very short tick|claves sticks wood tick percussion wooden
+Pads and strings|Strings|Warm detuned pad with a slow attack|strings pad ensemble warm ambient orchestra
+Pads and strings|Warm pad|Slow, dark and wide pad|pad warm ambient soft atmosphere
+Ambient|Drone|Deep, slowly breathing low drone|drone ambient dark low sustain atmosphere
+Ambient|Glass pad|Pure, glassy pad with slow shimmer|glass pad ambient pure crystal atmosphere
+Ambient|Choir pad|Soft, airy vocal-like pad|choir pad voice vocal ambient aah
+Ambient|Shimmer|Octave and fifth partials that swell and fade|shimmer ambient octave swell evolving
+Ambient|Dark pad|Heavy, muffled, very slow pad|dark pad ambient heavy cinematic low
+Ambient|Air pad|Breathy pad with filtered noise|air breath wind noise texture ambient
+Ambient|Bowed pad|Slow bowed string swell|bowed strings cello swell ambient
+Ambient|Crystal|Slow FM bell pad that evolves|crystal bell fm evolving ambient glass
+Ambient|Aurora|Glowing partials that drift in and out|aurora ambient shimmer glow evolving northern lights
+Ambient|Tape pad|Warm pad with wobbling tape pitch|tape pad lofi wobble warm vintage ambient
+Ambient|Cathedral|Huge, slow church organ|cathedral organ church choir pipe ambient
+Ambient|Frozen|Icy detuned saws with a slowly moving filter|frozen ice cold pad saw ambient evolving
+Ambient|Nebula|Evolving FM cloud with a touch of noise|nebula space cloud fm evolving ambient texture
+Ambient|Music box|Tiny, delicate music box|music box lullaby toy bell ambient
+Noise|White noise|Steady white noise, tone sets the brightness|white noise hiss static sound effect
+Noise|Pink noise|Softer noise with less treble|pink noise rain soft hiss
+Noise|Brown noise|Deep rumbling noise|brown noise red rumble low thunder
+Noise|Wind|Noise that whistles around the played pitch|wind whistle noise ambient air howl
+Noise|Waves|Swelling, rolling ocean noise|waves ocean sea surf noise ambient
+Noise|Steam|Short hissing burst|steam hiss burst noise snare riser
+Noise|Crackle|Sparse pops like vinyl or fire|crackle vinyl fire pops dust noise
+Plucked and mallets|Pluck|Plucked string (Karplus-Strong)|pluck guitar string acoustic karplus
+Plucked and mallets|Harp|Bright, long ringing string|harp string pluck ring
+Plucked and mallets|Bell|FM bell, rings and fades|bell chime glockenspiel fm
+Plucked and mallets|Vibraphone|Soft mallet tone with tremolo|vibraphone vibes mallet tremolo jazz
+Plucked and mallets|Marimba|Short, woody mallet|marimba xylophone mallet wood
+Plucked and mallets|Kalimba|Plinky thumb piano|kalimba thumb piano mbira pluck`;
+
+export const ITEMS = LIST.trim().split('\n').map((line) => {
+  const [category, label, detail, words] = line.split('|');
+  const [shown, name = shown.toLowerCase()] = label.split('=');
+  return { category, label: shown, detail, words, index: INSTRUMENTS.indexOf(name) };
+});
+
+// Every word typed has to appear in the label or the search words.
+export function search(query) {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return ITEMS.filter((it) => terms.every((q) => (it.label.toLowerCase() + ' ' + it.words).includes(q)));
+}

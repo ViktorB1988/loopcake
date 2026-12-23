@@ -20,6 +20,12 @@
  .pk{position:absolute;top:0;height:100%;background:#fbeef8;border:1px solid #5a4670;border-radius:0 0 4px 4px;box-sizing:border-box}
  .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:#ff85bd}
  button.rec.on{background:#d9453f;color:#fff}
+ #picker{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw - 16px);flex-direction:column;background:#1f1629;border:1px solid #ff85bd;border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
+ #picker input{margin:8px;font:inherit;background:#473659;color:#fbeef8;border:1px solid #5a4670;border-radius:6px;padding:5px 8px}
+ #picker .list{overflow:auto;padding:0 4px 4px} #picker h3{margin:8px 8px 2px;font-size:11px;text-transform:uppercase;color:#ff85bd}
+ #picker .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:4px 8px}
+ #picker .item small{display:block;color:#b9a3c4} #picker .item:hover,#picker .item:focus{background:#473659} #picker .item.current{outline:1px solid #ff85bd}
+ #picker .hint{padding:4px 10px 8px;color:#b9a3c4;font-size:12px}
  #foot{flex:0 0 auto;display:flex;justify-content:flex-end;gap:8px;padding:2px 10px;background:#1f1629;border-top:1px solid #5a4670}
 </style></head><body>
 <div id="bar">
@@ -47,6 +53,7 @@
  <button id="rquant">Quantize (Q)</button><button id="rclose">Close (Esc)</button>
  <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
  <canvas id="roll" tabindex="0"></canvas></div>
+<div id="picker" role="dialog" aria-label="Instruments"></div>
 <div id="foot">
  <a href="https://github.com/ViktorB1988/loopcake" target="_blank" rel="noopener" title="Free software under the GPLv3" style="color:#b9a3c4;font-size:12px;margin-right:8px">Source (GPLv3)</a>
  <a href="../legal/impressum.html" target="_blank" style="color:#b9a3c4;font-size:12px;margin-right:8px">Impressum</a>

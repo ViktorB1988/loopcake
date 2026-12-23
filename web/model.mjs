@@ -608,6 +608,27 @@ export const moveTrack = (song, from, to) => !validTrack(song, from) || !validTr
 
 // Generic property change on a track / the song (cutoff, volume, name, mute, effects, ...). `change(trackCopy)` mutates a copy.
 export const changeTrack = (song, t, change) => !validTrack(song, t) ? null : edit(song, (s) => { change(s.tracks[t]); return done(s, t); });
+// Tone / decay an instrument starts with (cutoff, resonance), as in MainComponent::setTrackInstrument.
+const START_SOUND = { synth: [0.65, 0.1], drums: [1, 0.5], piano: [0.5, 0.5], bass: [0.45, 0.4], organ: [0.6, 0.5], pluck: [0.7, 0.6],
+  strings: [0.6, 0.5], bell: [0.5, 0.5], lead: [0.7, 0.3], 'white noise': [0.9, 0.5], 'pink noise': [0.9, 0.5],
+  'brown noise': [0.9, 0.5], steam: [0.9, 0.5], crackle: [0.9, 0.5] };   // everything else: [0.55, 0.5]
+
+// Gives a track another built-in instrument. Every instrument keeps its own envelope: the current custom one is put aside
+// and the new instrument's comes back.
+export function setTrackInstrument(song, t, instrument) {
+  if (!validTrack(song, t) || instrument === INSTRUMENT_VST || !INSTRUMENTS[instrument] || song.tracks[t].instrument === instrument) return null;
+  return changeTrack(song, t, (tr) => {
+    if (tr.env.custom) {
+      const kept = tr.envStash.find((s) => s.instrument === tr.instrument);
+      if (kept) kept.env = tr.env; else tr.envStash.push({ instrument: tr.instrument, env: tr.env });
+    }
+    const k = tr.envStash.findIndex((s) => s.instrument === instrument);
+    tr.env = k >= 0 ? tr.envStash.splice(k, 1)[0].env : newEnv();
+    tr.instrument = instrument;
+    const [cutoff, resonance] = START_SOUND[INSTRUMENTS[instrument]] ?? [0.55, 0.5];
+    tr.cutoff = f(cutoff); tr.resonance = f(resonance);
+  });
+}
 export const changeSong = (song, change) => edit(song, (s) => { change(s); return true; });
 
 // ---- undo / redo ------------------------------------------------------------------------------------------------

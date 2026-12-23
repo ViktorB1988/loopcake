@@ -5,6 +5,7 @@ import { writeSnapshot } from '../snapshot.mjs';
 import { Timeline } from './timeline.mjs';
 import { Roll } from './roll.mjs';
 import { Input } from './input.mjs';
+import { Picker } from './picker.mjs';
 import { notesFromEvents, addRecordedClip } from './record.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -22,19 +23,28 @@ const app = {
   addTrack() { const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); },
   selectionChanged() {},
+  pickInstrument(t, y) {
+    if (rec) return;
+    if (this.armed !== t) this.toggleArm(t);   // so that what is played sounds the instrument being tried
+    picker.open(history.current.tracks[t].instrument, y, {
+      preview: (i) => sync(M.setTrackInstrument(history.current, t, i)?.song ?? history.current),
+      choose: (i) => { const r = M.setTrackInstrument(history.current, t, i); r ? this.commit(r.song, 'Instrument', true) : sync(); },
+    });
+  },
 };
 const timeline = new Timeline($('tl'), app);
 const roll = new Roll($('roll'), app);
 const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => engine?.midi(st, a, b, ts) });
+const picker = new Picker($('picker'));
 const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
 window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
 function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
 function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
-async function sync() {      // hand the song to the engine (playback position survives)
+async function sync(song = history.current) {      // hand the song to the engine (playback position survives)
   if (!engine) return;
   const seq = ++loadSeq, at = engine.beats;
-  const n = await engine.loadSong(writeSnapshot(history.current));
+  const n = await engine.loadSong(writeSnapshot(song));
   if (n < 0 && seq === loadSeq) setStatus('The engine rejected the song', true);
   else if (playing === false) engine.setPosition(at);
 }

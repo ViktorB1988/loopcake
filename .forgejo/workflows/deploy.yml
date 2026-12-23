@@ -24,6 +24,7 @@ jobs:
           node web/test_geometry.mjs
           node web/test_roll_geometry.mjs
           node web/test_record.mjs
+          node web/test_instruments.mjs
       - name: Build the audio engine
         run: sh web/build.sh
       - name: Engine test

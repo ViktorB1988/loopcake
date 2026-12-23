@@ -84,7 +84,7 @@ export class Timeline {
     ctx.fillStyle = tr.mute ? C.dim : C.text; ctx.textAlign = 'left';
     ctx.fillText((coll ? '\u25b8 ' : '\u25be ') + (tr.name || 'Track ' + (t + 1)), 14, top + 15);
     if (!coll) {
-      ctx.fillStyle = C.dim; ctx.fillText(M.INSTRUMENTS[tr.instrument] ?? '', 14, top + 33);
+      ctx.fillStyle = C.dim; ctx.fillText((M.INSTRUMENTS[tr.instrument] ?? '') + ' \u25be', 14, top + 33);   // click: instrument picker
       if (lanes > 1) ctx.fillText(lanes + ' take lanes', 14, top + 49);
     }
     // arm / mute chips
@@ -259,6 +259,7 @@ export class Timeline {
     if (y - top < 24 && x > v.headerW - 58 && x < v.headerW - 32) return this.app.toggleArm(t);
     if (y - top < 24 && x >= v.headerW - 32) return this.app.edit(M.changeTrack(this.app.history.current, t, (tr) => { tr.mute = !tr.mute; }), 'Mute');
     if (x > v.headerW - 8) return;
+    if (!v.isCollapsed(t) && y - top >= 24 && y - top < 42) return this.app.pickInstrument(t, this.canvas.getBoundingClientRect().top + top + 42);
     this.app.edit(M.changeTrack(this.app.history.current, t, (tr) => { tr.collapsed = !tr.collapsed; }), 'Collapse');
   }
 
