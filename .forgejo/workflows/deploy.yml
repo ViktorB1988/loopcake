@@ -1,0 +1,48 @@
+# Push to QA or LIVE on the Forgejo server: test, build the engine, publish that stage.
+# The runner mounts the web server's stage folder into the job (see server/setup-stages.sh).
+name: Deploy
+
+on:
+  push:
+    branches: [QA, LIVE]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: emscripten/emsdk:7.0.5
+      volumes:
+        - /var/www/loopcake/stages:/deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Quick tests
+        run: |
+          set -e
+          for f in web/*.mjs web/app/*.mjs web/host/*.mjs web/host/worklet.js; do node --check "$f"; done
+          node web/test_geometry.mjs
+          node web/test_roll_geometry.mjs
+          node web/test_record.mjs
+      - name: Build the audio engine
+        run: sh web/build.sh
+      - name: Engine test
+        run: node web/test_host.mjs
+      - name: Publish
+        run: |
+          set -e
+          case "$GITHUB_REF_NAME" in
+            QA) stage=qa ;;
+            LIVE) stage=live ;;
+            *) echo "Run this on the QA or LIVE branch."; exit 1 ;;
+          esac
+          new=/deploy/$stage.new
+          rm -rf "$new" "/deploy/$stage.old"
+          mkdir -p "$new/app" "$new/host"
+          cp web/model.mjs web/snapshot.mjs "$new/"
+          cp web/app/index.html web/app/*.mjs "$new/app/"
+          cp web/host/engine-client.mjs web/host/worklet.js web/host/engine.wasm "$new/host/"
+          echo "$GITHUB_SHA" > "$new/version.txt"
+          if [ -d "/deploy/$stage" ]; then mv "/deploy/$stage" "/deploy/$stage.old"; fi
+          mv "$new" "/deploy/$stage"
+          echo "Published $GITHUB_SHA to $stage"
