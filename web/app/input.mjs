@@ -15,7 +15,9 @@ export class Input {
   }
   setStatus(t) { this.midiText = t; if (this.statusEl) this.statusEl.textContent = t; }
 
-  async startMidi() {
+  // Opened once, however often it is asked for: every MIDI access has its own ports, a second one would deliver each note twice.
+  startMidi() { return this.opening ??= this.openMidi(); }
+  async openMidi() {
     if (!navigator.requestMIDIAccess) return this.setStatus('MIDI: not supported by this browser (computer keys and the on-screen keyboard still work)');
     try {
       const acc = await navigator.requestMIDIAccess();
@@ -30,7 +32,7 @@ export class Input {
         this.setStatus(names.length ? 'MIDI: ' + names.join(', ') : this.devices.length ? 'MIDI: all controllers switched off' : 'MIDI: no device found');
       };
       hook(); acc.onstatechange = hook; this.rehook = hook;
-    } catch (e) { this.setStatus('MIDI: ' + (e.message || 'access denied')); }
+    } catch (e) { this.opening = null; this.setStatus('MIDI: ' + (e.message || 'access denied')); }
   }
   toggleDevice(name) {
     this.off.has(name) ? this.off.delete(name) : this.off.add(name);

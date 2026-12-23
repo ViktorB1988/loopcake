@@ -40,6 +40,7 @@
  #songtabs .tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:170px;padding:1px 4px 1px 12px;border:1px solid #ff85bd;border-bottom:0;border-radius:6px 6px 0 0;background:#2b1f38}
  #songtabs button{background:none;border:0;padding:0 8px}
  #banner{display:flex;gap:10px;align-items:center;align-self:center;margin:0 8px 6px;padding:3px 6px 3px 14px;background:#ff85bd;color:#1f1629;border-radius:6px;font-size:12px;box-shadow:0 0 0 100vmax #1d1428;clip-path:inset(-4px -100vmax -6px)}
+ #soundhint{position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:40;width:max-content;box-sizing:border-box;max-width:90vw;text-align:center;padding:14px 22px;background:#ff85bd;color:#1f1629;font-weight:700;font-size:16px;border-radius:10px;box-shadow:0 8px 30px #0008}
  #banner[hidden]{display:none} #banner button{background:#c9698f;color:#1f1629;border:0;padding:2px 8px}
  #timesig,#bar .right button{min-width:48px}
  #tabs{align-items:center} #tabs .hint{flex:1;color:#b9a3c4;padding-left:8px;white-space:nowrap;overflow:hidden}
@@ -115,6 +116,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 .phone .popup.text{top:8px!important;bottom:auto!important;left:8px!important;right:8px!important;border-radius:12px;border-width:1px}
 @media (pointer:coarse){ button,select{min-height:44px} .popup button{min-height:44px;align-items:center} }
 </style></head><body>
+<div id="soundhint" role="status" hidden>Click or tap once to enable sound</div>
 <nav id="menubar"></nav>
 <div id="songtabs"></div>
 <div id="bar">

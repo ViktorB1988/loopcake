@@ -123,7 +123,15 @@ var timeline = new Timeline($('tl'), app);   // (var: saveNow may look before it
 const roll = new Roll($('roll'), app);
 const steps = new Steps({ wrap: $('stepwrap'), canvas: $('steps'), title: $('steptitle'), hint: $('stephint'), grid: $('sgrid'),
   quantize: $('squant'), clear: $('sclear'), less: $('sless'), more: $('smore') }, app);
-const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => chords.midi(st, a, b, ts) });
+const input = new Input({ keyboardEl: $('kb'), statusEl: $('midistat'), onMidi: (st, a, b, ts) => { if (!ready && st === 0x90 && b > 0) soundHint(); chords.midi(st, a, b, ts); } });
+// A controller key is no user gesture: a key played while the sound is still off gets a hint instead of silence.
+function soundHint() {
+  if (audioFailed) return;   // the error is in the status line; the next click tries again, not every note
+  startAudio();   // works without a click where the site is already allowed to play sound
+  if (ctx?.state !== 'running' && !navigator.userActivation?.hasBeenActive) $('soundhint').hidden = false;   // (no hint for the app's own keys)
+}
+// Where MIDI access was granted on an earlier visit, listen from the start (this shows no permission prompt).
+navigator.permissions?.query({ name: 'midi' }).then((p) => { if (p.state === 'granted') input.startMidi(); }).catch(() => {});
 let chordFallback = 0;   // the key for chords while the armed track has no notes
 const chords = new Chords((st, a, b, ts) => engine?.midi(st, a, b, ts), () => scaleMask(chordKey(history.current, app.armed, chordFallback)));
 const picker = new Picker($('picker'));
@@ -223,9 +231,9 @@ function renderTabs() {
 
 // ---- transport
 // Browsers only allow sound after a click or key press, so the engine starts on the first one. The promise is true once it is ready.
-let starting = null, queued = null;
+let starting = null, queued = null, audioFailed = false;
 function startAudio() {
-  return starting ??= boot().then((ok) => { ready = ok; if (!ok) starting = null; return ok; });
+  return starting ??= boot().then((ok) => { ready = ok; audioFailed = !ok; $('soundhint').hidden = true; if (!ok) starting = null; return ok; });
 }
 // Play / record pressed before the engine is ready: only the last press counts, so that an impatient second one does not stop it again.
 function whenReady(action) {
@@ -251,7 +259,7 @@ async function boot() {
 // The events a browser accepts as a user gesture (Escape and the start of a touch do not count).
 const firstGesture = (e) => {
   if (e.key === 'Escape' || (e.type === 'pointerdown' && e.pointerType !== 'mouse')) return;
-  startAudio();
+  startAudio(); $('soundhint').hidden = true;   // (the sound is on its way)
   if (ctx?.state === 'suspended') ctx.resume();   // if the browser did not count an earlier event, the first resume() is still waiting
 };
 for (const type of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(type, firstGesture, true);
