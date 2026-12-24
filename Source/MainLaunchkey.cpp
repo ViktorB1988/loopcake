@@ -206,12 +206,18 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         const auto* c = stepClip();
         return c == nullptr ? Launchkey::pads : juce::jmax(1, (int) std::ceil(contentBeats(*c) / owner.stepSeq.gridBeats() - 1.0e-9));
     }
-    // The note of the chosen sound that starts in this step (-1 = none).
+    // The note of the chosen sound that starts in this step, else a longer one reaching into it (-1 = none).
     int noteAt(const Clip& c, int step) const
     {
-        const double unit = owner.stepSeq.gridBeats();
+        const double unit = owner.stepSeq.gridBeats(), lo = step * unit - unit / 2, hi = step * unit + unit / 2;
+        const int pitch = stepPitch();
+        const bool drums = isDrumTrack();
+        const auto same = [pitch, drums](const Note& n) { return drums ? drumIndex(n.pitch) == drumIndex(pitch) : n.pitch == pitch; };
         for (int k = 0; k < (int) c.notes.size(); ++k)
-            if (c.notes[(size_t) k].pitch == stepPitch() && (int) std::floor(c.notes[(size_t) k].start / unit + 1.0e-6) == step)
+            if (const auto& n = c.notes[(size_t) k]; same(n) && n.start >= lo && n.start < hi)
+                return k;
+        for (int k = 0; k < (int) c.notes.size(); ++k)
+            if (const auto& n = c.notes[(size_t) k]; same(n) && n.start < lo && n.start + n.length > step * unit + 1.0e-6)
                 return k;
         return -1;
     }
@@ -249,6 +255,9 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
             n.start = step * owner.stepSeq.gridBeats();
             n.length = juce::jmin(owner.stepSeq.newStepLength(), contentBeats(*c) - n.start);
             n.pitch = stepPitch();
+            for (const auto& o : c->notes)   // does not run into the next note of the same pitch
+                if (o.pitch == n.pitch && o.start > n.start + 1.0e-6)
+                    n.length = juce::jmin(n.length, o.start - n.start);
             n.velocity = 0.787f;
             c->notes.push_back(n);
         }

@@ -7,6 +7,7 @@ import { Timeline } from './timeline.mjs';
 import { Roll } from './roll.mjs';
 import { Steps } from './steps.mjs';
 import { Input } from './input.mjs';
+import { Launchkey, isDawPort } from './launchkey.mjs';
 import { Picker } from './picker.mjs';
 import { ArpPanel } from './arp-panel.mjs';
 import { TonePanel } from './tone-panel.mjs';
@@ -26,7 +27,7 @@ import { MidiLearn } from './midi-learn.mjs';
 import { LearnPanel } from './learn-panel.mjs';
 import { CloudApi } from './cloud-api.mjs';
 import { CloudPanel } from './cloud-panel.mjs';
-import { setTheme, THEME_NAMES, SWATCH_NAMES } from './palette.mjs';
+import { setTheme, THEME_NAMES, SWATCH_NAMES, trackColour } from './palette.mjs';
 import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
 import * as files from './local-file.mjs';
@@ -195,6 +196,36 @@ function runMidiAction(action, v) {
   else if (action === 'nextTrack') step(1);
   else if (action === 'previousTrack') step(-1);
 }
+// ---- Novation Launchkey in DAW mode (launchkey.mjs); it comes and goes with the other MIDI devices
+const launchkey = new Launchkey({
+  get song() { return history.current; }, get armed() { return app.armed; }, arm: (t) => app.arm(t), get locked() { return !!rec; },
+  get stepsOpen() { return steps.isOpen; }, openSteps: () => { if (!steps.isOpen) toggleSteps(); }, closeSteps: () => closeSteps(),
+  get stepsClip() { return steps.ref && steps.ref.i >= 0 ? steps.ref : null; }, get unit() { return steps.unit; },
+  commit: (song, key) => app.soundEdit(song, key), selectClip: (t, i) => app.selectClip(t, i),
+  get position() { return app.position(); }, get playing() { return playing; }, get recording() { return !!rec || stepRec.on; },
+  togglePlay: () => togglePlay(), stopAndRewind: () => { stopTransport(); app.seek(0); }, record: () => $('rec').click(),
+  undo: () => { if (!rec) travel('undo'); }, toggleLoop: () => $('loop').click(), toggleMetronome: () => $('metro').click(),
+  pad: (pitch, on, velocity) => input.play(pitch, on, velocity), colour: (t) => trackColour(history.current.tracks[t]),
+  say: (text) => setStatus(text), now: () => performance.now(),
+});
+let launchkeyPorts = '';
+input.onPorts = async (access) => {
+  const daw = (ports) => [...ports.values()].find((p) => isDawPort(p.name) && p.state !== 'disconnected');
+  const inp = daw(access.inputs), out = daw(access.outputs), ids = inp && out ? inp.id + ' ' + out.id : '';
+  if (ids === launchkeyPorts) return;   // (opening a port reports a change too)
+  launchkeyPorts = ids;
+  launchkey.disconnect(false);
+  if (!ids) return;
+  try {
+    await inp.open(); await out.open();
+    if (ids !== launchkeyPorts) return;   // (unplugged meanwhile)
+    inp.onmidimessage = (m) => launchkey.message(...m.data);
+    launchkey.connect((bytes) => out.send(bytes));
+  } catch { launchkeyPorts = ''; setStatus('Launchkey: its ports cannot be opened. Close other music programs (also the Loopcake desktop app) and reload.', true); }
+};
+setInterval(() => launchkey.update(), 60);
+window.addEventListener('pagehide', () => { launchkey.disconnect(); launchkeyPorts = ''; });
+window.addEventListener('pageshow', (e) => { if (e.persisted) input.rehook?.(); });
 const picker = new Picker($('picker'));
 const soundPanel = new SoundPanel($('sound'), app);
 const arpPanel = new ArpPanel($('arp'));

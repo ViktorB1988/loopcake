@@ -1,5 +1,6 @@
 // Live input: Web MIDI devices, the computer keyboard as a piano and an on-screen keyboard. All of them end in `onMidi(status, d1, d2, timeStamp)`.
 import { noteForKey } from './keymap.mjs';
+import { isDawPort } from './launchkey.mjs';
 
 const BLACK = [1, 3, 6, 8, 10];
 
@@ -27,11 +28,13 @@ export class Input {
         const names = [];
         this.devices = [];
         acc.inputs.forEach((inp) => {
+          if (isDawPort(inp.name)) return;   // a Launchkey's control port: app.mjs hands it to launchkey.mjs
           const on = !this.off.has(inp.name);
           this.devices.push(inp.name); if (on) names.push(inp.name);
           inp.onmidimessage = on ? (m) => this.fromDevice(m, inp.name) : null;
         });
         this.setStatus(names.length ? 'MIDI: ' + names.join(', ') : this.devices.length ? 'MIDI: all controllers switched off' : 'MIDI: no device found');
+        this.onPorts?.(acc);
       };
       hook(); acc.onstatechange = hook; this.rehook = hook;
     } catch (e) { this.opening = null; this.setStatus('MIDI: ' + (e.message || 'access denied')); }

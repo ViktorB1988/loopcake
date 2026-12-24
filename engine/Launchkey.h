@@ -48,7 +48,7 @@ namespace Launchkey
         if (type != 0xb0)
             return {};
         if (channel == 7)
-            return d1 == 29 ? Event { Kind::padLayout, d2, 0 } : Event {};
+            return d1 == 29 ? Event { Kind::padLayout, d2 == 15 ? (int) drumLayout : d2, 0 } : Event {};   // (15 = drum pads handed to us)
         if (channel == 16 && d1 >= firstKnobCc && d1 < firstKnobCc + knobs)
             return { Kind::knob, d1 - firstKnobCc, d2 };
         if (channel == 15)
