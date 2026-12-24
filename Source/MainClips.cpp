@@ -198,7 +198,7 @@ void MainComponent::showLaneMenu(int t, int lane, double beat)
 {
     juce::PopupMenu m;
     m.addItem(1, "New clip here");
-    m.addItem(2, "Paste at position line", haveClipboardClip);
+    m.addItem(2, "Paste here", haveClipboardClip);
     m.addItem(3, "Select all from the position line onward");
     m.showMenuAsync(juce::PopupMenu::Options(), [this, t, lane, beat](int id)
     {
@@ -214,7 +214,7 @@ void MainComponent::showLaneMenu(int t, int lane, double beat)
             timeline.highlight({ { t, (int) clips.size() - 1 } });
         }
         else if (id == 2)
-            pasteClip();
+            pasteClipAt(t, lane, std::round(beat / timeline.clipSnap) * timeline.clipSnap);
         else if (id == 3)
             timeline.highlightFrom(sequencer.getPositionBeats());
     });
@@ -340,6 +340,38 @@ void MainComponent::pasteClip()
     timeline.selectedClipTrack = r.track;
     timeline.selectedClip = r.clip;
     publishSong();
+}
+
+// Several clips keep their distances, tracks and lanes relative to the first; a single one goes onto the clicked lane.
+// A clip that would run into another one moves on to just behind it.
+void MainComponent::pasteClipAt(int track, int lane, double beat)
+{
+    if (tracksLocked() || !haveClipboardClip || !SongEdit::validTrack(song, track))
+        return;
+    std::vector<std::pair<int, Clip>> group = clipboardGroup;
+    if (group.size() <= 1)
+        group = { { 0, clipboardClip } };
+    int first = group.front().first;
+    double lo = group.front().second.start;
+    for (const auto& [t, clip] : group)
+    {
+        first = juce::jmin(first, t);
+        lo = juce::jmin(lo, clip.start);
+    }
+    std::vector<std::pair<int, int>> placed;
+    for (const auto& [t, clip] : group)
+    {
+        const int target = juce::jmin((int) song.tracks.size() - 1, track + t - first);
+        if (const auto r = SongEdit::pasteClip(song, clip, target, beat + clip.start - lo, group.size() > 1 ? clip.lane : lane))
+            placed.emplace_back(r.track, r.clip);
+    }
+    if (placed.empty())
+        return;
+    publishSong();
+    timeline.selectedClipTrack = placed.front().first;
+    timeline.selectedClip = placed.front().second;
+    timeline.extraSel.assign(placed.begin() + 1, placed.end());
+    timeline.repaint();
 }
 
 void MainComponent::duplicateSelectedClip()

@@ -40,6 +40,7 @@ target_sources(CustomDAW PRIVATE
     Source/MainComponent.h
     Source/MainCommon.h
     Source/MainClips.cpp
+    Source/DemoSong.h
     Source/MainCloud.cpp
     Source/Cloud.cpp
     Source/Cloud.h

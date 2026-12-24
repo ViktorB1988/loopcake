@@ -80,10 +80,10 @@ MainComponent::MainComponent()
     chordButton.setMouseClickGrabsKeyboardFocus(false);
     chordButton.setTooltip("Chord mode: one key plays a chord in the key of the active track  [H]");
     chordButton.onClick = [this] { toggleChordMode(); };
-    // (chordButton is no longer shown in the header; chord mode is still toggled with H)
+    addChildComponent(chordButton);   // in the status row beside the MIDI devices, only while chord mode is on (H); a click turns it off
     quantizeButton.setTooltip("Snap recorded notes to the grid (grid: Transport menu)");
     updateQuantizeButton();
-    clickButton.setTooltip("Metronome  [M]  (speed: Transport menu)");
+    clickButton.setTooltip("Metronome  [M, with no clip highlighted]  (speed: Transport menu)");
     loopButton.setTooltip("Loop: repeat the highlighted clip(s), or the whole song. While recording, every pass becomes its own take");
     playButton.setTooltip("Play / stop  [Space]");
     recButton.setTooltip("Record  [R]   (hold it for a moment: record without playing the other tracks)");
@@ -257,6 +257,7 @@ MainComponent::MainComponent()
     {
         if (t < 0 || t >= (int) song.tracks.size())
             return;
+        area = getLocalArea(nullptr, area);   // callers give screen coordinates, a call-out inside this window wants its own
         auto panel = std::make_unique<ArpPanel>(song.tracks[(size_t) t].arp);
         panel->onChange = [this, t](const Arp& a)
         {
@@ -273,6 +274,7 @@ MainComponent::MainComponent()
     {
         if (t < 0 || t >= (int) song.tracks.size())
             return;
+        area = getLocalArea(nullptr, area);
         auto panel = std::make_unique<EnvPanel>(song.tracks[(size_t) t].env,
                                                 instrumentDefaultEnv(song.tracks[(size_t) t].instrument, song.tracks[(size_t) t].resonance),
                                                 instrumentHasEnvelope(song.tracks[(size_t) t].instrument));
@@ -293,6 +295,7 @@ MainComponent::MainComponent()
         if (t < 0 || t >= (int) song.tracks.size())
             return;
         const auto& tr = song.tracks[(size_t) t];
+        area = getLocalArea(nullptr, area);
         auto panel = std::make_unique<ToneBox>(tr.instrument == Instrument::synth, tr.cutoff, tr.resonance);
         panel->onChange = [this, t](int which, float value)
         {
@@ -924,7 +927,13 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (k == juce::KeyPress::returnKey)                                   openPreferredPanel();
     else if (k == juce::KeyPress::spaceKey)                                    togglePlay();
     else if (c == 'r' || c == 'R')                                             handleRecordKey();
-    else if (c == 'm' || c == 'M')                                             sequencer.setMetronome(!sequencer.isMetronomeOn());
+    else if (c == 'm' || c == 'M')   // mutes the highlighted clips; without any, the metronome (as in the web app)
+    {
+        if (tracksLocked() || timeline.allSelected().empty())   // (while recording no clip can be muted: the metronome stays reachable)
+            sequencer.setMetronome(!sequencer.isMetronomeOn());
+        else
+            toggleMuteSelectedClips();
+    }
     else if (k == juce::KeyPress::tabKey)                                      cycleArmedTrack();
     else if (k == juce::KeyPress(juce::KeyPress::tabKey, juce::ModifierKeys::shiftModifier, 0))   // the previous track
         setArmedTrack((armedTrack + (int) song.tracks.size() - 1) % (int) song.tracks.size());
@@ -1198,6 +1207,7 @@ void MainComponent::resized()
         notices.setVisible(noticeArea.getHeight() > 0);
     }
 
+    chordButton.setBounds(12 + (virtualKeyboard ? 420 : 220) + 8, getHeight() - statusH + 1, 64, statusH - 2);
     vkBar.setBounds(vkBar.isVisible() ? r.removeFromBottom(VirtualKeyboardBar::height) : juce::Rectangle<int>());   // (above the status row: the piano for the computer keys)
     dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
 

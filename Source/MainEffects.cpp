@@ -48,7 +48,7 @@ void MainComponent::laneSetting(int t, int lane, int what)
     if (t < 0 || t >= (int) song.tracks.size() || lane < 0 || lane >= 16)
         return;
     const auto mouse = juce::Desktop::getMousePosition();
-    const juce::Rectangle<int> area(mouse.x, mouse.y, 1, 1);
+    const auto area = getLocalArea(nullptr, juce::Rectangle<int>(mouse.x, mouse.y, 1, 1));   // (in this window's coordinates, for the call-outs)
     const juce::String key = "lane" + juce::String(t) + "_" + juce::String(lane) + "_";
 
     auto ownSound = [this, t, lane]() -> LaneSettings&

@@ -2,6 +2,7 @@
 #include "MainComponent.h"
 #include "MainCommon.h"
 #include "../engine/SongEdit.h"
+#include "DemoSong.h"
 
 juce::File MainComponent::dataDir()
 {
@@ -183,6 +184,16 @@ void MainComponent::openProject()
                              addProject(std::move(s), f, false);
                              rememberProject(f);
                          });
+}
+
+void MainComponent::openDemoSong()
+{
+    Song s;
+    if (!ProjectFile::fromJson(demoSongJson, s))
+        return;
+    addProject(std::move(s), juce::File(), false, true);
+    projectName = "Demo song";
+    refreshProjectTabs();
 }
 
 // ---- Several open projects (tabs) -----------------------------------------------------------------------------

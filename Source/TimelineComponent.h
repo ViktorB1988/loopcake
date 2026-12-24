@@ -89,6 +89,9 @@ public:
     std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenEnv;   // ENV button clicked   // volume line edited
+    // Where the ARP and ENV buttons of a track are on screen (the Track menu opens the same popups there).
+    juce::Rectangle<int> arpScreenArea(int t) const { return arpRect(t).getUnion(arpMoreRect(t)).translated(getScreenX(), getScreenY()); }
+    juce::Rectangle<int> envScreenArea(int t) const { return envRect(t).translated(getScreenX(), getScreenY()); }
     std::function<void(float volume)> onSetMaster;
     std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
     std::function<void(int track)> onDeleteTrack;

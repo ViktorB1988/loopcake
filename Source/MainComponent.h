@@ -177,6 +177,7 @@ private:
     void copySelectedClip();
     void cutSelectedClip();
     void pasteClip();
+    void pasteClipAt(int track, int lane, double beat);   // at a right-clicked place of a lane
     void moveTrack(int from, int to);
     void combineSelectedClips();
     void showClipMenu();   // right-click on a clip
@@ -225,6 +226,7 @@ private:
     bool doSave(const juce::File& f);
     void saveProject(bool saveAs, std::function<void()> then = {});
     void openProject();
+    void openDemoSong();   // the web app's demo song, in a new tab
     // Cloud storage (MainCloud.cpp)
     void cloudRequest(const juce::String& label, const juce::String& method, const juce::String& path, const juce::var& body, std::function<void(const Cloud::Reply&)> then);
     void cloudSignIn(std::function<void()> then, const juce::String& error = {});

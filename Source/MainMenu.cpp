@@ -41,6 +41,8 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(6, "Export MIDI file...");
             m.addItem(7, "Export WAV (audio)...");
             m.addSeparator();
+            m.addItem(58, "Demo song");
+            m.addSeparator();
             m.addItem(5, "Quit");
             break;
         case 1:
@@ -87,7 +89,24 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(192, "Add lane to the active track\tCtrl+L");
             m.addItem(21, "Change instrument...\tI");
             m.addItem(22, "Add effect...");
+            m.addItem(56, "Arpeggiator...");
+            m.addItem(57, "Envelope...");
             m.addItem(24, "Rename track\tF2");
+            {
+                const int now = o.song.tracks[(size_t) o.armedTrack].colour;
+                juce::PopupMenu colours;
+                colours.addItem(400, "Default", true, now < 0);
+                colours.addSeparator();
+                for (int k = 0; k < Palette::numSwatches; ++k)
+                {
+                    juce::PopupMenu::Item item(juce::String(juce::CharPointer_UTF8("\xe2\x97\x8f  ")) + Palette::swatchName(k));   // a coloured dot and the name
+                    item.itemID = 401 + k;
+                    item.colour = Palette::swatch(k);
+                    item.isTicked = now == k;
+                    colours.addItem(item);
+                }
+                m.addSubMenu("Colour", colours);
+            }
             m.addItem(25, "Open plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
             m.addItem(23, "Next track\tTab");
             m.addSeparator();
@@ -192,6 +211,11 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         o.copyClipsToProject(id - 300);
         return;
     }
+    if (id >= 400 && id < 401 + Palette::numSwatches)   // the colour of the active track
+    {
+        o.timeline.onSetTrackColour(o.armedTrack, id == 400 ? -1 : id - 401);
+        return;
+    }
     if (id >= 2000 && id < 2000 + (int) std::size(Palette::uiPercents))
     {
         Palette::applyUiScale(Palette::uiPercents[id - 2000]);
@@ -214,6 +238,9 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 5:  o.requestQuit(); break;
         case 53: o.cloudOpen(); return;
         case 54: o.cloudSave(); return;
+        case 58: o.openDemoSong(); return;
+        case 56: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenArp(o.armedTrack, o.timeline.arpScreenArea(o.armedTrack)); return;
+        case 57: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenEnv(o.armedTrack, o.timeline.envScreenArea(o.armedTrack)); return;
         case 55: o.cloudAccount(); return;
         case 6:  o.exportMidi(); break;
         case 8:  o.openAudioSettings(); return;

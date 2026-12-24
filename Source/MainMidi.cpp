@@ -675,6 +675,7 @@ void MainComponent::toggleChordMode()
 {
     chordMode = !chordMode.load();
     chordButton.setToggleState(chordMode.load(), juce::dontSendNotification);
+    chordButton.setVisible(chordMode.load());
     updateChordScale();
     statusMessage = chordMode.load() ? "Chord mode on: one key plays a chord." : "Chord mode off.";
     statusMessageUntilMs = juce::Time::getMillisecondCounter() + 5000;
