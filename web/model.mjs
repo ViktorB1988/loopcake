@@ -853,6 +853,16 @@ export function clipsInSection(song, sec) {
   return out;
 }
 
+// The section whose clips are exactly these (in any order), else -1: with them highlighted, Loop repeats the section.
+export function sectionOfClips(song, sel) {
+  if (!sel.length) return -1;
+  const want = new Set(sel.map(([t, i]) => t + ':' + i));
+  return song.sections.findIndex((sec) => {
+    const inside = clipsInSection(song, sec);
+    return inside.length === want.size && inside.every(([t, i]) => want.has(t + ':' + i));
+  });
+}
+
 // Makes a section of the highlighted clips (named with the first free letter). Result: { song, section } or null.
 export function createSection(song, sel) {
   if (song.sections.length >= MAX_SECTIONS) return null;

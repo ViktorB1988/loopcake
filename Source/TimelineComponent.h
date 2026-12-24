@@ -22,6 +22,7 @@ public:
     std::function<void(int track, bool mute)> onSetMute;
     bool vividClips = false;   // "different colour per track" is on: clips are drawn with more colour
     std::function<void(int section)> onRenameSection;
+    std::function<void(int section)> onLoopSection;
     std::function<void(int section)> onDeleteSection;
     std::function<void(int section)> onDuplicateSection;
     std::function<void(int section, double delta)> onMoveSection;   // a section dragged sideways (beats)

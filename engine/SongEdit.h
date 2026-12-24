@@ -580,6 +580,22 @@ namespace SongEdit
         return out;
     }
 
+    // The section whose clips are exactly these (in any order), else -1: with them highlighted, Loop repeats the section.
+    inline int sectionOfClips(const Song& s, std::vector<std::pair<int, int>> clips)
+    {
+        std::sort(clips.begin(), clips.end());
+        if (clips.empty())
+            return -1;
+        for (int k = 0; k < (int) s.sections.size(); ++k)
+        {
+            auto in = clipsInSection(s, s.sections[(size_t) k]);
+            std::sort(in.begin(), in.end());
+            if (in == clips)
+                return k;
+        }
+        return -1;
+    }
+
     // Moves a section and all its clips sideways (never before the song start). Clips landing on others become take lanes later.
     inline bool moveSection(Song& s, int k, double delta)
     {

@@ -60,6 +60,18 @@ const app = {
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = roll.group ? `Notes: ${roll.group.length} clips` : `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
   seek(beat) { ++seekCount; lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
+  // "Loop section" in a section's menu: highlights its clips and switches Loop on; stopped, the play bar goes to its start.
+  loopSection(k) {
+    const sec = history.current.sections[k];
+    if (!sec || rec) return;
+    const clips = M.clipsInSection(history.current, sec);
+    if (!clips.length) return;
+    timeline.setSelection(clips); this.selectionChanged();
+    loopSel = clips.map((c) => [...c]);   // (also while another loop is running)
+    loopOn = true; $('loop').classList.add('on');
+    if (!playing) this.seek(sec.start);
+    updateLoop();
+  },
   // for the step sequencer
   isPlaying: () => playing,
   locked: () => !!rec,
@@ -259,7 +271,7 @@ async function sync(song = history.current) {      // hand the song to the engin
   else if (playing === false) engine.setPosition(seeks === seekCount ? at ?? lastBeats : lastBeats);
   applyLaneSolo();
 }
-// The Loop button repeats the highlighted clips, else the whole song. A running loop keeps its clips when the highlight changes.
+// The Loop button repeats the highlighted clips (a section's clips: the section from its start to its end), else the whole song. A running loop keeps its clips when the highlight changes.
 let loopOn = false, loopSel = [], loopSent = '';
 function updateLoop() {
   if (!engine) return;

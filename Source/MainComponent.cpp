@@ -137,6 +137,7 @@ MainComponent::MainComponent()
         timeline.repaint();
     };
     timeline.onRenameSection = [this](int i) { renameSection(i); };
+    timeline.onLoopSection = [this](int i) { loopSection(i); };
     timeline.onDeleteSection = [this](int i)
     {
         if (tracksLocked() || !SongEdit::deleteSection(song, i))

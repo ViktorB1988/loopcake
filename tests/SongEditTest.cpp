@@ -780,6 +780,8 @@ int main()
         CHECK(SongEdit::createSection(s, { { 0, 0 }, { 0, 1 }, { 1, 0 } }) == 0 && s.sections[0].name == "A");
         CHECK(SongEdit::createSection(s, { { 2, 0 } }) == 1 && s.sections[1].name == "B");
         CHECK((int) SongEdit::clipsInSection(s, s.sections[0]).size() == 3);
+        CHECK(SongEdit::sectionOfClips(s, { { 1, 0 }, { 0, 1 }, { 0, 0 } }) == 0 && SongEdit::sectionOfClips(s, { { 2, 0 } }) == 1);
+        CHECK(SongEdit::sectionOfClips(s, { { 0, 0 } }) == -1 && SongEdit::sectionOfClips(s, {}) == -1);
         SongEdit::removeTrack(s, 0);                                           // the tracks below move up, the section shrinks
         CHECK(s.sections.size() == 2 && s.sections[0].firstTrack == 0 && s.sections[0].lastTrack == 0 && s.sections[1].firstTrack == 1);
         CHECK(SongEdit::moveSection(s, 0, 8.0) && s.sections[0].start == 8.0 && s.sections[0].end == 16.0);   // clips follow

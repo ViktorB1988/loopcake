@@ -47,8 +47,11 @@ export function addRecordedClip(song, track, notes, { startBeat, endBeat, quanti
   return { song: r.song, track, clip: r.song.tracks[track].clips.length - 1 };
 }
 
-// What the Loop button repeats: the given clips, else the whole song (rounded up to whole bars; an empty song: 4 bars). [lo, hi] or null.
+// What the Loop button repeats: a section whose clips are the given ones (from its start to its end), else the given clips, else the whole song
+// (rounded up to whole bars; an empty song: 4 bars). [lo, hi] or null.
 export function loopRange(song, sel) {
+  const sec = song.sections?.[M.sectionOfClips(song, sel)];
+  if (sec) return sec.end > sec.start + 0.25 ? [sec.start, sec.end] : null;
   const clips = sel.map(([t, i]) => song.tracks[t]?.clips[i]).filter(Boolean);
   let lo = 0, hi = 0;
   if (clips.length) { lo = Math.min(...clips.map((c) => c.start)); hi = Math.max(...clips.map((c) => c.start + c.length)); }

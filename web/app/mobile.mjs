@@ -145,6 +145,8 @@ export function initMobile(h) {
     if (next === state) return;
     state = next;
     body.dataset.tab = tab; body.classList.toggle('picked', n > 0);
+    // Highlighted clips swap the thumb bar for the edit bar: Play moves to the top, so that they (or their section) can be looped.
+    if (!body.classList.contains('land')) { if (n) move($('play'), transport); else thumb.insertBefore($('play'), $('rec')); }
     tabs.forEach((b) => b.classList.toggle('on', b.title.toLowerCase() === tab));
     name.textContent = n ? `${n} clip${n > 1 ? 's' : ''}` : h.songs.names()[h.songs.active()];
     undo.disabled = !app.history.canUndo; redo.disabled = !app.history.canRedo;

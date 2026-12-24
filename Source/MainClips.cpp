@@ -417,10 +417,16 @@ void MainComponent::splitSelectedClip()
 
 // ---- Loop and takes -------------------------------------------------------------------------------------------
 
-// What the Loop button repeats: the highlighted clips, else the whole song (rounded up to whole bars; an empty song: 4 bars).
+// What the Loop button repeats: a section whose clips are highlighted (from its start to its end), else the highlighted clips, else the whole song (rounded up to whole bars; an empty song: 4 bars).
 bool MainComponent::loopRange(double& lo, double& hi) const
 {
     const double bar = song.barBeats();
+    if (const int k = SongEdit::sectionOfClips(song, lastSolo); k >= 0)
+    {
+        lo = song.sections[(size_t) k].start;
+        hi = song.sections[(size_t) k].end;
+        return hi > lo + 0.25;
+    }
     if (!lastSolo.empty())
     {
         lo = 1.0e18;
@@ -460,6 +466,23 @@ void MainComponent::updateLoop()
         if (pos >= hi + 1.0e-6)
             sequencer.setPositionBeats(lo);   // the loop changed under the play bar: back into it
     }
+}
+
+// "Loop section" in a section's menu: highlights its clips and switches Loop on; stopped, the play bar goes to its start.
+void MainComponent::loopSection(int i)
+{
+    if (i < 0 || i >= (int) song.sections.size() || sequencer.isRecording())
+        return;
+    const auto clips = SongEdit::clipsInSection(song, song.sections[(size_t) i]);
+    if (clips.empty())
+        return;
+    timeline.highlight(clips);
+    lastSolo = clips;   // (also while another loop is running)
+    loopEnabled = true;
+    loopButton.setToggleState(true, juce::dontSendNotification);
+    if (!sequencer.isPlaying())
+        seek(song.sections[(size_t) i].start);
+    updateLoop();
 }
 
 void MainComponent::toggleLoop()

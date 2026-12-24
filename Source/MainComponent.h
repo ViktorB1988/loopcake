@@ -179,6 +179,7 @@ private:
     bool loopRange(double& lo, double& hi) const;                 // what the Loop button would repeat
     void updateLoop();
     void toggleLoop();
+    void loopSection(int i);
     std::vector<std::vector<Note>> splitIntoPasses(const std::vector<Note>& virtualNotes, double lo, double length, int passes) const;
     void copySelectedClip();
     void cutSelectedClip();

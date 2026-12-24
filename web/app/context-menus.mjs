@@ -125,6 +125,7 @@ export class ContextMenus {
   section(e, k) {
     const sc = this.song.sections[k], x = e.clientX, y = e.clientY;
     popupMenu(x, y, [
+      ['Loop section', () => this.app.loopSection(k), { enabled: M.clipsInSection(this.song, sc).length > 0 && !this.app.locked() }],
       [sc.collapsed ? 'Expand section' : 'Collapse section', () => this.toggleSection(k)],
       ['Rename section...', () => popupText(x, y, 'Section name', sc.name, (name) => { if (name) this.run(M.renameSection(this.song, k, name), 'Rename section'); })],
       ['Duplicate section', () => this.run(M.duplicateSection(this.song, k), 'Duplicate section')],

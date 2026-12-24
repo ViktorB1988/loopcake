@@ -1446,6 +1446,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 if (e.mods.isPopupMenu())
                 {
                     juce::PopupMenu menu;
+                    menu.addItem(6, "Loop section", !SongEdit::clipsInSection(song, song.sections[(size_t) k]).empty());
                     menu.addItem(3, song.sections[(size_t) k].collapsed ? "Expand section" : "Collapse section");
                     menu.addItem(1, "Rename section...");
                     menu.addItem(4, "Duplicate section");
@@ -1454,6 +1455,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
                         [this, k](int r)
                         {
+                            if (r == 6 && onLoopSection) onLoopSection(k);
                             if (r == 1 && onRenameSection) onRenameSection(k);
                             if (r == 2 && onDeleteSection) onDeleteSection(k);
                             if (r == 3 && onToggleSection) onToggleSection(k);

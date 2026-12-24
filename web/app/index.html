@@ -137,6 +137,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 .phone #mthumb>button,.phone #medit>button{flex:1;min-height:50px;max-width:90px}
 .phone #medit,.phone.picked #mthumb,.phone.land #mthumb{display:none}
 .phone.picked #medit{display:flex}
+@media (max-width:379px){.phone.picked #mtop{gap:4px;padding:4px} .phone.picked #mtop>button:not(.name){padding:4px 7px}}
 .phone #mnav{gap:0;background:var(--deep);order:9;padding-bottom:env(safe-area-inset-bottom)}
 .phone #mnav button{flex:1;background:none;border:0;border-top:2px solid transparent;border-radius:0;color:var(--dim);min-height:44px}
 .phone #mnav button.on{color:var(--accent);border-top-color:var(--accent);font-weight:700}
@@ -168,7 +169,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
   <button id="play" class="icon" title="Play / stop (Space)">&#9654;</button>
   <button id="rec" class="rec icon" title="Record on the armed track (R)"><i></i></button>
   <button id="metro" class="icon" title="Metronome"><svg width="18" height="20" viewBox="-9 -10 18 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M-4-8.5h8l3.5 17h-15zM-3 5l6.5-12M-6 8.5h12"/><rect x="-1.9" y="-3.5" width="5" height="3.5" rx="1" fill="currentColor" stroke="none"/></svg></button>
-  <button id="loop" title="Loop: repeat the highlighted clip(s), or the whole song. While recording, every pass becomes its own take">Loop</button>
+  <button id="loop" title="Loop: repeat the highlighted section or clip(s), or the whole song. While recording, every pass becomes its own take">Loop</button>
  </div>
  <div class="side right">
   <button id="timesig" title="Time signature">4/4</button>

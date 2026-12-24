@@ -50,4 +50,12 @@ console.log('ALL RECORD CHECKS PASSED');
   const [, a, b] = res.song.tracks[0].clips;
   check(res.takes === 2 && a.lane !== b.lane && a.length === 4 && b.length === 2 && b.notes[0].start === 1, 'one take per pass');
   console.log('loop takes ok');
+  // a section's clips highlighted: the loop is the section (also where it is longer than its clips); part of them: just those clips
+  const s = M.newSong();
+  s.tracks[0].clips.push(M.newClip(8, 2), M.newClip(12, 1), M.newClip(20, 4));
+  s.sections.push({ name: 'A', start: 8, end: 16, firstTrack: 0, lastTrack: 0, collapsed: false });
+  check(M.sectionOfClips(s, [[0, 1], [0, 0]]) === 0 && M.sectionOfClips(s, [[0, 0]]) === -1 && M.sectionOfClips(s, []) === -1
+    && M.sectionOfClips(s, [[0, 0], [0, 1], [0, 2]]) === -1, 'section of clips');
+  check(loopRange(s, [[0, 1], [0, 0]]).join() === '8,16' && loopRange(s, [[0, 0]]).join() === '8,10', 'section loop range');
+  console.log('section loop ok');
 }
