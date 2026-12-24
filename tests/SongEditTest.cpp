@@ -87,6 +87,14 @@ int main()
         CHECK(parse(0xb0, play, 127).kind == Kind::button && parse(0xb6, 29, dawLayout).kind == Kind::padLayout);
         CHECK(parse(0xbe, 21, 127).kind == Kind::none && parse(0x90, 60, 100).kind == Kind::none);
         CHECK(paletteColour(0xff6060) == 5 && paletteColour(0x60c0ff) == 41);
+        // Synth beats at middle C are drum pad 8 once the track plays drums.
+        std::vector<Note> beats(1);
+        beats[0].pitch = 60;
+        beats[0].start = 1.0;
+        CHECK(soundToShow(beats, 0, true, 4.0) == 8 && soundToShow(beats, 8, true, 4.0) == 8);
+        CHECK(soundToShow(beats, 8, false, 4.0) == 0);
+        CHECK(soundToShow(beats, 3, true, 1.0) == 3);   // nothing inside the clip: stays
+        CHECK(soundToShow(std::vector<Note>(), -12, true, 4.0) == 0);
     }
 
     // --- moveClip: same track, onto another clip -> nearest free spot, never overlapping

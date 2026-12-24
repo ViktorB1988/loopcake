@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "DrumKit.h"
+
 // The messages of a Novation Launchkey MK4 in DAW mode (Mini 37), from Novation's programmer's reference guide.
 // Plain C++ without any device: what arrives on the DAW port becomes an Event, and the numbers for sending are here too.
 namespace Launchkey
@@ -81,4 +83,22 @@ namespace Launchkey
         return best;
     }
     constexpr int white = 3, off = 0;
+
+    // The step sequencer's sound is a drum pad (drums) or semitones above middle C. Stays if the clip has beats of it
+    // (or none at all), else the lowest sound that has one, so beats on screen do not leave all pads dark.
+    template <typename Notes>
+    int soundToShow(const Notes& notes, int sound, bool drums, double clipBeats)
+    {
+        int lowest = 1000;
+        for (const auto& n : notes)
+        {
+            if (n.start < -1.0e-9 || n.start >= clipBeats - 1.0e-9)
+                continue;
+            const int s = drums ? drumIndex(n.pitch) : n.pitch - 60;
+            if (s == sound)
+                return sound;
+            lowest = std::min(lowest, s);
+        }
+        return lowest < 1000 ? lowest : (drums && (sound < 0 || sound >= drumPads) ? 0 : sound);
+    }
 }

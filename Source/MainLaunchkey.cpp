@@ -29,6 +29,8 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     bool stepsShown = false;
     int sound = 0;        // step sequencer: which drum sound, or (other instruments) semitones above middle C
     int page = 0;         // step sequencer: which 16 steps
+    int soundFor = -1;    // the track, instrument and clip that sound was last checked against
+    int rowUses = 0;      // how often a row had been used in the Steps view when the pads last followed it
     bool held[Launchkey::pads] {};
     int padShown[Launchkey::pads];
     int knobShown[Launchkey::knobs];
@@ -372,6 +374,24 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         const int tint = haveTrack ? Launchkey::paletteColour(Palette::trackColour(effectiveColour(owner.song.tracks[(size_t) t])).getARGB() & 0xffffff)
                                    : Launchkey::off;
         const Clip* clip = stepClip();
+        // Another track, instrument or clip: if the pads' sound has no beat there, move to one that has.
+        if (clip != nullptr)
+        {
+            const int key = ((t * 1000 + owner.stepSeq.getClip()) * 1000) + (int) owner.song.tracks[(size_t) t].instrument;
+            if (key != soundFor)
+            {
+                soundFor = key;
+                sound = Launchkey::soundToShow(clip->notes, sound, isDrumTrack(), contentBeats(*clip));
+            }
+        }
+        // A row clicked or edited on screen: the pads show that sound.
+        if (rowUses != owner.stepSeq.rowUses)
+        {
+            rowUses = owner.stepSeq.rowUses;
+            sound = isDrumTrack() ? drumIndex(owner.stepSeq.usedPitch) : juce::jlimit(-48, 48, owner.stepSeq.usedPitch - 60);
+        }
+        if (stepsShown)
+            owner.stepSeq.showRow(stepPitch());   // the Steps view highlights the row the pads show
         const int count = steps();
         page = juce::jlimit(0, (count - 1) / Launchkey::pads, page);
         int playStep = -1;

@@ -201,6 +201,7 @@ const launchkey = new Launchkey({
   get song() { return history.current; }, get armed() { return app.armed; }, arm: (t) => app.arm(t), get locked() { return !!rec; },
   get stepsOpen() { return steps.isOpen; }, openSteps: () => { if (!steps.isOpen) toggleSteps(); }, closeSteps: () => closeSteps(),
   get stepsClip() { return steps.ref && steps.ref.i >= 0 ? steps.ref : null; }, get unit() { return steps.unit; },
+  get rowUses() { return steps.rowUses; }, get usedPitch() { return steps.usedPitch; }, showRow: (pitch) => steps.showRow(pitch),
   commit: (song, key) => app.soundEdit(song, key), selectClip: (t, i) => app.selectClip(t, i),
   get position() { return app.position(); }, get playing() { return playing; }, get recording() { return !!rec || stepRec.on; },
   togglePlay: () => togglePlay(), stopAndRewind: () => { stopTransport(); app.seek(0); }, record: () => $('rec').click(),

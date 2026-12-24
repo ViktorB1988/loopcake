@@ -438,6 +438,11 @@ void StepSequencer::paint(juce::Graphics& g)
         scrollY = (float) (centreRow * rowH + rowH * 0.5 - viewH * 0.5);
         needsCentre = false;
     }
+    if (reveal)
+        for (int r = 0; r < totalRows; ++r)
+            if (isSelectedRow(r))
+                scrollY = juce::jlimit((float) ((r + 1) * rowH) - viewH, juce::jmax((float) ((r + 1) * rowH) - viewH, (float) (r * rowH)), scrollY);
+    reveal = false;
     scrollY = juce::jlimit(0.0f, juce::jmax(0.0f, contentH - viewH), scrollY);
 
     const auto* c = clip();
@@ -510,6 +515,11 @@ void StepSequencer::paint(juce::Graphics& g)
             const bool black = !rows[(size_t) r].drum && Music::isBlackKey(rows[(size_t) r].pitch);
             g.setColour(black ? Palette::rowBlack : Palette::rowWhite);
             g.fillRect((float) labelW, y, (float) grid.getWidth(), (float) rowH);
+            if (isSelectedRow(r))
+            {
+                g.setColour(accent.withAlpha(0.14f));
+                g.fillRect((float) labelW, y, (float) grid.getWidth(), (float) rowH);
+            }
             g.setColour(Palette::rollSub.withAlpha(0.6f));
             g.drawHorizontalLine((int) (y + rowH - 1), (float) labelW, (float) getWidth());
         }
@@ -607,6 +617,13 @@ void StepSequencer::paint(juce::Graphics& g)
             const float y = (float) grid.getY() + (float) (r * rowH) - scrollY;
             if (y + rowH < (float) grid.getY() || y > (float) grid.getBottom())
                 continue;
+            if (isSelectedRow(r))
+            {
+                g.setColour(accent.withAlpha(0.35f));
+                g.fillRect(0.0f, y, (float) labelW, (float) rowH);
+                g.setColour(accent);
+                g.fillRect(0.0f, y, 3.0f, (float) rowH);
+            }
             g.setColour(Palette::pitchColour(rows[(size_t) r].pitch));
             g.fillRoundedRectangle(8.0f, y + 6.0f, 8.0f, (float) rowH - 12.0f, 2.0f);
             g.setColour(Palette::text);
@@ -615,6 +632,15 @@ void StepSequencer::paint(juce::Graphics& g)
         g.setColour(Palette::edge);
         g.drawVerticalLine(labelW - 1, (float) grid.getY(), (float) grid.getBottom());
     }
+}
+
+void StepSequencer::showRow(int pitch)
+{
+    if (pitch == usedPitch)
+        return;
+    usedPitch = pitch;
+    reveal = true;   // scrolled to when painting, after any centring of the view
+    repaint();
 }
 
 void StepSequencer::mouseDown(const juce::MouseEvent& e)
@@ -639,6 +665,12 @@ void StepSequencer::mouseDown(const juce::MouseEvent& e)
         return;
 
     const int row = rowAt(y);
+    if (row >= 0)
+    {
+        usedPitch = rows[(size_t) row].pitch;
+        ++rowUses;
+        repaint();
+    }
     if (x < (float) labelW)
     {
         if (row >= 0)
@@ -765,6 +797,8 @@ void StepSequencer::mouseDrag(const juce::MouseEvent& e)
                 return;
         }
         n.pitch = newPitch;
+        usedPitch = newPitch;
+        ++rowUses;
         n.start = newStart;
         selPitch = n.pitch;
         selStart = n.start;
@@ -781,7 +815,11 @@ void StepSequencer::mouseDrag(const juce::MouseEvent& e)
     lastStep = step;
     const int hit = findNote(row, step);
     if (drag == Drag::add && hit < 0)
+    {
+        usedPitch = rows[(size_t) row].pitch;
+        ++rowUses;
         addNote(row, step);
+    }
     else if (drag == Drag::erase && hit >= 0)
         removeNote(hit);
     repaint();

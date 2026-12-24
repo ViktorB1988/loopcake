@@ -21,6 +21,9 @@ public:
     std::function<int()> keyMask;                     // key lock mask (0 = off)
     std::function<double()> latencySeconds;           // audio output delay: the display waits for the sound
     std::function<void(double beat)> onSeek;          // click in the ruler: move the position line
+    int usedPitch = -1, rowUses = 0;                  // the selected row (highlighted; -1 = none) and how often one was clicked or edited
+    bool reveal = false;                              // the selected row is to be scrolled into view
+    void showRow(int pitch);                          // selects a row from outside (the Launchkey) and scrolls to it
     std::function<int(int track)> onCreateClip;       // makes an empty one-bar clip on the track; returns its index (or -1)
 
     void setClip(int track, int index);
@@ -117,6 +120,11 @@ private:
     int selPitch = 0;
     double selStart = 0.0;
     int selectedIndex() const;
+    bool isSelectedRow(int r) const
+    {
+        const auto& row = rows[(size_t) r];
+        return usedPitch >= 0 && (row.drum ? drumIndex(row.pitch) == drumIndex(usedPitch) : row.pitch == usedPitch);
+    }
 
     void tick();                                      // every screen refresh: moves the highlighted column
     double currentStep();                             // position of the playhead in steps (-1 = outside the pattern)

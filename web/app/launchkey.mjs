@@ -49,14 +49,29 @@ export function paletteColour(hex) {
   return best;
 }
 
+// The step sequencer's sound is a drum pad (drums) or semitones above middle C. Stays if the clip has beats of it (or
+// none at all), else the lowest sound that has one, so beats on screen do not leave all pads dark.
+export function soundToShow(notes, sound, drums, clipBeats) {
+  let lowest = Infinity;
+  for (const n of notes) {
+    if (n.start < -1e-9 || n.start >= clipBeats - 1e-9) continue;
+    const s = drums ? S.drumIndex(n.pitch) : n.pitch - 60;
+    if (s === sound) return sound;
+    lowest = Math.min(lowest, s);
+  }
+  return lowest < Infinity ? lowest : drums && (sound < 0 || sound >= S.DRUM_PADS) ? 0 : sound;
+}
+
 export class Launchkey {
   // host: song, armed, arm(t), locked, stepsOpen, openSteps, closeSteps, stepsClip ({ t, i } or null), unit, commit(song, key),
+  //   rowUses and usedPitch (the row last clicked or edited in the Steps view), showRow(pitch) (highlights it there),
   //   selectClip(t, i), position, playing, recording, togglePlay, stopAndRewind, record, undo, toggleLoop, toggleMetronome,
   //   pad(pitch, on, velocity), colour(t) ('#rrggbb'), say(text), now()
   constructor(host) {
     this.host = host; this.send = null;
     this.shift = false; this.stepsShown = false; this.sound = 0; this.page = 0;
     this.held = new Set(); this.turned = [];
+    this.soundFor = ''; this.rowUses = 0;
     this.forget();
   }
   forget() { this.padShown = Array(PADS).fill(-1); this.knobShown = Array(KNOBS).fill(-1); this.playShown = this.recordShown = -1; }
@@ -194,6 +209,18 @@ export class Launchkey {
     if (this.stepsShown !== h.stepsOpen) { this.stepsShown = h.stepsOpen; this.page = 0; this.sendLayout(); }   // switched in the app
 
     const tint = this.track() ? paletteColour(h.colour(h.armed)) : OFF, clip = this.clip(), count = this.steps();
+    // Another track, instrument or clip: if the pads' sound has no beat there, move to one that has.
+    const key = clip ? `${h.armed}:${h.stepsClip.i}:${this.track().instrument}` : this.soundFor;
+    if (key !== this.soundFor) {
+      this.soundFor = key;
+      this.sound = soundToShow(clip.notes, this.sound, S.isDrums(this.track()), S.contentBeats(h.song, clip));
+    }
+    // A row clicked or edited on screen: the pads show that sound.
+    if (this.rowUses !== h.rowUses) {
+      this.rowUses = h.rowUses;
+      this.sound = S.isDrums(this.track()) ? S.drumIndex(h.usedPitch) : clamp(h.usedPitch - 60, -48, 48);
+    }
+    if (this.stepsShown && this.track()) h.showRow(this.stepPitch());
     this.page = clamp(this.page, 0, Math.floor((count - 1) / PADS));
     let playStep = -1;
     if (clip && h.playing) {

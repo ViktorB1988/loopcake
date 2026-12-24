@@ -16,6 +16,7 @@ export class Steps {
     this.isOpen = false; this.ref = null; this.sig = '';
     this.gridIndex = 1; this.cellW = 26; this.rowH = 22; this.scrollStep = 0; this.scrollY = 0; this.centre = true;
     this.work = null; this.drag = null; this.selected = null; this.head = -1; this.menu = null;
+    this.usedPitch = -1; this.rowUses = 0; this.reveal = false;   // the selected (highlighted) row
     this.attach();
   }
   get unit() { return S.UNITS[this.gridIndex]; }
@@ -72,6 +73,10 @@ export class Steps {
     if (shown !== this.shown) { this.shown = shown; this.head = h; this.redraw(); }
   }
 
+  // ---- the selected row: the last one clicked or edited; the Launchkey's pads follow it, and move it -------------------
+  use(pitch) { this.usedPitch = pitch; ++this.rowUses; this.redraw(); }
+  showRow(pitch) { if (pitch !== this.usedPitch) { this.usedPitch = pitch; this.reveal = true; this.redraw(); } }
+
   // ---- drawing --------------------------------------------------------------------------------------------------
   resize() {
     const r = this.canvas.getBoundingClientRect(), dpr = (window.devicePixelRatio || 1) * uiScale;
@@ -92,6 +97,9 @@ export class Steps {
       const middle = used.length ? used.reduce((a, b) => a + b, 0) / used.length : S.isDrums(tr) ? rows.length : rows.findIndex((r) => r.pitch <= 62);
       this.scrollY = (middle + 0.5) * this.rowH - (H - RULER_H) / 2; this.centre = false;
     }
+    const chosen = this.usedPitch < 0 ? -1 : rows.findIndex((r) => S.onRow(r, this.usedPitch));
+    if (this.reveal && chosen >= 0) this.scrollY = clamp(this.scrollY, (chosen + 1) * this.rowH - (H - RULER_H), chosen * this.rowH);
+    this.reveal = false;
     this.clampScroll();
     this.els.title.textContent = `Step sequencer \u00b7 ${tr.name}`;
     this.els.hint.textContent = !c ? 'No clip yet: hold a cell to start one' : c.loop > 0 ? 'looped pattern' : 'Hold a cell to add a step, drag to paint';
@@ -118,6 +126,7 @@ export class Steps {
     rows.forEach((row, r) => {
       const y = rowY(r); if (y + this.rowH < RULER_H || y > H) return;
       ctx.fillStyle = !row.drum && [1, 3, 6, 8, 10].includes(row.pitch % 12) ? C.rowBlack : C.rowWhite; ctx.fillRect(LABEL_W, y, W, this.rowH);
+      if (r === chosen) { ctx.fillStyle = alpha(C.accent, 0.14); ctx.fillRect(LABEL_W, y, W, this.rowH); }
       ctx.fillStyle = alpha(C.rollSub, 0.6); ctx.fillRect(LABEL_W, y + this.rowH - 1, W, 1);
     });
     ctx.fillStyle = alpha(C.text, 0.06);   // every other beat is a little lighter
@@ -147,6 +156,10 @@ export class Steps {
     ctx.font = '11.5px system-ui, sans-serif';
     rows.forEach((row, r) => {
       const y = rowY(r); if (y + this.rowH < RULER_H || y > H) return;
+      if (r === chosen) {
+        ctx.fillStyle = alpha(C.accent, 0.35); ctx.fillRect(0, y, LABEL_W, this.rowH);
+        ctx.fillStyle = C.accent; ctx.fillRect(0, y, 3, this.rowH);
+      }
       ctx.fillStyle = pitchColour(row.pitch); ctx.beginPath(); ctx.roundRect(8, y + 6, 8, this.rowH - 12, 2); ctx.fill();
       ctx.fillStyle = C.text; ctx.fillText(row.label, 22, y + this.rowH / 2);
     });
@@ -218,6 +231,7 @@ export class Steps {
     if (y < RULER_H) { if (x >= LABEL_W && e.button === 0) { this.drag = { kind: 'seek' }; this.seekTo(x); } return; }
     const rows = this.rows(), r = this.rowAt(y), row = rows[r];
     if (!row) return;
+    this.use(row.pitch);
     if (x < LABEL_W) {   // a label: hear the pitch; drum pads can be dragged to another row
       if (e.button !== 0) return;
       this.app.audition(this.ref.t, row.pitch);
@@ -268,11 +282,12 @@ export class Steps {
     if (d.kind === 'pending') { clearTimeout(d.timer); d.kind = 'none'; return; }   // left the cell before the hold: nothing is added
     if (r < 0 || step < 0 || d.kind === 'none') return;
     const row = this.rows()[r];
-    if (d.kind === 'paint') { d.row = r; d.step = step; this.paint(row, step); }
+    if (d.kind === 'paint') { d.row = r; d.step = step; if (S.findNote(this.clip(), row, step, this.unit) < 0) this.use(row.pitch); this.paint(row, step); }
     else if (d.kind === 'move') {
       const c = this.clip();
       if (!S.moveNote(this.work, c, d.index, row, step - d.grab, this.unit)) return;
       this.select(c.notes[d.index]);
+      this.use(row.pitch);
       if (r !== d.row) this.app.audition(this.ref.t, row.pitch);
       d.row = r; d.step = step; d.dirty = true;
     }

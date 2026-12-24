@@ -22,6 +22,7 @@ const host = {
   togglePlay: () => log.push('play'), stopAndRewind: () => log.push('stop'), record: () => log.push('record'), undo: () => log.push('undo'),
   toggleLoop: () => log.push('loop'), toggleMetronome: () => log.push('metro'), pad: (p, on) => log.push(`pad ${p} ${on}`),
   colour: () => '#f2799f', say() {}, now: () => time,
+  rowUses: 0, usedPitch: -1, showRow(p) { this.usedPitch = p; },
 };
 const k = new L.Launchkey(host);
 k.connect((bytes) => sent.push(bytes.join(' ')));
@@ -57,6 +58,19 @@ k.message(0xbf, 23, 127); assert.ok(host.song.tracks[0].env.custom && Math.abs(h
 time = 1000; sent.length = 0; k.update(); assert.ok(!sent.some((m) => m.startsWith('191 27 ')));
 host.song = M.changeTrack(host.song, 0, (t) => { t.pan = 1; }).song;
 k.update(); assert.ok(sent.includes('191 27 127'));
+
+// pads follow: synth beats at middle C are drum pad 8 once the track plays drums; a row used on screen wins
+const beats = [{ start: 1, pitch: 60 }];
+assert.equal(L.soundToShow(beats, 0, true, 4), 8);
+assert.equal(L.soundToShow(beats, 8, false, 4), 0);
+assert.equal(L.soundToShow(beats, 3, true, 1), 3);
+assert.equal(L.soundToShow([], -12, true, 4), 0);
+host.song = M.setTrackInstrument(host.song, 0, M.INSTRUMENTS.indexOf('drums')).song;
+host.openSteps(); k.update();
+host.usedPitch = 43; ++host.rowUses; k.update();
+assert.equal(k.sound, 7);
+k.message(0xb0, 107, 127);   // pad down: the sound below, highlighted on screen
+assert.equal(host.usedPitch, k.stepPitch());
 
 k.disconnect();
 assert.equal(sent.at(-1), '159 12 0');
