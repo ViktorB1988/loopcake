@@ -3,8 +3,8 @@ import * as M from '../model.mjs';
 
 export class Projects {
   constructor(song, name) { this.tabs = [this.make(song, name)]; this.active = 0; }
-  // cloud: { id, rev, user } of a tab that was saved to or opened from the cloud
-  make(song, name) { return { name: name || 'Untitled', history: new M.History(song), view: null, cloud: null }; }
+  // cloud: { id, rev, user } of a tab that was saved to or opened from the cloud; fileId: the file on this computer (local-file.mjs)
+  make(song, name) { return { name: name || 'Untitled', history: new M.History(song), view: null, cloud: null, fileId: null }; }
   get current() { return this.tabs[this.active]; }
   add(song, name) { this.tabs.push(this.make(song, name)); this.active = this.tabs.length - 1; return this.current; }
   select(i) { if (i < 0 || i >= this.tabs.length || i === this.active) return false; this.active = i; return true; }
@@ -26,7 +26,7 @@ export class Projects {
   }
   serialize() {
     return JSON.stringify({ version: 1, active: this.active,
-      tabs: this.tabs.map((t) => ({ name: t.name, view: t.view, ...(t.cloud && { cloud: t.cloud }), song: M.projectToObject(t.history.current) })) });
+      tabs: this.tabs.map((t) => ({ name: t.name, view: t.view, ...(t.cloud && { cloud: t.cloud }), ...(t.fileId && { fileId: t.fileId }), song: M.projectToObject(t.history.current) })) });
   }
   // The saved tabs, or null when there is nothing usable (damaged entries are skipped).
   static restore(text) {
@@ -39,6 +39,7 @@ export class Projects {
       if (p) p.add(song, t.name); else p = new Projects(song, t.name);
       p.current.view = t.view ?? null;
       p.current.cloud = typeof t.cloud?.id === 'string' && Number.isInteger(t.cloud.rev) ? t.cloud : null;
+      p.current.fileId = typeof t.fileId === 'string' ? t.fileId : null;
       if (i === data.active) active = p.tabs.length - 1;
     });
     if (p) p.active = active;

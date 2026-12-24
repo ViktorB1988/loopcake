@@ -6,6 +6,8 @@ namespace
 {
 juce::File cloudFile() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/cloud.json"); }
 
+juce::File linksFile() { return cloudFile().getSiblingFile("cloud-links.json"); }   // project file -> cloud project
+
 juce::var object(std::initializer_list<std::pair<const char*, juce::var>> fields)
 {
     auto* o = new juce::DynamicObject();
@@ -206,20 +208,48 @@ void MainComponent::cloudAccount()
     });
 }
 
-void MainComponent::cloudSave()
+void MainComponent::storeCloudLink()
+{
+    writeCloudLink(currentFile, cloudLink);
+}
+
+// An empty link forgets the file's.
+void MainComponent::writeCloudLink(const juce::File& file, const Cloud::Link& link)
+{
+    if (file == juce::File())
+        return;
+    auto all = juce::JSON::parse(linksFile());
+    if (!all.isObject())
+        all = object({});
+    const juce::Identifier key(file.getFullPathName());
+    if (link.id.isEmpty())
+        all.getDynamicObject()->removeProperty(key);
+    else
+        all.getDynamicObject()->setProperty(key, object({ { "id", link.id }, { "rev", link.rev }, { "user", link.user } }));
+    linksFile().getParentDirectory().createDirectory();
+    linksFile().replaceWithText(juce::JSON::toString(all));
+}
+
+Cloud::Link MainComponent::cloudLinkOf(const juce::File& f)
+{
+    const auto v = juce::JSON::parse(linksFile()).getProperty(juce::Identifier(f.getFullPathName()), {});
+    return { v.getProperty("id", {}).toString(), (int) v.getProperty("rev", 0), v.getProperty("user", {}).toString() };
+}
+
+void MainComponent::cloudSave(bool quiet, std::function<void()> then)
 {
     const auto s = Cloud::load(cloudFile());
     if (s.token.isEmpty())
     {
-        cloudSignIn([this] { cloudSave(); });
+        cloudSignIn([this, quiet, then] { cloudSave(quiet, then); });
         return;
     }
     const bool known = cloudLink.id.isNotEmpty() && cloudLink.user == s.user;
-    cloudSend(known ? cloudLink.rev : 0);
+    cloudSend(known ? cloudLink.rev : 0, quiet, then);
 }
 
 // base = the version this one replaces; 0 = store it as a new project.
-void MainComponent::cloudSend(int base)
+void MainComponent::cloudSend(int base, bool quiet, std::function<void()> then)
 {
     captureVstStates();
     const auto name = baseName();
@@ -227,10 +257,10 @@ void MainComponent::cloudSend(int base)
     const auto body = base > 0 ? object({ { "name", name }, { "data", data }, { "base", base } })
                                : object({ { "name", name }, { "data", data } });
     cloudRequest("Saving to the cloud...", base > 0 ? "PUT" : "POST", base > 0 ? "projects/" + cloudLink.id : juce::String("projects"), body,
-                 [this, base, name](const Cloud::Reply& r)
+                 [this, base, name, quiet, then](const Cloud::Reply& r)
     {
-        if (r.status == 401) { cloudSignIn([this] { cloudSave(); }); return; }
-        if (r.status == 404 && base > 0) { cloudSend(0); return; }   // deleted meanwhile: it becomes a new one
+        if (r.status == 401) { cloudSignIn([this, quiet, then] { cloudSave(quiet, then); }); return; }
+        if (r.status == 404 && base > 0) { cloudSend(0, quiet, then); return; }   // deleted meanwhile: it becomes a new one
         if (r.status == 412)
         {
             const int theirs = (int) r.body.getProperty("rev", 0);
@@ -238,20 +268,24 @@ void MainComponent::cloudSend(int base)
             juce::AlertWindow::showYesNoCancelBox(juce::MessageBoxIconType::QuestionIcon, "Changed in the cloud",
                 "\"" + name + "\" was saved from somewhere else since you opened it.",
                 "Overwrite it", "Save as a new project", "Cancel", this,
-                juce::ModalCallbackFunction::create([safe, theirs](int result)
+                juce::ModalCallbackFunction::create([safe, theirs, quiet, then](int result)
                 {
-                    if (safe != nullptr && result == 1)      safe->cloudSend(theirs);
-                    else if (safe != nullptr && result == 2) safe->cloudSend(0);
+                    if (safe != nullptr && result == 1)      safe->cloudSend(theirs, quiet, then);
+                    else if (safe != nullptr && result == 2) safe->cloudSend(0, quiet, then);
                 }));
             return;
         }
         if (!r.ok()) { cloudMessage("Not saved to the cloud", r.error()); return; }
         cloudLink = { r.body.getProperty("id", {}).toString(), (int) r.body.getProperty("rev", 0), Cloud::load(cloudFile()).user };
+        storeCloudLink();
         if (currentFile == juce::File())
             dirty = false;   // with a file on this computer, that one still has to be saved
         refreshProjectTabs();
         saveSession(true);
-        cloudMessage("Saved to the cloud", "\"" + name + "\" is stored in your cloud.", false);
+        if (then)
+            then();
+        else if (!quiet)
+            cloudMessage("Saved to the cloud", "\"" + name + "\" is stored in your cloud.", false);
     });
 }
 

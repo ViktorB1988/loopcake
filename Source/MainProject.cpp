@@ -84,18 +84,31 @@ bool MainComponent::doSave(const juce::File& f)
                                                "Writing \"" + f.getFullPathName() + "\" failed.");
         return false;
     }
+    if (currentFile != juce::File() && currentFile != f)
+        cloudLink = {};   // a copy under another name has its own life
     currentFile = f;
     projectName = {};
     dirty = false;
     rememberProject(f);
+    storeCloudLink();
     return true;
 }
 
 void MainComponent::saveProject(bool saveAs, std::function<void()> then)
 {
+    // What is stored in the cloud too is uploaded after the file; a project that is only there stays there until "Save as".
+    if (!saveAs && currentFile == juce::File() && cloudLink.id.isNotEmpty())
+    {
+        cloudSave(true, then);
+        return;
+    }
     if (!saveAs && currentFile != juce::File())
     {
-        if (doSave(currentFile) && then)
+        if (!doSave(currentFile))
+            return;
+        if (cloudLink.id.isNotEmpty())
+            cloudSave(true, then);
+        else if (then)
             then();
         return;
     }
@@ -111,7 +124,11 @@ void MainComponent::saveProject(bool saveAs, std::function<void()> then)
                              auto f = fc.getResult();
                              if (f == juce::File())
                                  return;
-                             if (doSave(f.withFileExtension("dawproj")) && then)
+                             if (!doSave(f.withFileExtension("dawproj")))
+                                 return;
+                             if (cloudLink.id.isNotEmpty())
+                                 cloudSave(true, then);
+                             else if (then)
                                  then();
                          });
 }
@@ -232,7 +249,7 @@ void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool f
     applyProject(std::move(s));
     currentFile = f;
     projectName = {};
-    cloudLink = {};
+    cloudLink = f == juce::File() ? Cloud::Link() : cloudLinkOf(f);
     dirty = isDirty;
     autosaveFile().deleteFile();
     refreshProjectTabs();
@@ -318,6 +335,8 @@ void MainComponent::renameProject(int index, const juce::String& newName)
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Cannot rename project", "The file \"" + file.getFileName() + "\" could not be renamed.");
             return;
         }
+        writeCloudLink(file, {});   // the link moves with the file
+        writeCloudLink(target, live ? cloudLink : projects[(size_t) index].cloud);
         file = target;
         rememberProject(target);
     }
@@ -583,11 +602,13 @@ void MainComponent::restoreLastSession()
     if (last.getFullPathName().isNotEmpty() && last.existsAsFile() && readProject(last))
     {
         currentFile = last;
+        cloudLink = cloudLinkOf(last);
         dirty = false;
     }
     if (autosaveFile().existsAsFile() && readProject(autosaveFile()))
     {
         currentFile = juce::File();   // never attached to the last project's file: it may be something else
+        cloudLink = {};
         dirty = true;
     }
 }

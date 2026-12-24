@@ -1,4 +1,5 @@
 // The arpeggiator settings of one track (port of Source/ArpPanel.h). Every change is applied at once.
+import { local, viewHeight } from './scale.mjs';
 const PATTERNS = ['Up', 'Down', 'Up and down', 'Random', 'As played', 'Down and up', 'Up and down (ends twice)',
   'Converge (outside in)', 'Diverge (inside out)', 'Chord (all at once)'];   // arpPatternName in engine/Song.h
 const RATES = ['1/4', '1/8', '1/16', '1/32', '1/2', '1/4 triplet', '1/8 triplet', '1/16 triplet', '1/8 dotted', '1/4 dotted', '1/16 dotted'];
@@ -31,7 +32,7 @@ export class ArpPanel {
       c.onchange = () => { if (k === 'gate') ++this.drags; if (k !== 'gate') this.onChange?.({ [k]: k === 'on' ? c.checked : +c.value }); c.blur(); };
     }
     this.el.style.display = 'flex';
-    this.el.style.top = Math.max(8, Math.min(y, window.innerHeight - this.el.offsetHeight - 110)) + 'px';
+    this.el.style.top = Math.max(8, Math.min(local(y), viewHeight() - this.el.offsetHeight - 110)) + 'px';
   }
   close() { this.onChange = null; this.el.style.display = 'none'; }
 }

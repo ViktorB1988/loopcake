@@ -1,5 +1,6 @@
 // The timeline view: draws the song on a canvas and turns mouse and keyboard input into model edits (web/model.mjs).
 // The song itself lives in `app.history`; during a drag the timeline shows a preview song and commits it on mouse up.
+import { uiScale, local, pointIn } from './scale.mjs';
 import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
@@ -44,9 +45,10 @@ export class Timeline {
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
 
   resize() {
-    const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-    this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
-    this.view.width = r.width; this.view.height = r.height; this.dpr = dpr;
+    const r = this.canvas.getBoundingClientRect(), dpr = (window.devicePixelRatio || 1) * uiScale;
+    const width = local(r.width), height = local(r.height);
+    this.canvas.width = Math.round(width * dpr); this.canvas.height = Math.round(height * dpr);
+    this.view.width = width; this.view.height = height; this.dpr = dpr;
     this.view.clampScroll();
     // Setting the size empties the canvas: draw at once, or a blank frame is shown (the panels below flicker it).
     if (this.view.song) this.draw(); else this.redraw();
@@ -294,7 +296,7 @@ export class Timeline {
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => this.resize()).observe(c);
   }
-  pos(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  pos(e) { return pointIn(this.canvas, e); }
 
   down(e) {
     const { x, y } = this.pos(e), v = this.view, song = this.app.history.current;
@@ -385,13 +387,13 @@ export class Timeline {
     const v = this.view, t = v.trackAt(y);
     if (t < 0) return;
     const r = v.hitHeader(x, y), edit = (change, label) => this.app.edit(M.changeTrack(this.app.history.current, t, change), label);
-    const below = this.canvas.getBoundingClientRect().top + (r ? r.y + r.h + 2 : 0);
+    const below = this.canvas.getBoundingClientRect().top + (r ? r.y + r.h + 2 : 0) * uiScale;
     if (!r) return this.app.arm(t);
     if (r.off) return;
     if (r.key === 'laneMute') return edit((tr) => { this.ownLane(tr, r.lane).muted = !tr.laneSet[r.lane]?.muted; }, 'Mute lane');
     if (r.key === 'laneSolo') return this.app.toggleLaneSolo(t, r.lane);
-    if (r.key === 'fx') return this.app.openSound({ t }, this.canvas.getBoundingClientRect().left + r.x, below, 'fx');
-    if (r.lane !== undefined) return this.app.openSound({ t, lane: r.lane }, this.canvas.getBoundingClientRect().left + r.x, below, r.key.replace('lane', '').toLowerCase());
+    if (r.key === 'fx') return this.app.openSound({ t }, this.canvas.getBoundingClientRect().left + r.x * uiScale, below, 'fx');
+    if (r.lane !== undefined) return this.app.openSound({ t, lane: r.lane }, this.canvas.getBoundingClientRect().left + r.x * uiScale, below, r.key.replace('lane', '').toLowerCase());
     if (r.key === 'mute') return edit((tr) => { tr.mute = !tr.mute; }, 'Mute');
     if (r.key === 'collapse') return edit((tr) => { tr.collapsed = !tr.collapsed; }, 'Collapse');
     if (r.key === 'solo') return this.app.toggleSolo(t);

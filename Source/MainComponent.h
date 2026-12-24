@@ -229,8 +229,11 @@ private:
     void cloudRequest(const juce::String& label, const juce::String& method, const juce::String& path, const juce::var& body, std::function<void(const Cloud::Reply&)> then);
     void cloudSignIn(std::function<void()> then, const juce::String& error = {});
     void cloudAccount();
-    void cloudSave();
-    void cloudSend(int base);
+    void cloudSave(bool quiet = false, std::function<void()> then = {});   // then: runs once it is stored
+    void cloudSend(int base, bool quiet, std::function<void()> then);
+    void storeCloudLink();                        // remembers which cloud project the current file belongs to
+    static void writeCloudLink(const juce::File&, const Cloud::Link&);
+    static Cloud::Link cloudLinkOf(const juce::File&);
     void cloudOpen();
     void cloudLoad(const juce::String& id, int rev, int latest);
     void newProject();

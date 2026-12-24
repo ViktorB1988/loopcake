@@ -1,4 +1,5 @@
 // The envelope editor (as Source/EnvPanel.h): a draggable ADSR curve and four sliders, for a track, a take lane or a clip.
+import { local, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './sound-model.mjs';
 import * as E from './env-model.mjs';
@@ -21,7 +22,7 @@ export class EnvPanel {
   open(at, y = 120) {
     if (!S.exists(this.song, at) || !E.hasEnvelope(this.song.tracks[at.t].instrument)) return;
     this.at = at; this.dragging = null; ++this.drags; this.build(); this.box.style.display = 'flex'; this.refresh();
-    this.box.style.top = Math.max(8, Math.min(y, window.innerHeight - this.box.offsetHeight - 8)) + 'px';
+    this.box.style.top = Math.max(8, Math.min(local(y), viewHeight() - this.box.offsetHeight - 8)) + 'px';
   }
   close() { this.at = null; this.dragging = null; this.box.style.display = 'none'; }
 
@@ -71,7 +72,7 @@ export class EnvPanel {
     this.resetButton = el('button', { type: 'button', textContent: "Reset to the instrument's own envelope", onclick: () => this.reset() });
     this.box.replaceChildren(head, this.canvas, ...this.rows.map((r) => r.row), this.resetButton);
 
-    const pos = (e) => { const r = this.canvas.getBoundingClientRect(); return [e.clientX - r.left - PAD, e.clientY - r.top - PAD]; };
+    const pos = (e) => { const r = this.canvas.getBoundingClientRect(); return [local(e.clientX - r.left) - PAD, local(e.clientY - r.top) - PAD]; };
     this.canvas.onpointerdown = (e) => {
       const [x, y] = pos(e), points = E.curve(this.state().env, W, H);
       const near = [1, 2, 4].map((k) => [Math.hypot(points[k][0] - x, points[k][1] - y), k]).sort((a, b) => a[0] - b[0])[0];

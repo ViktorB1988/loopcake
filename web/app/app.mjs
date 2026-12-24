@@ -1,4 +1,5 @@
 // Loopcake web app: ties the timeline view to the song history and the engine.
+import { uiScale, setUiScale } from './scale.mjs';
 import { EngineClient } from '../host/engine-client.mjs';
 import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
@@ -28,12 +29,13 @@ import { CloudPanel } from './cloud-panel.mjs';
 import { setTheme, THEME_NAMES, SWATCH_NAMES } from './palette.mjs';
 import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
-import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, TRACK_PERCENTS } from './settings.mjs';
+import * as files from './local-file.mjs';
+import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS } from './settings.mjs';
 
 const $ = (id) => document.getElementById(id);
 let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0, ready = false, seekCount = 0;
 const settings = loadSettings();
-setTheme(settings.theme); scaleCanvasFonts(settings.fontPct); document.body.style.fontSize = 14 * settings.fontPct / 100 + 'px';
+setUiScale(settings.uiPct); setTheme(settings.theme); scaleCanvasFonts(settings.fontPct); document.body.style.fontSize = 14 * settings.fontPct / 100 + 'px';
 
 // The open songs (tabs), restored from the last visit. `history` is always the one of the active tab.
 const STORE = 'loopcake.tabs';
@@ -422,16 +424,81 @@ $('redo').onclick = () => travel('redo');
 $('zin').onclick = () => { timeline.view.zoomAt(1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('zout').onclick = () => { timeline.view.zoomAt(1 / 1.4, timeline.view.headerW + 200); timeline.redraw(); };
 $('demo').onclick = () => openSong(M.parseProject(demoProject()), 'Demo song', 'Demo song');
+// ---- files. A tab remembers its file: Save writes into it, and into the cloud when the song is stored there too.
+const handles = new Map();   // fileId -> handle
+const fileHandle = async (tab) => (tab.fileId ? handles.get(tab.fileId) ?? (await files.recall(tab.fileId))?.handle ?? null : null);
+function openText(text, fileNameOf) {
+  const song = M.loadProject(text);
+  if (!song) { setStatus(fileNameOf + ' is not a Loopcake project', true); return false; }
+  openSong(song, fileNameOf.replace(/\.(dawproj|json)$/i, ''), 'Opened ' + fileNameOf);
+  return !rec;
+}
+async function openFile() {
+  if (rec) return setStatus('Stop the recording first.', true);
+  if (!files.canWrite()) return $('file').click();
+  try {
+    const handle = await files.pickOpen();
+    if (!handle) return;
+    const known = await files.find(handle), at = known ? projects.tabs.findIndex((t) => t.fileId === known.id) : -1;
+    if (at >= 0) return switchTab(() => projects.select(at), handle.name + ' is open already');
+    if (!openText(await (await handle.getFile()).text(), handle.name)) return;
+    const id = known?.id ?? crypto.randomUUID();
+    handles.set(id, handle); projects.current.fileId = id; projects.current.cloud = known?.link ?? null;
+    await files.remember(id, handle, projects.current.cloud); saveSoon();
+  } catch (e) { setStatus('The file could not be opened: ' + e.message, true); }
+}
 $('file').onchange = async (e) => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const song = M.loadProject(await f.text());
-  song ? openSong(song, f.name.replace(/\.(dawproj|json)$/i, ''), 'Opened ' + f.name) : setStatus(f.name + ' is not a Loopcake project', true);
+  const f = e.target.files[0]; e.target.value = ''; if (f) openText(await f.text(), f.name);
 };
-$('save').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([M.serializeProject(history.current)], { type: 'application/json' }));
-  a.download = (projects.current.name.replace(/[\\/:*?"<>|]+/g, '_') || 'song') + '.dawproj'; a.click(); URL.revokeObjectURL(a.href); history.markSaved();
-};
+// One save after the other, so that a press during a running one is not lost. Each is for the tab it was pressed on.
+let saving = Promise.resolve();
+function save(as = false) {
+  if (document.activeElement === $('bpm')) $('bpm').blur();   // a tempo still being typed counts
+  const tab = projects.current;
+  return saving = saving.then(() => saveTab(tab, as));
+}
+async function saveTab(tab, as) {
+  const name = tab.name;
+  try {
+    const old = await fileHandle(tab);
+    let handle = as ? null : old, song = null, where = '', copy = false;
+    if (!handle && (as || !tab.cloud)) {   // (a song that is only in the cloud stays there until "Save as")
+      if (!files.canWrite()) {
+        song = tab.history.current;
+        download(M.serializeProject(song), '.dawproj', 'application/json');
+        where = 'your downloads';
+      } else {
+        handle = await files.pickSave(name);
+        if (!handle) return;
+        copy = !!old && !await old.isSameEntry(handle);
+      }
+    }
+    if (handle) {
+      song = tab.history.current;
+      await files.write(handle, M.serializeProject(song));
+      where = 'the file';
+      // Only now that it is written does the tab belong to the file.
+      if (handle !== old) {
+        const id = (await files.find(handle))?.id ?? crypto.randomUUID();
+        for (const other of projects.tabs) if (other !== tab && other.fileId === id) other.fileId = null;   // overwritten: no longer theirs
+        handles.set(id, handle); tab.fileId = id;
+        if (copy) tab.cloud = null;   // a copy under another name has its own life
+        renderTabs();
+      }
+      await files.remember(tab.fileId, handle, tab.cloud);
+    }
+    if (where) { tab.history.savedSong = song; setStatus(`Saved "${name}" to ${where}.`); saveSoon(); }
+    if (tab.cloud) await cloud.save({ tab, written: where, where: where ? where + ' and the cloud' : 'the cloud' });
+  } catch (e) { setStatus('Not saved: ' + e.message, true); }
+}
+$('save').onclick = () => save();
+$('open').onclick = () => openFile();
+// Ctrl+S everywhere, also in text fields and dialogs: otherwise the browser would save the web page.
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return;
+  e.preventDefault(); e.stopPropagation();
+  if (!e.repeat) save(e.shiftKey);
+}, true);
 // ---- export
 function download(data, ext, type) {
   const a = document.createElement('a');
@@ -466,7 +533,6 @@ window.addEventListener('keydown', (e) => {
   if (shortcut(e, k, ctrl)) return e.preventDefault();
   if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }
-  else if (ctrl && k === 's') { e.preventDefault(); $('save').click(); }
   else if (ctrl && ['c', 'x', 'v', 'a', 'd'].includes(k)) {   // in the Notes view they work on notes; without any, on clips as usual
     if (document.activeElement === $('roll') ? roll.key(e) || ('cxv'.includes(k) && timeline.key(e)) : timeline.key(e)) e.preventDefault();
   }
@@ -485,7 +551,7 @@ window.addEventListener('keydown', (e) => {
 });
 // The shortcuts of the desktop app that are about the song as a whole (the notes view keeps its own keys).
 function shortcut(e, k, ctrl) {
-  if (ctrl && k === 'o') { $('file').click(); return true; }
+  if (ctrl && k === 'o') { openFile(); return true; }
   if (ctrl && k === 'l') { addLane(); return true; }
   if (ctrl || e.altKey) return false;
   const song = history.current, at = document.activeElement, onSong = !at || at === document.body || at === $('tl');
@@ -512,7 +578,7 @@ function shortcut(e, k, ctrl) {
 function showPlayhead() { const v = timeline.view; v.viewStart = Math.max(0, v.warp(app.position()) - 1); timeline.redraw(); }
 function renameTrack(t) {
   const r = $('tl').getBoundingClientRect();
-  popupText(r.left + 10, r.top + Math.max(30, timeline.view.trackTop(t)), 'Track name', history.current.tracks[t].name,
+  popupText(r.left + 10, r.top + Math.max(30, timeline.view.trackTop(t)) * uiScale, 'Track name', history.current.tracks[t].name,
     (n) => { if (n && !rec) app.edit(M.changeTrack(history.current, t, (o) => { o.name = n; }), 'Rename track'); });
 }
 function addLane() {
@@ -622,8 +688,12 @@ const press = (id) => () => $(id).click();
 const below = () => $('tl').getBoundingClientRect().top + 40;
 // ---- cloud storage
 const cloud = new CloudPanel($('cloud'), new CloudApi(), {
-  current: () => { const tab = projects.current; return { tab, name: tab.name, data: M.serializeProject(tab.history.current), link: tab.cloud }; },
-  saved: (tab, link) => { tab.cloud = link; tab.history.markSaved(); saveSoon(); },
+  current: (tab = projects.current) => { return { tab, name: tab.name, data: M.serializeProject(tab.history.current), link: tab.cloud }; },
+  isOpen: (tab) => projects.tabs.includes(tab),
+  saved: (tab, link) => {
+    tab.cloud = link; tab.history.markSaved(); saveSoon();
+    fileHandle(tab).then((handle) => handle && files.remember(tab.fileId, handle, link));
+  },
   open: (project, link) => {
     if (rec) return false;
     const song = M.loadProject(project.data);
@@ -644,7 +714,7 @@ function takeInvite() {
 window.addEventListener('hashchange', takeInvite);
 takeInvite();
 menuBar($('menubar'), [
-  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('file')], ['Save', '', press('save')], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null,
+  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('open')], ['Save', 'Ctrl+S', press('save')], ['Save as...', 'Ctrl+Shift+S', () => save(true)], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null,
     ['Open from cloud...', '', () => cloud.openList()], ['Save to cloud', '', () => cloud.save()], ['Cloud account...', '', () => cloud.account()], null, ['Demo song', '', press('demo')]]],
   ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo], null,
     ['Cut', 'Ctrl+X', () => app.cut()], ['Copy', 'Ctrl+C', () => app.copy()], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()]]],
@@ -660,6 +730,7 @@ menuBar($('menubar'), [
   ['View', [['Zoom in', '+', press('zin')], ['Zoom out', '-', press('zout')], ['Show the playhead', 'J', showPlayhead], null,
     ['Notes', '', toggleNotes], ['Step sequencer', 'G', toggleSteps], ['Mixer', 'X', toggleMixer], ['Keyboard', '', toggleKeyboard], null,
     ['Theme', '', choices(THEME_NAMES.map((n, i) => [i, n]), 'theme', (v) => { setTheme(v); repaint(); })],
+    ['Interface size', '', choices(UI_PERCENTS.map((p) => [p, p + ' %']), 'uiPct', (v) => { setUiScale(v); repaint(); })],
     ['Font size', '', choices(FONT_PERCENTS.map((p) => [p, p + ' %']), 'fontPct', (v) => { scaleCanvasFonts(v); document.body.style.fontSize = 14 * v / 100 + 'px'; repaint(); })],
     ['Track height', '', choices(TRACK_PERCENTS.map((p) => [p, p + ' %']), 'trackPct', applyTrackHeight)]]],
 ]);

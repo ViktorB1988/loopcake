@@ -1,5 +1,6 @@
 // Instrument picker: a searchable list by category. Pointing at an instrument (or moving to it with Tab / arrows) lends it to the
 // track, so whatever is played then sounds it; a click chooses it; Esc or a click outside keeps the old one.
+import { local, viewHeight } from './scale.mjs';
 import { ITEMS, search } from './instruments.mjs';
 
 export class Picker {
@@ -16,9 +17,9 @@ export class Picker {
     this.input = this.el.querySelector('input'); this.list = this.el.querySelector('.list');
     this.input.oninput = () => this.fill();
     this.el.style.display = 'flex';
-    const height = Math.min(460, window.innerHeight - 140);   // (the on-screen keyboard at the bottom stays usable)
+    const height = Math.min(460, viewHeight() - 140);   // (the on-screen keyboard at the bottom stays usable)
     this.el.style.height = height + 'px';
-    this.el.style.top = Math.max(8, Math.min(y, window.innerHeight - height - 110)) + 'px';
+    this.el.style.top = Math.max(8, Math.min(local(y), viewHeight() - height - 110)) + 'px';
     this.fill();
     const row = this.list.querySelector('.current');
     row?.scrollIntoView({ block: 'center' }); row?.focus({ preventScroll: true });

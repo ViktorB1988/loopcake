@@ -2,8 +2,9 @@
 const STORE = 'loopcake.settings';
 export const CLICK_STEPS = [[2, 'Half speed (every other beat)'], [1, 'Every beat'], [0.5, 'Double speed (1/8)'], [0.25, 'Four times (1/16)']];
 export const FONT_PERCENTS = [85, 100, 115, 130];
+export const UI_PERCENTS = Array.from({ length: 19 }, (_, k) => 70 + 5 * k);   // as in the Windows app
 export const TRACK_PERCENTS = [70, 85, 100, 125, 150, 175, 200];
-const DEFAULTS = { countIn: true, clickStep: 1, theme: 0, fontPct: 100, trackPct: 100 };
+const DEFAULTS = { countIn: true, clickStep: 1, theme: 0, fontPct: 100, trackPct: 100, uiPct: 100 };
 
 export function loadSettings(storage = globalThis.localStorage) {
   let stored = {};
@@ -14,6 +15,7 @@ export function loadSettings(storage = globalThis.localStorage) {
     clickStep: pick('clickStep', (v) => CLICK_STEPS.some(([s]) => s === v)),
     theme: pick('theme', (v) => v === 0 || v === 1 || v === 2),
     fontPct: pick('fontPct', (v) => FONT_PERCENTS.includes(v)),
+    uiPct: pick('uiPct', (v) => UI_PERCENTS.includes(v)),
     trackPct: pick('trackPct', (v) => TRACK_PERCENTS.includes(v)),
   };
 }

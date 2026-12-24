@@ -1,5 +1,6 @@
 // The step sequencer panel for one clip (as Source/StepSequencer.cpp): canvas drawing and mouse input. The rules are in
 // steps-model.mjs. It edits the same notes as the piano roll. A drag works on a copy of the song, committed on release.
+import { uiScale, local, pointIn, viewWidth, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './steps-model.mjs';
 import { C, pitchColour, alpha } from './palette.mjs';
@@ -73,9 +74,10 @@ export class Steps {
 
   // ---- drawing --------------------------------------------------------------------------------------------------
   resize() {
-    const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-    this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
-    this.width = r.width; this.height = r.height; this.dpr = dpr;
+    const r = this.canvas.getBoundingClientRect(), dpr = (window.devicePixelRatio || 1) * uiScale;
+    const width = local(r.width), height = local(r.height);
+    this.canvas.width = Math.round(width * dpr); this.canvas.height = Math.round(height * dpr);
+    this.width = width; this.height = height; this.dpr = dpr;
     if (this.isOpen && this.ref) this.draw();   // at once: the resized canvas is empty until then
   }
   redraw() { if (this.isOpen && !this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.isOpen && this.ref) this.draw(); }); } }
@@ -206,7 +208,7 @@ export class Steps {
     els.more.onclick = () => this.edit((_c, song, tr) => S.changeBars(song, tr.clips, this.ref.i, 1), 'Clip length');
     new ResizeObserver(() => this.resize()).observe(c);
   }
-  pos(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  pos(e) { return pointIn(this.canvas, e); }
 
   down(e) {
     if (!this.ref || this.drag) return;
@@ -317,8 +319,8 @@ export class Steps {
     line();
     for (let parts = 2; parts <= 4; ++parts) item(`Split in ${parts} parts`, () => this.edit((c) => S.splitNote(c, i, parts), 'Split step'), length / parts >= 0.124);
     document.body.append(box); this.menu = box; this.menuSong = this.app.history.current;
-    box.style.left = Math.min(e.clientX, window.innerWidth - box.offsetWidth - 4) + 'px';
-    box.style.top = Math.max(0, Math.min(e.clientY, window.innerHeight - box.offsetHeight - 4)) + 'px';
+    box.style.left = Math.min(local(e.clientX), viewWidth() - box.offsetWidth - 4) + 'px';
+    box.style.top = Math.max(0, Math.min(local(e.clientY), viewHeight() - box.offsetHeight - 4)) + 'px';
   }
   closeMenu() { this.menu?.remove(); this.menu = null; }
 

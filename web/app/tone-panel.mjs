@@ -1,4 +1,5 @@
 // The "Tone / Decay" popup of a track header (ToneBox on the desktop), with the pan as well until the web has a mixer.
+import { local, viewHeight } from './scale.mjs';
 export class TonePanel {
   constructor(el) {
     this.el = el; this.onChange = null; this.drags = 0;
@@ -17,7 +18,7 @@ export class TonePanel {
       c.onchange = () => { ++this.drags; c.blur(); };   // (the computer keys would not play while it has the focus)
     }
     this.el.style.display = 'flex';
-    this.el.style.top = Math.max(8, Math.min(y, window.innerHeight - this.el.offsetHeight - 80)) + 'px';
+    this.el.style.top = Math.max(8, Math.min(local(y), viewHeight() - this.el.offsetHeight - 80)) + 'px';
   }
   close() { this.onChange = null; this.el.style.display = 'none'; }
 }

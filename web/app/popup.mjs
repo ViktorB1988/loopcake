@@ -1,4 +1,5 @@
 // Small popup menu and text prompt used by the right-click menus (no blocking browser dialogs).
+import { local, viewWidth, viewHeight } from './scale.mjs';
 let open = null;
 export function closePopup() { open?.remove(); open = null; }
 export const popupOpen = () => !!open;
@@ -6,8 +7,8 @@ export const popupOpen = () => !!open;
 function place(box, x, y) {
   document.body.append(box); open = box;
   box.addEventListener('contextmenu', (e) => e.preventDefault());   // (it opens under the pointer of the right click)
-  box.style.left = Math.max(0, Math.min(x, window.innerWidth - box.offsetWidth - 4)) + 'px';
-  box.style.top = Math.max(0, Math.min(y, window.innerHeight - box.offsetHeight - 4)) + 'px';
+  box.style.left = Math.max(0, Math.min(local(x), viewWidth() - box.offsetWidth - 4)) + 'px';
+  box.style.top = Math.max(0, Math.min(local(y), viewHeight() - box.offsetHeight - 4)) + 'px';
 }
 
 // Makes `button` of the menu `box` open a second menu beside it, on hover or click (a second level, as in the desktop app).
@@ -25,10 +26,10 @@ export function submenu(box, button, items, done) {
       sub.append(b);
     }
     box.append(sub); box.sub = sub; button.classList.add('open');   // (inside the box: a press in it is a press in the menu)
-    const r = button.getBoundingClientRect(), right = r.right + 2;
-    const x = right + sub.offsetWidth <= window.innerWidth - 4 ? right : r.left - sub.offsetWidth - 2;
+    const r = button.getBoundingClientRect(), left = local(r.left), right = local(r.right) + 2;
+    const x = right + sub.offsetWidth <= viewWidth() - 4 ? right : left - sub.offsetWidth - 2;
     sub.style.left = Math.max(0, x) + 'px';
-    sub.style.top = Math.max(0, Math.min(r.top - 5, window.innerHeight - sub.offsetHeight - 4)) + 'px';
+    sub.style.top = Math.max(0, Math.min(local(r.top) - 5, viewHeight() - sub.offsetHeight - 4)) + 'px';
   };
   button.classList.add('parent');
   button.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') show(); });

@@ -4,9 +4,9 @@ const when = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium
 const mb = (n) => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
 
 export class CloudPanel {
-  // host: { open(project, link) -> bool, current() -> { name, data, link }, saved(tab, link), status(text, err) }
+  // host: { open(project, link) -> bool, current(tab = the one in front) -> { tab, name, data, link }, isOpen(tab), saved(tab, link), status(text, err) }
   constructor(box, api, host) {
-    this.box = box; this.api = api; this.host = host; this.view = 0;
+    this.box = box; this.api = api; this.host = host; this.view = 0; this.queue = Promise.resolve();
     box.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.close(); e.stopPropagation(); });
   }
   get isOpen() { return this.box.style.display === 'flex'; }
@@ -69,29 +69,33 @@ export class CloudPanel {
     pass.focus();
   }
 
-  // Saves the open song; `copy` = as a new project, `rev` = over that revision.
-  async save({ copy = false, rev = null } = {}) {
-    if (!this.api.user) return this.signIn(() => this.save());
-    if (this.saving) return;   // a second press would store it twice
-    const { tab, name, data, link } = this.host.current();
-    this.saving = true;
+  // Saves the song of `tab`; `copy` = as a new project, `rev` = over that revision, `where` = what the message calls the places,
+  // `written` = where it is stored already. One upload after the other: a second press replaces what the first one stored.
+  save({ tab = this.host.current().tab, ...options } = {}) {
+    return this.queue = this.queue.then(() => this.upload(tab, options)).catch((e) => this.host.status(e.message, true));
+  }
+  async upload(wanted, { copy = false, rev = null, where = 'the cloud', written = '' }) {
+    const again = (more) => this.save({ tab: wanted, where, written, ...more });
+    if (!this.api.user) return this.signIn(() => again());
+    const { tab, name, data, link } = this.host.current(wanted);
+    const failed = (text) => this.host.status(written ? `Saved to ${written}, but not to the cloud: ${text}` : text, true);
     this.host.status('Saving to the cloud...');
     try {
       const saved = await this.api.save(name, data, copy ? null : rev && link ? { ...link, rev } : link);
       this.host.saved(tab, saved);
-      this.host.status(`Saved "${name}" to the cloud.`);
+      this.host.status(`Saved "${name}" to ${where}.`);
       if (this.isOpen) this.close();
     } catch (e) {
-      if (e.status === 401) return this.signIn(() => this.save());
-      if (e.status !== 412) return this.host.status(e.message, true);
-      // The dialog does not block the app: the answer only counts while the same song is in front.
-      const answer = (options) => (this.host.current().tab === tab ? this.save(options) : this.close());
+      if (e.status === 401) return this.signIn(() => again());
+      if (e.status !== 412) return failed(e.message);
+      // The dialog does not block the app: the answer only counts while the song is still open.
+      const answer = (options) => (this.host.isOpen(tab) ? (this.close(), again(options)) : this.close());
       this.show('Changed somewhere else', el('p', { textContent: `The cloud has a newer version of "${name}" than the one you started from.` }),
         el('div', { className: 'row' }, this.button('Overwrite it', () => answer({ rev: e.data.rev })), this.button('Save as a new project', () => answer({ copy: true })),
           this.button('Cancel', () => this.close())),
         el('small', { textContent: 'An overwritten version stays in the list of earlier versions.' }));
-      this.host.status('Not saved yet.', true);
-    } finally { this.saving = false; }
+      failed('it was changed there.');
+    }
   }
 
   async openList() {

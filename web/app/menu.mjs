@@ -1,3 +1,4 @@
+import { local } from './scale.mjs';
 import { submenu, closeSubmenu } from './popup.mjs';
 
 // The menu bar (as in the desktop app): menus = [[title, [[label, shortcut, action, enabled?, checked?] or null (a line), ...]], ...]
@@ -15,7 +16,7 @@ export function menuBar(bar, menus) {
       else { b.onclick = () => { close(); action(); }; b.onpointerenter = () => closeSubmenu(box); }
       box.append(b);
     }
-    const r = head.getBoundingClientRect(); box.style.left = r.left + 'px'; box.style.top = r.bottom + 2 + 'px';
+    const r = head.getBoundingClientRect(); box.style.left = local(r.left) + 'px'; box.style.top = local(r.bottom) + 2 + 'px';
     document.body.append(box); head.classList.add('on'); open = { box, head };
   };
   const title = document.createElement('span'); title.className = 'title'; title.textContent = 'Loopcake'; bar.append(title);

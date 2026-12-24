@@ -1,5 +1,6 @@
 // The piano roll (Notes view) for one clip: canvas drawing and note editing. Notes are edited on a copy of the song
 // (preview during a drag) and committed to the history on mouse up.
+import { uiScale, local, pointIn } from './scale.mjs';
 import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha } from './palette.mjs';
 import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName } from './roll-geometry.mjs';
@@ -55,9 +56,10 @@ export class Roll {
     this.redraw();
   }
   resize() {
-    const r = this.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-    this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
-    this.view.width = r.width; this.view.height = r.height; this.dpr = dpr; this.view.clamp();
+    const r = this.canvas.getBoundingClientRect(), dpr = (window.devicePixelRatio || 1) * uiScale;
+    const width = local(r.width), height = local(r.height);
+    this.canvas.width = Math.round(width * dpr); this.canvas.height = Math.round(height * dpr);
+    this.view.width = width; this.view.height = height; this.dpr = dpr; this.view.clamp();
     if (this.ref) this.draw();   // at once: the resized canvas is empty until then
   }
   redraw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.ref) this.draw(); }); } }
@@ -203,7 +205,7 @@ export class Roll {
     if (r) this.merged.set(r.song, merged);
     return r?.song ?? null;
   }
-  pos(e) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  pos(e) { return pointIn(this.canvas, e); }
 
   attach() {
     const c = this.canvas;
