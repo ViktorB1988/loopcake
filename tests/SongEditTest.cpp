@@ -796,6 +796,17 @@ int main()
         CHECK(SongEdit::deleteSection(s, 0) && s.sections.size() == 1);
     }
 
+    // Novation Play: only the first track that uses it gets a copy
+    {
+        const std::string play = "VST3-Play-8e17d52a-102d974f";
+        CHECK(SongEdit::isNovationPlay(play) && !SongEdit::isNovationPlay("VST3-Helm-cf44cd20-ab0f4347") && !SongEdit::isNovationPlay(""));
+        Song s;
+        s.tracks.resize(3);
+        CHECK(SongEdit::playTrack(s) == -1);
+        for (int t : { 1, 2 }) { s.tracks[(size_t) t].instrument = Instrument::vst; s.tracks[(size_t) t].vstId = play; }
+        CHECK(SongEdit::playTrack(s) == 1);
+    }
+
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;
 }

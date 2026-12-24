@@ -1,6 +1,7 @@
 // Effects popup, mixer toggle, VST3 instruments / effects and their plugin windows
 #include "MainComponent.h"
 #include "MainCommon.h"
+#include "../engine/SongEdit.h"
 #include <map>
 #include "EnvPanel.h"
 #include "ArpPanel.h"
@@ -358,6 +359,22 @@ void MainComponent::syncEffects()
 
 void MainComponent::syncInstrumentPlugins()
 {
+    // First let go of every instance that is about to be replaced or dropped, before any is created, so there are never
+    // two copies of Play, not even for a moment. The slot is checked: moving or deleting a track and opening a project
+    // clear loadedInstrId while the instance is still in its slot.
+    const int play = SongEdit::playTrack(song);
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        const bool wanted = t < (int) song.tracks.size() && song.tracks[(size_t) t].instrument == Instrument::vst;
+        const bool keep = wanted && song.tracks[(size_t) t].vstId == loadedInstrId[t] && (t == play || ! SongEdit::isNovationPlay(loadedInstrId[t]));
+        if (! keep && sequencer.getInstrumentPlugin(t) != nullptr)
+        {
+            closePluginWindows();
+            sequencer.setInstrumentPlugin(t, nullptr);
+            loadedInstrId[t].clear();
+        }
+    }
+
     for (int t = 0; t < maxTracks; ++t)
     {
         const bool wanted = t < (int) song.tracks.size() && song.tracks[(size_t) t].instrument == Instrument::vst;
@@ -376,6 +393,13 @@ void MainComponent::syncInstrumentPlugins()
         }
         if (id == loadedInstrId[t])
             continue;   // loaded already (or failed once; retried after the next plugin scan)
+        if (t != play && SongEdit::isNovationPlay(id))   // a second track with Play (duplicated track, older project): stays silent
+        {
+            loadedInstrId[t].clear();
+            statusMessage = "Play can only run on one track: \"" + juce::String(song.tracks[(size_t) t].name) + "\" stays silent.";
+            statusMessageUntilMs = juce::Time::getMillisecondCounter() + 5000;
+            continue;
+        }
 
         closePluginWindows();
         juce::PluginDescription desc;
@@ -407,6 +431,12 @@ void MainComponent::setTrackVst(int t, const juce::PluginDescription& d)
 {
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
         return;
+    if (const int other = SongEdit::playTrack(song); other >= 0 && other != t && SongEdit::isNovationPlay(PluginHost::identifierOf(d).toStdString()))
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Play is already in use",
+                                               "\"" + juce::String(song.tracks[(size_t) other].name) + "\" already uses Play. A second copy crashes Loopcake, so only one track can have it.");
+        return;
+    }
     auto& tr = song.tracks[(size_t) t];
     tr.instrument = Instrument::vst;
     tr.vstId = PluginHost::identifierOf(d).toStdString();

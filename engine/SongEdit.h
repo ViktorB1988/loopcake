@@ -844,4 +844,20 @@ namespace SongEdit
         s.sections = std::move(secs);
         return true;
     }
+
+    // Novation's Play plugin crashes the app when a second copy is loaded (seen with 1.1.6): only one track gets it.
+    inline bool isNovationPlay(const std::string& vstId)   // "VST3-Play-<path hash>-102d974f"
+    {
+        const std::string head = "VST3-Play-", tail = "-102d974f";
+        return vstId.size() >= head.size() + tail.size() && vstId.compare(0, head.size(), head) == 0
+               && vstId.compare(vstId.size() - tail.size(), tail.size(), tail) == 0;
+    }
+    // The first track that plays through Play (-1 = none): the one that gets the copy.
+    inline int playTrack(const Song& s)
+    {
+        for (int t = 0; t < (int) s.tracks.size(); ++t)
+            if (s.tracks[(size_t) t].instrument == Instrument::vst && isNovationPlay(s.tracks[(size_t) t].vstId))
+                return t;
+        return -1;
+    }
 }
