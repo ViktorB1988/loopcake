@@ -892,6 +892,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
         if (code == 'K' && !shift)               toggleVirtualKeyboard();                                  // Ctrl+K: computer keys as a piano
         else if (code == 'S')                    saveProject(shift);
         else if (code == 'O')                    openProject();
+        else if (code == 'D' && !shift)          duplicateSelectedClip();
         else if (code == 'C')                    copySelectedClip();
         else if (k.getKeyCode() == ',')           openAudioSettings();
         else if (code == 'X')                    cutSelectedClip();
@@ -925,6 +926,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (c == 'r' || c == 'R')                                             handleRecordKey();
     else if (c == 'm' || c == 'M')                                             sequencer.setMetronome(!sequencer.isMetronomeOn());
     else if (k == juce::KeyPress::tabKey)                                      cycleArmedTrack();
+    else if (k == juce::KeyPress(juce::KeyPress::tabKey, juce::ModifierKeys::shiftModifier, 0))   // the previous track
+        setArmedTrack((armedTrack + (int) song.tracks.size() - 1) % (int) song.tracks.size());
+    else if (c == 'h' || c == 'H')                                             toggleChordMode();
     else if (c == 't' || c == 'T')                                             addTrack();
     else if (c == 'i' || c == 'I')                                             openInstrumentPicker(armedTrack);
     else if (c == 'l' || c == 'L')                                             toggleLoopSelectedClip();

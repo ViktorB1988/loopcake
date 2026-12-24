@@ -1100,7 +1100,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 const auto& ls = laneSettingsOf(tr, l);
                 g.setColour(dim);
                 g.setFont(Palette::fs(11.0f));
-                g.drawText("Lane " + juce::String(l + 1), 10, clipTop(t, l) + 4, headerW - 50, 16, juce::Justification::left);
+                g.drawText("Lane " + juce::String(l + 1), 10, clipTop(t, l) + headerRow(t, 4, 8), headerW - 50, 16, juce::Justification::left);
                 {
                     const bool so = l < 32 && ((soloedLanes[t] >> l) & 1u) != 0;
                     const auto sr = laneSoloRect(t, l).toFloat();

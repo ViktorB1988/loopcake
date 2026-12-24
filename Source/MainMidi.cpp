@@ -676,6 +676,9 @@ void MainComponent::toggleChordMode()
     chordMode = !chordMode.load();
     chordButton.setToggleState(chordMode.load(), juce::dontSendNotification);
     updateChordScale();
+    statusMessage = chordMode.load() ? "Chord mode on: one key plays a chord." : "Chord mode off.";
+    statusMessageUntilMs = juce::Time::getMillisecondCounter() + 5000;
+    repaint();
 }
 
 // The key of the armed track (or the chosen fallback key when it has no notes) as a pitch-class mask.

@@ -16,8 +16,8 @@
  .menu{position:fixed;display:flex;flex-direction:column;min-width:240px;padding:4px;background:var(--deep);border:1px solid var(--panelEdge);border-radius:8px;box-shadow:0 8px 24px #0008;z-index:20}
  .menu button{display:flex;justify-content:space-between;gap:24px;text-align:left;background:none;border:0} .menu button:hover:not(:disabled),.menu button.open{background:var(--control)} .menu.sub{min-width:170px;max-height:calc(100vh / var(--ui,1) - 8px);overflow:auto;z-index:31}
  .menu kbd{font:inherit;color:var(--faint)} .menu hr{width:100%;border:0;border-top:1px solid var(--edge);margin:4px 0}
- #bar{display:flex;align-items:center;gap:12px;padding:8px 10px;flex-wrap:wrap;background:var(--rollBg);border-top:1px solid color-mix(in srgb, var(--gridBar) 45%, transparent)}
- #bar .side{flex:1;display:flex;align-items:center;gap:14px;min-width:200px} #bar .side.right{justify-content:flex-end}
+ #bar{display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 10px;flex-wrap:wrap;background:var(--rollBg);border-top:1px solid color-mix(in srgb, var(--gridBar) 45%, transparent)}
+ #bar .side{flex:1;display:flex;align-items:center;gap:14px;min-width:max-content} #bar .side.right{justify-content:flex-end}
  #bar .mid{display:flex;gap:8px;align-items:center}
  label{display:flex;align-items:center;gap:6px;color:var(--dim)} input[type=range]{accent-color:var(--accent);width:110px}
  button.icon{min-width:44px;font-size:15px} button.rec i{display:inline-block;width:13px;height:13px;border-radius:50%;background:var(--recording);border:2px solid color-mix(in srgb, var(--text) 33%, transparent);vertical-align:-3px}

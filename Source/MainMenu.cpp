@@ -91,7 +91,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(25, "Open plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
             m.addItem(23, "Next track\tTab");
             m.addSeparator();
-            m.addItem(70, "Chord mode (one key plays a chord)", true, o.chordMode.load());
+            m.addItem(70, "Chord mode (one key plays a chord)\tH", true, o.chordMode.load());
             {
                 juce::PopupMenu keys;
                 for (int mode = 0; mode < 2; ++mode)
@@ -153,8 +153,8 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                     fonts.addItem(180 + k, juce::String(Palette::fontPercents[k]) + " %", true, Palette::fontPercent == Palette::fontPercents[k]);
                 m.addSubMenu("Font size", fonts);
                 juce::PopupMenu heights;
-                for (int k = 0; k < (int) std::size(trackHeightPercents); ++k)   // 100 % = the default height (64 px)
-                    heights.addItem(170 + k, juce::String(trackHeightPercents[k]) + " %", true, o.timeline.trackHeight == (int) std::lround(64.0 * trackHeightPercents[k] / 100.0));
+                for (int k = 0; k < (int) std::size(trackHeightPercents); ++k)   // 100 % = the default height (80 px)
+                    heights.addItem(170 + k, juce::String(trackHeightPercents[k]) + " %", true, o.timeline.trackHeight == (int) std::lround(80.0 * trackHeightPercents[k] / 100.0));
                 m.addSubMenu("Track height", heights);
             }
             break;
@@ -175,7 +175,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
     }
     if (id >= 170 && id < 170 + (int) std::size(trackHeightPercents))
     {
-        o.timeline.setTrackHeight((int) std::lround(64.0 * trackHeightPercents[id - 170] / 100.0));
+        o.timeline.setTrackHeight((int) std::lround(80.0 * trackHeightPercents[id - 170] / 100.0));
         return;
     }
     if (id >= 180 && id < 180 + (int) std::size(Palette::fontPercents))

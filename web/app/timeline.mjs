@@ -118,8 +118,9 @@ export class Timeline {
       ctx.save(); ctx.beginPath(); ctx.rect(5, top, v.headerW - 6, 20); ctx.clip(); ctx.textAlign = 'center'; ctx.font = 'bold 11px system-ui, sans-serif';
       ctx.fillStyle = tr.mute ? C.dim : col; ctx.fillText((tr.name || 'T' + (t + 1)).slice(0, 7), v.headerW / 2 + 2, top + (coll ? 9 : 12)); ctx.restore(); ctx.textAlign = 'left';
     } else {
-      ctx.fillText(coll ? '\u25b8' : '\u25be', 7, top + 12);
-      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 20); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, top + 12); ctx.restore();
+      const nameY = top + (v.roomy(t) ? 15 : 12);
+      ctx.fillText(coll ? '\u25b8' : '\u25be', 7, nameY);
+      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
     }
     const synth = M.INSTRUMENTS[tr.instrument] === 'synth';
     for (const r of v.headerRects(t)) {
@@ -155,7 +156,7 @@ export class Timeline {
       ROUND(ctx, r.x, r.y, Math.max(3, r.w * tr[r.key]), r.h, 3); ctx.fillStyle = col; ctx.fill();
     }
     ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = C.dim;
-    if (!coll) for (let l = 1; l < lanes; ++l) ctx.fillText('Lane ' + (l + 1), 10, top + l * lh + 12);
+    if (!coll) for (let l = 1; l < lanes; ++l) ctx.fillText('Lane ' + (l + 1), 10, top + l * lh + (v.roomy(t) ? 16 : 12));
     ctx.font = '12px system-ui, sans-serif';
     if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.gridBar, 0.35); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
     if (armed) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 5, h - 1); }   // the armed track: an amber marker

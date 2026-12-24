@@ -399,7 +399,9 @@ void MainComponent::loadSettings()
         clipPanel.panelWidth = juce::jlimit(ClipSoundPanel::minWidth, ClipSoundPanel::maxWidth, xml->getIntAttribute("clipPanelWidth", 316));
         if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
             setTheme(th);
-        timeline.setTrackHeight(xml->getIntAttribute("trackHeight", 64));
+        // Settings from before the default grew from 64 to 80 keep their percentage.
+        const int lane = xml->getIntAttribute("trackHeight", 64);
+        timeline.setTrackHeight(xml->hasAttribute("trackBase") ? lane : (int) std::lround(lane * 80.0 / 64.0));
         timeline.setPpb(xml->getDoubleAttribute("timelineZoom", 40.0));
         pianoRoll.setZoom(xml->getDoubleAttribute("rollZoomX", 1.0), xml->getIntAttribute("rollRowH", 0));
         stepSeq.setZoom(xml->getIntAttribute("stepCellW", 26), xml->getIntAttribute("stepRowH", 22));
@@ -449,6 +451,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("uiPercent", Palette::uiPercent);
     xml.setAttribute("fontPercent", Palette::fontPercent);
     xml.setAttribute("trackHeight", timeline.trackHeight);
+    xml.setAttribute("trackBase", 80);
     xml.setAttribute("timelineZoom", timeline.getPpb());
     xml.setAttribute("rollZoomX", pianoRoll.getZoomX());
     xml.setAttribute("rollRowH", pianoRoll.getRowZoom());

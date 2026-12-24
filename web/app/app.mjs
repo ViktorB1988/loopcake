@@ -745,7 +745,7 @@ function colourItems() {
   return [['Default', () => colour(-1), { checked: now < 0 }], ...SWATCH_NAMES.map((name, k) => [name, () => colour(k), { checked: now === k }])];
 }
 function applyTrackHeight(pct) {
-  const v = timeline.view; v.baseH = Math.round(64 * pct / 100);
+  const v = timeline.view; v.baseH = Math.round(80 * pct / 100);
   if (!v.rail) v.trackH = v.baseH;
   v.clampScroll(); timeline.redraw();
 }

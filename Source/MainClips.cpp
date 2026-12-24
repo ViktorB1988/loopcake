@@ -113,6 +113,7 @@ void MainComponent::showClipMenu()
     m.addItem(191, "Combine into one clip", SongEdit::canCombine(song, sel));
     m.addSeparator();
     m.addItem(12, "Edit notes");
+    m.addItem(2, "Rename...");
     {
         bool allMuted = true;
         for (const auto& [t, i] : sel)
@@ -160,9 +161,15 @@ void MainComponent::showClipMenu()
     m.addSeparator();
     m.addItem(190, "Keep only this take (delete the other takes)", hasOtherTakes());
     m.addItem(15, "Delete");
-    m.showMenuAsync(juce::PopupMenu::Options(), [this, sel](int id)
+    const int clickedTrack = timeline.selectedClipTrack, clickedClip = timeline.selectedClip;
+    m.showMenuAsync(juce::PopupMenu::Options(), [this, sel, clickedTrack, clickedClip](int id)
     {
-        if (id >= 1100)
+        if (id == 2)
+        {
+            if (SongEdit::validClip(song, clickedTrack, clickedClip))
+                timeline.startRenameClip(clickedTrack, clickedClip);
+        }
+        else if (id >= 1100)
         {
             static const double factors[] = { 2.0, 1.5, 0.75, 0.5 };
             stretchSelectedClips(factors[juce::jlimit(0, 3, id - 1100)]);

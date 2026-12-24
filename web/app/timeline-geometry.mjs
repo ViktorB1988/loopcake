@@ -65,6 +65,8 @@ export class View {
   laneH(t) { return this.isCollapsed(t) ? COLL_H : this.trackH; }
   laneCount(t) { return this.isCollapsed(t) ? 1 : laneCountOf(this.song.tracks[t]); }
   blockH(t) { return this.laneH(t) * this.laneCount(t); }
+  // From this lane height on the header rows are spread out; lower lanes keep them close together.
+  roomy(t) { return !this.rail && !this.isCollapsed(t) && this.laneH(t) >= 76; }
   trackTop(t) { let y = RULER_H - this.scrollY; for (let k = 0; k < t; ++k) y += this.blockH(k); return y; }
   clipTop(t, lane) { return this.trackTop(t) + (this.isCollapsed(t) ? 0 : lane) * this.laneH(t); }
   contentHeight() { let h = 0; for (let t = 0; t < this.song.tracks.length; ++t) h += this.blockH(t); return h + 36; }   // (room for "+ Add track")
@@ -134,18 +136,19 @@ export class View {
       for (let l = 1; l < this.laneCount(t); ++l) { const y = this.clipTop(t, l); add('laneMute', 10, y + 20, 40, 24, { lane: l }); add('laneSolo', 10, y + 48, 40, 24, { lane: l }); }
       return out;
     }
-    add('solo', w - 50, top + 3, 18, 16); add('mute', w - 30, top + 3, 22, 16);
-    add('collapse', 2, top + 3, 18, 16);
+    const row = (close, spread) => (this.roomy(t) ? spread : close), y1 = top + row(3, 6), y2 = top + row(21, 29);
+    add('solo', w - 50, y1, 18, 16); add('mute', w - 30, y1, 22, 16);
+    add('collapse', 2, y1, 18, 16);
     if (this.isCollapsed(t)) return out;
-    add('auto', w - 70, top + 3, 18, 16);
-    add('instrument', 10, top + 21, w - 138, 14);
-    add('arp', w - 122, top + 21, 24, 14); add('arpMore', w - 97, top + 21, 11, 14);
-    add('env', w - 84, top + 21, 36, 14); add('fx', w - 44, top + 21, 36, 14);
-    if (this.laneH(t) >= 60) add('tone', 10, top + 40, 96, 14);
+    add('auto', w - 70, y1, 18, 16);
+    add('instrument', 10, y2, w - 138, 14);
+    add('arp', w - 122, y2, 24, 14); add('arpMore', w - 97, y2, 11, 14);
+    add('env', w - 84, y2, 36, 14); add('fx', w - 44, y2, 36, 14);
+    if (this.laneH(t) >= 60) add('tone', 10, top + row(40, 52), 96, 14);
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
-      add('laneSolo', w - 50, y + 3, 18, 16, { lane: l }); add('laneMute', w - 30, y + 3, 22, 16, { lane: l });
-      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + 22, 30, 14, { lane: l }));
+      add('laneSolo', w - 50, y + row(3, 7), 18, 16, { lane: l }); add('laneMute', w - 30, y + row(3, 7), 22, 16, { lane: l });
+      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + row(22, 32), 30, 14, { lane: l }));
     }
     return out;
   }
@@ -157,7 +160,7 @@ export class View {
   // The thin volume slider at the bottom of the header.
   paramRects(t) {
     if (this.rail || this.isCollapsed(t) || this.laneH(t) < 60) return [];
-    return [{ key: 'volume', x: 8, y: this.trackTop(t) + 56, w: this.headerW - 16, h: 6, min: 0, max: 1 }];
+    return [{ key: 'volume', x: 8, y: this.trackTop(t) + (this.roomy(t) ? 70 : 56), w: this.headerW - 16, h: 6, min: 0, max: 1 }];
   }
   hitParam(x, y) {
     const t = this.trackAt(y);
