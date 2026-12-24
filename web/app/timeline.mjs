@@ -446,10 +446,14 @@ export class Timeline {
     if (d.kind === 'move') {
       if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
       d.moved = true;
-      const delta = v.snap(v.xToBeat(x), e.altKey) - v.snap(d.beat0, e.altKey);
+      const grid = v.snap(v.xToBeat(x), e.altKey) - v.snap(d.beat0, e.altKey);
+      // Close to another clip's start or end: line up with it instead of with the grid.
+      const held = d.song.tracks[d.t].clips[d.i];
+      const edge = e.altKey ? null : M.edgeSnap(d.song, d.sel, held.start + v.xToBeat(x) - d.beat0, held.length, v.xToBeat(x + 8) - v.xToBeat(x));
       const dT = Math.max(0, Math.min(d.song.tracks.length - 1, v.trackAt(y) < 0 ? d.track0 : v.trackAt(y))) - d.track0;
       const tn = d.track0 + dT, dL = v.laneAt(tn, y) - d.song.tracks[d.t].clips[d.i].lane;
-      const r = M.moveClipsTo(d.song, d.sel, delta, dT, dL);
+      let r = M.moveClipsTo(d.song, d.sel, edge === null ? grid : edge - held.start, dT, dL);
+      if (edge !== null && r && this.collides(r.song, r.placed)) r = M.moveClipsTo(d.song, d.sel, grid, dT, dL);   // that edge is taken on this lane
       if (r && !this.collides(r.song, r.placed)) { this.preview = r.song; this.sel = r.placed; this.dropOK = true; }
       else this.dropOK = false;
       return this.redraw();

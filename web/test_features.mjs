@@ -7,6 +7,16 @@ import { StepRecord } from './app/step-record.mjs';
 import { MidiLearn } from './app/midi-learn.mjs';
 import { Chords, scaleMask, nearestInMask } from './app/chords.mjs';
 
+// a dragged clip lines up with another clip's start or end, also off the grid
+{
+  const s = { tracks: [{ clips: [{ start: 4.5, length: 4 }] }, { clips: [{ start: 20, length: 2 }] }] };
+  assert.strictEqual(M.edgeSnap(s, [[1, 0]], 4.4, 2, 0.2), 4.5);
+  assert.strictEqual(M.edgeSnap(s, [[1, 0]], 8.6, 2, 0.2), 8.5);
+  assert.strictEqual(M.edgeSnap(s, [[1, 0]], 6.6, 2, 0.2), 6.5);
+  assert.strictEqual(M.edgeSnap(s, [[1, 0]], 12, 2, 0.2), null);
+  assert.strictEqual(M.edgeSnap(s, [[1, 0]], 20.1, 2, 0.2), null);
+}
+
 // envelope: every built-in tone instrument has its own default, the slider scale is reversible, mid sits in the middle
 for (let i = 0; i < M.INSTRUMENTS.length; ++i) if (E.hasEnvelope(i)) assert.ok(E.defaultEnv(i, 0.5).attack > 0, M.INSTRUMENTS[i]);
 assert.ok(!E.hasEnvelope(M.INSTRUMENTS.indexOf('drums')) && E.hasEnvelope(0));

@@ -60,6 +60,22 @@ int main()
         CHECK(!SongEdit::removeTrack(one, 0));
         CHECK(!SongEdit::removeTrack(s, 99));
     }
+    // --- edgeSnap: a dragged clip lines up with another clip's start or end, also off the grid
+    {
+        Song e;
+        e.tracks.resize(2);
+        Clip a; a.start = 4.5; a.length = 4.0;
+        Clip b; b.start = 20.0; b.length = 2.0;
+        e.tracks[0].clips = { a };
+        e.tracks[1].clips = { b };
+        CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 4.4, 2.0, 0.2) == 4.5);    // start to start, across tracks
+        CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 8.6, 2.0, 0.2) == 8.5);    // start to end
+        CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 6.6, 2.0, 0.2) == 6.5);    // end to end
+        CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 12.0, 2.0, 0.2) == 12.0);  // nothing close
+        CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 20.1, 2.0, 0.2) == 20.1);  // not to itself
+        CHECK(SongEdit::edgeSnap(e, { { 1, 0 }, { 0, 0 } }, 4.4, 2.0, 0.2) == 4.4);   // not to clips that move along
+    }
+
     // --- moveClip: same track, onto another clip -> nearest free spot, never overlapping
     {
         Song s = twoTracks();

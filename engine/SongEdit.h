@@ -38,6 +38,29 @@ namespace SongEdit
         return { true, to, (int) target.size() - 1 };
     }
 
+    // Where a dragged clip of `length` beats lands when its start or end is within `reach` beats of the start or end of
+    // another clip (any track or lane), so clips can be lined up even off the grid. Returns `at` if none is that close.
+    // `skip` = (track, clip index) of the clips that move along.
+    inline double edgeSnap(const Song& s, const std::vector<std::pair<int, int>>& skip, double at, double length, double reach)
+    {
+        double best = at, bestDist = reach;
+        for (int t = 0; t < (int) s.tracks.size(); ++t)
+            for (int i = 0; i < (int) s.tracks[(size_t) t].clips.size(); ++i)
+            {
+                if (std::find(skip.begin(), skip.end(), std::make_pair(t, i)) != skip.end())
+                    continue;
+                const auto& c = s.tracks[(size_t) t].clips[(size_t) i];
+                for (double edge : { c.start, c.start + c.length })
+                    for (double start : { edge, edge - length })
+                        if (start >= 0.0 && std::abs(start - at) <= bestDist)
+                        {
+                            best = start;
+                            bestDist = std::abs(start - at);
+                        }
+            }
+        return best;
+    }
+
     // Moves several clips together: `delta` beats sideways, `dTrack` tracks down, `dLane` take lanes down (lanes count within the
     // target track). Nothing moves if one clip would leave the tracks or go above the first lane. Returns where the clips are
     // now (track, clip index), in the order given; empty if nothing moved. (tidyTakes later resolves overlaps by pushing clips to free lanes.)

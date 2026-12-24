@@ -2265,6 +2265,16 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
             if (sel.first < numTracks() && sel.second < (int) song.tracks[(size_t) sel.first].clips.size())
                 minStart = juce::jmin(minStart, song.tracks[(size_t) sel.first].clips[(size_t) sel.second].start);
         groupDelta = std::round((xToBeat((float) e.x) - groupGrab) / clipSnap) * clipSnap;
+        // The grabbed clip close to the start or end of a clip that stays: line up with it instead (Alt: off).
+        if (! e.mods.isAltDown() && collapseTrack >= 0 && collapseTrack < numTracks()
+            && collapseClip >= 0 && collapseClip < (int) song.tracks[(size_t) collapseTrack].clips.size())
+        {
+            const auto& held = song.tracks[(size_t) collapseTrack].clips[(size_t) collapseClip];
+            const double at = held.start + xToBeat((float) e.x) - groupGrab;
+            const double edge = SongEdit::edgeSnap(song, allSelected(), at, held.length, 8.0 / ppb);
+            if (edge != at)
+                groupDelta = edge - held.start;
+        }
         groupDelta = juce::jmax(groupDelta, -minStart);   // nothing moves before the song start
         // Vertically: to another track / take lane, as far as every clip still fits.
         const int curTrack = juce::jlimit(0, numTracks() - 1, trackAt(e.y));
@@ -2294,6 +2304,14 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
             // Alt: a clip that fits into a bar snaps to the start of the nearest bar (its rhythm slot).
             if (e.mods.isAltDown() && dragged.length <= song.barBeats() + 1.0e-9)
                 ghostStart = juce::jmax(0.0, std::round(ghostStart / song.barBeats()) * song.barBeats());
+            // Close to another clip's start or end: line up with it instead of with the grid (Alt: off).
+            else if (! e.mods.isAltDown())
+            {
+                const double at = xToBeat((float) e.x) - dragGrab;
+                const double edge = SongEdit::edgeSnap(song, { { dragTrack, dragClip } }, at, dragged.length, 8.0 / ppb);
+                if (edge != at)
+                    ghostStart = edge;
+            }
             const double wanted = ghostStart;
             const int ignore = ghostTrack == dragTrack ? dragClip : -1;
             ghostStart = freeClipStart(song.tracks[(size_t) ghostTrack].clips, wanted, dragged.length, ignore, false, ghostLane);   // never on top of a clip of the same lane

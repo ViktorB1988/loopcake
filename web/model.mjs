@@ -384,6 +384,16 @@ export const moveClip = (song, from, clip, to, newStart, lane = -1) => !validCli
 
 // Moves several clips together: `delta` beats sideways, `dTrack` tracks down, `dLane` lanes down. Nothing moves if a clip would leave
 // the tracks or go above the first lane. Result: { song, placed: [[track, clip], ...] } in the order given, or null.
+// Where a dragged clip lands when its start or end is within `reach` beats of another clip's start or end (SongEdit::edgeSnap).
+// `skip` = [track, clip] pairs that move along. Null if none is that close.
+export function edgeSnap(song, skip, at, length, reach) {
+  let best = null, dist = reach;
+  song.tracks.forEach((tr, t) => tr.clips.forEach((c, i) => {
+    if (skip.some(([a, b]) => a === t && b === i)) return;
+    for (const edge of [c.start, c.start + c.length]) for (const start of [edge, edge - length]) if (start >= 0 && Math.abs(start - at) <= dist) { best = start; dist = Math.abs(start - at); }
+  }));
+  return best;
+}
 export function moveClipsTo(song, sel, delta, dTrack, dLane) {
   if (!sel.length) return null;
   let minStart = 1e18;
