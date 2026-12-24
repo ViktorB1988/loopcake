@@ -29,7 +29,23 @@ int main(int argc, char** argv)
     const juce::TemporaryFile temp(".json");
     Cloud::store(temp.getFile(), { "https://example.com", "me", "secret-token" });
     check(!temp.getFile().loadFileAsString().contains("secret-token"), "token is not stored readable");
-    check(Cloud::load(temp.getFile()).token == "secret-token", "token comes back");
+    check(Cloud::load(temp.getFile(), "https://example.com").token == "secret-token", "token comes back");
+    check(Cloud::load(temp.getFile()).server == Cloud::defaultServer() && Cloud::load(temp.getFile()).token.isEmpty(), "LIVE is selected at first");
+    Cloud::store(temp.getFile(), { Cloud::qaServer(), "tester", "qa-token" });
+    Cloud::select(temp.getFile(), Cloud::qaServer());
+    check(Cloud::load(temp.getFile()).token == "qa-token", "the selected server is used");
+    check(Cloud::load(temp.getFile(), "https://example.com").token == "secret-token", "each server keeps its sign-in");
+
+    // a file from the first version: one sign-in, without "accounts"
+    Cloud::store(temp.getFile(), { "https://example.com", "me", "old-token" });
+    auto saved = juce::JSON::parse(temp.getFile());
+    auto account = saved.getProperty("accounts", {}).getProperty(juce::Identifier("https://example.com"), {});
+    temp.getFile().replaceWithText(juce::JSON::toString(object({ { "server", "https://example.com" }, { "user", "me" }, { "token", account.getProperty("token", {}) } })));
+    check(Cloud::load(temp.getFile()).token == "old-token", "the old file is still read");
+    check(Cloud::legacyServer(temp.getFile()) == "https://example.com", "old links point to the old server");
+    Cloud::select(temp.getFile(), Cloud::qaServer());
+    check(Cloud::load(temp.getFile(), "https://example.com").token == "old-token", "and keeps its sign-in");
+    check(Cloud::legacyServer(temp.getFile()) == "https://example.com", "also after switching");
 
     if (argc > 3)
     {

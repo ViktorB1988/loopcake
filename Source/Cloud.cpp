@@ -54,6 +54,12 @@ juce::String Reply::error() const
 }
 
 juce::String defaultServer() { return "https://loopcake.stackframeapps.com"; }
+juce::String qaServer() { return "https://loopcake-qa.stackframeapps.com"; }
+
+juce::String serverName(const juce::String& server)
+{
+    return server == defaultServer() ? juce::String("LIVE") : server == qaServer() ? juce::String("QA") : server;
+}
 
 juce::String cleanServer(juce::String a)
 {
@@ -71,26 +77,72 @@ juce::String cleanServer(juce::String a)
     return a.startsWithIgnoreCase("http://") && !a.containsChar('@') && (host == "127.0.0.1" || host == "localhost") ? a : juce::String();
 }
 
-Session load(const juce::File& file)
+// { "server": selected, "accounts": { server: { "user", "token" } } }
+static juce::var readConfig(const juce::File& file)
 {
-    const auto v = juce::JSON::parse(file);
+    auto v = juce::JSON::parse(file);
+    if (!v.isObject())
+        v = juce::var(new juce::DynamicObject());
+    auto* o = v.getDynamicObject();
+    if (!v.getProperty("accounts", {}).isObject())
+    {
+        // The first version kept a single sign-in: { "server", "user", "token" }.
+        auto* accounts = new juce::DynamicObject();
+        const auto server = cleanServer(v.getProperty("server", {}).toString());
+        if (server.isNotEmpty() && o->hasProperty("user"))
+        {
+            auto* a = new juce::DynamicObject();
+            a->setProperty("user", v.getProperty("user", {}));
+            a->setProperty("token", v.getProperty("token", {}));
+            accounts->setProperty(server, juce::var(a));
+        }
+        o->setProperty("accounts", juce::var(accounts));
+        o->setProperty("legacyServer", server.isNotEmpty() ? server : defaultServer());
+        o->removeProperty("user");
+        o->removeProperty("token");
+    }
+    return v;
+}
+
+static void writeConfig(const juce::File& file, const juce::var& v)
+{
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText(juce::JSON::toString(v));
+}
+
+juce::String legacyServer(const juce::File& file)
+{
+    return readConfig(file).getProperty("legacyServer", defaultServer()).toString();
+}
+
+Session load(const juce::File& file, const juce::String& server)
+{
+    const auto v = readConfig(file);
     Session s;
-    s.server = cleanServer(v.getProperty("server", {}).toString());
+    s.server = cleanServer(server.isNotEmpty() ? server : v.getProperty("server", {}).toString());
     if (s.server.isEmpty())
         return { defaultServer(), {}, {} };
-    s.user = v.getProperty("user", {}).toString();
-    s.token = unprotect(v.getProperty("token", {}).toString());
+    const auto a = v.getProperty("accounts", {}).getProperty(juce::Identifier(s.server), {});
+    s.user = a.getProperty("user", {}).toString();
+    s.token = unprotect(a.getProperty("token", {}).toString());
     return s;
 }
 
 void store(const juce::File& file, const Session& s)
 {
-    auto* o = new juce::DynamicObject();
-    o->setProperty("server", s.server);
-    o->setProperty("user", s.user);
-    o->setProperty("token", protect(s.token));
-    file.getParentDirectory().createDirectory();
-    file.replaceWithText(juce::JSON::toString(juce::var(o)));
+    auto v = readConfig(file);
+    auto* a = new juce::DynamicObject();
+    a->setProperty("user", s.user);
+    a->setProperty("token", protect(s.token));
+    v.getProperty("accounts", {}).getDynamicObject()->setProperty(s.server, juce::var(a));
+    writeConfig(file, v);
+}
+
+void select(const juce::File& file, const juce::String& server)
+{
+    auto v = readConfig(file);
+    v.getDynamicObject()->setProperty("server", server);
+    writeConfig(file, v);
 }
 
 Reply call(const Session& s, const juce::String& method, const juce::String& path, const juce::var& body)

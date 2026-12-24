@@ -536,6 +536,7 @@ void MainComponent::saveSession(bool force)
             entry->setProperty("cloudId", link.id);
             entry->setProperty("cloudRev", link.rev);
             entry->setProperty("cloudUser", link.user);
+            entry->setProperty("cloudServer", link.server);
             sig += link.id + ":" + juce::String(link.rev) + ":" + (live ? projectName : projects[(size_t) i].name) + ";";
         }
         list.add(juce::var(entry));
@@ -592,7 +593,8 @@ void MainComponent::restoreLastSession()
                 else
                     continue;                       // gone and nothing to restore
                 p.name = entry.getProperty("name", "").toString();
-                p.cloud = { entry.getProperty("cloudId", "").toString(), (int) entry.getProperty("cloudRev", 0), entry.getProperty("cloudUser", "").toString() };
+                p.cloud = { entry.getProperty("cloudId", "").toString(), (int) entry.getProperty("cloudRev", 0), entry.getProperty("cloudUser", "").toString(),
+                            entry.getProperty("cloudServer", cloudLegacyServer()).toString() };
                 p.file = file;
                 p.committed = p.song;
                 restored.push_back(std::move(p));

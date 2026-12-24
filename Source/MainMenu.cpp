@@ -25,9 +25,20 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(3, "Save\tCtrl+S");
             m.addItem(4, "Save as...\tCtrl+Shift+S");
             m.addSeparator();
-            m.addItem(53, "Open from cloud...");
-            m.addItem(54, "Save to cloud");
-            m.addItem(55, "Cloud account...");
+            {
+                const auto server = cloudServer();
+                const auto name = Cloud::serverName(server);
+                const bool own = server != Cloud::defaultServer() && server != Cloud::qaServer();
+                m.addItem(53, "Open from cloud (" + name + ")...");
+                m.addItem(54, "Save to cloud (" + name + ")");
+                juce::PopupMenu servers;
+                servers.addItem(64, "LIVE", true, server == Cloud::defaultServer());
+                servers.addItem(65, "QA", true, server == Cloud::qaServer());
+                if (own)
+                    servers.addItem(59, server, false, true);
+                m.addSubMenu("Cloud server", servers);
+                m.addItem(55, "Cloud account...");
+            }
             m.addSeparator();
             m.addItem(8, "Audio settings...\tCtrl+,");
             m.addItem(9, "MIDI input devices...");
@@ -242,6 +253,8 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 56: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenArp(o.armedTrack, o.timeline.arpScreenArea(o.armedTrack)); return;
         case 57: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenEnv(o.armedTrack, o.timeline.envScreenArea(o.armedTrack)); return;
         case 55: o.cloudAccount(); return;
+        case 64: o.selectCloudServer(Cloud::defaultServer()); return;
+        case 65: o.selectCloudServer(Cloud::qaServer()); return;
         case 6:  o.exportMidi(); break;
         case 8:  o.openAudioSettings(); return;
         case 9:  o.openMidiSettings(); return;
