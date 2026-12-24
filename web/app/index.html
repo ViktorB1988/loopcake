@@ -57,7 +57,7 @@
  .pk.black{height:60%;background:#2b1f38;z-index:2} .pk.on{background:var(--accent)}
  button.rec.on{background:var(--recording);color:#fff}
  #songtabs{display:flex;gap:4px;align-items:flex-end;padding:4px 8px 0;background:var(--bg);border-bottom:1px solid var(--edge)}
- #songtabs .tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:170px;padding:1px 4px 1px 12px;border:1px solid var(--accent);border-bottom:0;border-radius:6px 6px 0 0;background:var(--bg)}
+ #songtabs .tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:170px;padding:0 4px 2px 12px;border:1px solid var(--accent);border-bottom:0;border-radius:6px 6px 0 0;background:var(--bg)}
  #songtabs button{background:none;border:0;padding:0 8px}
  #banner{display:flex;gap:10px;align-items:center;align-self:center;margin:0 8px 6px;padding:3px 6px 3px 14px;background:var(--accent);color:var(--deep);border-radius:6px;font-size:12px;box-shadow:0 0 0 100vmax var(--rollBg);clip-path:inset(-4px -100vmax -6px)}
  #soundhint{position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:40;width:max-content;box-sizing:border-box;max-width:calc(90vw / var(--ui,1));text-align:center;padding:14px 22px;background:var(--accent);color:var(--deep);font-weight:700;font-size:16px;border-radius:10px;box-shadow:0 8px 30px #0008}
@@ -84,7 +84,8 @@
 #stepbar{display:flex;gap:6px;align-items:center;padding:3px 10px;background:var(--bg);white-space:nowrap;overflow:hidden}
 #stepbar button{padding:1px 10px;color:var(--play)} #stephint{flex:1;text-align:right;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis}
 #steps{flex:1;min-height:0;width:100%;display:block;touch-action:none;outline:none}
-#songtabs .add{align-self:center;flex:none;display:flex;align-items:center;justify-content:center;width:24px;height:22px;padding:0;font-size:18px;line-height:1}
+#songtabs .add{align-self:stretch;flex:none;display:flex;align-items:center;justify-content:center;width:24px;padding:0;font-size:0}
+#songtabs .add{background:linear-gradient(currentColor,currentColor) center/12px 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 12px no-repeat}
 #songtabs{overflow-x:auto;overflow-y:hidden} #songtabs .tab{cursor:pointer;white-space:nowrap;border-color:var(--edge);background:none}
 #songtabs .tab.on{border-color:var(--accent);background:var(--bg)} #songtabs .tab button{background:none;border:0;padding:0 6px}
 .popup small{padding:3px 10px;color:var(--dim);font-size:12px} .popup input{margin:2px 6px 6px;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:3px 8px}
