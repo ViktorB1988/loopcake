@@ -767,6 +767,7 @@ void MainComponent::setTheme(int index)
 
 MainComponent::~MainComponent()
 {
+    closeLaunchkey();   // before anything it looks at goes away
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
     saveSettingsIfChanged();
     deviceManager.removeChangeListener(&audioSaver);
@@ -984,6 +985,7 @@ void MainComponent::timerCallback()
     if (exporting)
         return;   // the export drives the engine: nothing else may touch it meanwhile
     pollRecordHold();
+    updateLaunchkey();
     if (statusMessage.isNotEmpty() && (juce::int32) (juce::Time::getMillisecondCounter() - statusMessageUntilMs) >= 0)
     {
         statusMessage = {};   // the 5 seconds are over

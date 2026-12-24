@@ -1,5 +1,6 @@
 // Standalone tests for SongEdit.h, Music.h and the engine/ core (no JUCE needed at all). Build: cmake -S tests -B build_tests && cmake --build build_tests --config Release
 #include "../engine/SongEdit.h"
+#include "../engine/Launchkey.h"
 #include "../engine/Arpeggiator.h"
 #include "../engine/Metronome.h"
 #include "../engine/Mix.h"
@@ -74,6 +75,18 @@ int main()
         CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 12.0, 2.0, 0.2) == 12.0);  // nothing close
         CHECK(SongEdit::edgeSnap(e, { { 1, 0 } }, 20.1, 2.0, 0.2) == 20.1);  // not to itself
         CHECK(SongEdit::edgeSnap(e, { { 1, 0 }, { 0, 0 } }, 4.4, 2.0, 0.2) == 4.4);   // not to clips that move along
+    }
+
+    // --- Launchkey: what arrives on the DAW port
+    {
+        using namespace Launchkey;
+        CHECK(parse(0x90, 96, 100).kind == Kind::stepPad && parse(0x90, 112, 100).index == 8);
+        CHECK(parse(0x99, 36, 90).kind == Kind::drumPad && parse(0x99, 36, 90).index == 8);
+        CHECK(parse(0x99, 36, 0).kind == Kind::drumPadUp && parse(0x89, 40, 64).index == 0);
+        CHECK(parse(0xbf, 21, 5).kind == Kind::knob && parse(0xbf, 28, 5).index == 7);
+        CHECK(parse(0xb0, play, 127).kind == Kind::button && parse(0xb6, 29, dawLayout).kind == Kind::padLayout);
+        CHECK(parse(0xbe, 21, 127).kind == Kind::none && parse(0x90, 60, 100).kind == Kind::none);
+        CHECK(paletteColour(0xff6060) == 5 && paletteColour(0x60c0ff) == 41);
     }
 
     // --- moveClip: same track, onto another clip -> nearest free spot, never overlapping

@@ -77,6 +77,12 @@ private:
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
     void timerCallback() override;
     void rescanInputs();
+    // Novation Launchkey in DAW mode (MainLaunchkey.cpp)
+    struct LaunchkeyDevice;
+    static bool isLaunchkeyDawPort(const juce::String& name);
+    void rescanLaunchkey();
+    void updateLaunchkey();
+    void closeLaunchkey();
 
     void publishSong(const juce::String& coalesceKey = {}, bool keepVoices = false);
     void recordEdit(const juce::String& coalesceKey = {});   // push an undo step (merged while dragging)
@@ -403,6 +409,7 @@ private:
     juce::Label positionLabel;
 
     std::vector<std::unique_ptr<juce::MidiInput>> inputs;
+    std::shared_ptr<LaunchkeyDevice> launchkey;
     juce::String deviceNames;
     int tick = 0;
 

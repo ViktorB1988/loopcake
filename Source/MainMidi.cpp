@@ -128,6 +128,7 @@ void MainComponent::setVirtualKeyboard(bool on)
 
 void MainComponent::rescanInputs()
 {
+    rescanLaunchkey();
     auto available = juce::MidiInput::getAvailableDevices();
     bool changed = false;
 
@@ -152,6 +153,7 @@ void MainComponent::rescanInputs()
         const bool open = std::any_of(inputs.begin(), inputs.end(),
                                       [&](const auto& in) { return in->getIdentifier() == info.identifier; });
         if (open || disabledMidi.contains(info.identifier)) continue;
+        if (isLaunchkeyDawPort(info.name)) continue;   // the keyboard's control port: rescanLaunchkey()
         if (auto in = juce::MidiInput::openDevice(info.identifier, this))
         {
             in->start();

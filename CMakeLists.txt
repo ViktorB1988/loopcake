@@ -50,6 +50,7 @@ target_sources(CustomDAW PRIVATE
     Source/MainHistory.cpp
     Source/MainMenu.cpp
     Source/MainMidi.cpp
+    Source/MainLaunchkey.cpp
     Source/MainProject.cpp
     Source/MainRecording.cpp
     Source/MainTracks.cpp
