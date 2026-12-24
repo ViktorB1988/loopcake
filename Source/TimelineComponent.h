@@ -119,7 +119,15 @@ public:
     std::function<void(int track, int clip, double newStart, double newEnd)> onTrimClip;   // dragged a clip's left or right edge
 
     double heldSince[128] {}, heldStartBeat[128] {};
-    double clipSnap = 1.0;             // grid for moving / trimming clips, follows the piano roll's snap setting
+    double clipSnap = 1.0;             // coarsest grid for moving / trimming clips, follows the piano roll's snap setting
+    // The grid at this zoom: clipSnap, halved for as long as a step stays about 10 pixels wide (down to 1/32 beat).
+    double grid() const
+    {
+        double g = clipSnap;
+        while (g > 1.0 / 32.0 && g * 0.5 * ppb >= 10.0)
+            g *= 0.5;
+        return g;
+    }
     float meterLevels[maxTracks] {};   // 0 .. 1, set by the owner ~30 times a second
     // Keys held on the controller grow as a note from where they were pressed until they are released.
     void trackHeldNotes()

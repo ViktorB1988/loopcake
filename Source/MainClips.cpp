@@ -214,7 +214,7 @@ void MainComponent::showLaneMenu(int t, int lane, double beat)
             timeline.highlight({ { t, (int) clips.size() - 1 } });
         }
         else if (id == 2)
-            pasteClipAt(t, lane, std::round(beat / timeline.clipSnap) * timeline.clipSnap);
+            pasteClipAt(t, lane, std::round(beat / timeline.grid()) * timeline.grid());
         else if (id == 3)
             timeline.highlightFrom(sequencer.getPositionBeats());
     });

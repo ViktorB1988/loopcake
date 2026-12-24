@@ -48,6 +48,7 @@ v.scrollY = 0;
 // snapping
 v.ppb = 40; assert.equal(v.snap(1.13), 1.25); assert.equal(v.snap(1.13, true), 0); assert.equal(v.snap(2.6, true), 4);
 v.ppb = 3; assert.equal(v.snap(5.4), 4);
+v.ppb = 100; assert.equal(v.snap(1.13), 1.125); v.ppb = 400; assert.equal(v.snapStep(), 1 / 32);
 // marquee
 v.ppb = 40; assert.deepEqual(v.clipsIn({ x0: v.beatToX(3), y0: RULER_H + 10, x1: v.beatToX(5), y1: RULER_H + 20 }), [[0, 0]]);
 assert.equal(v.clipsIn({ x0: 0, y0: 0, x1: 2000, y1: 2000 }).length, 3);

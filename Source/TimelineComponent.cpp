@@ -405,11 +405,11 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         const double barLen = song.barBeats();
         const int labelStep = juce::jmax(1, (int) std::ceil(36.0 / (barLen * ppb)));   // keep bar numbers from overlapping
         g.setFont(Palette::fs(12.0f));
-        // Finer grid (the snap setting) between the beats when there is room for it.
-        if (clipSnap < 1.0 && clipSnap * ppb >= 7.0)
+        // Finer grid (see grid()) between the beats when there is room for it.
+        if (grid() < 1.0 && grid() * ppb >= 7.0)
         {
-            g.setColour(gridSub.withAlpha(juce::jmap(juce::jlimit(7.0f, 18.0f, (float) (clipSnap * ppb)), 7.0f, 18.0f, 0.12f, 0.45f)));   // fainter the closer the lines get
-            for (double b = (double) first; b <= (double) last; b += clipSnap)
+            g.setColour(gridSub.withAlpha(juce::jmap(juce::jlimit(7.0f, 18.0f, (float) (grid() * ppb)), 7.0f, 18.0f, 0.12f, 0.45f)));   // fainter the closer the lines get
+            for (double b = (double) first; b <= (double) last; b += grid())
                 if (std::abs(b - std::round(b)) > 1.0e-6)
                     g.drawVerticalLine((int) beatToX(b), (float) rulerH, (float) getHeight());
         }
@@ -1547,7 +1547,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 {
                     if (r == 1 && onAddMarker) onAddMarker(beat);
                     else if (r == 2 && onRemoveBar) onRemoveBar(bar);
-                    else if (r == 3) highlightFrom(clipSnap > 0.0 ? std::round(beat / clipSnap) * clipSnap : beat);
+                    else if (r == 3) highlightFrom(std::round(beat / grid()) * grid());
                     else if (r == 4 && onRemoveBeat) onRemoveBeat(std::floor(beat + 1.0e-9));
                 });
             return;
@@ -1580,8 +1580,8 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         {
             AutoPoint p;
             p.beat = juce::jmax(0.0, xToBeat((float) e.x));
-            if (!e.mods.isCtrlDown() && clipSnap > 0.0)
-                p.beat = std::round(p.beat / clipSnap) * clipSnap;
+            if (!e.mods.isCtrlDown())
+                p.beat = std::round(p.beat / grid()) * grid();
             p.value = autoValueAt(t, lane, (float) e.y);
             hit = 0;
             while (hit < (int) pts.size() && pts[(size_t) hit].beat < p.beat) ++hit;
@@ -2213,8 +2213,8 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         {
             auto& p = pts[(size_t) autoDragIdx];
             double beat = juce::jmax(0.0, xToBeat((float) e.x));
-            if (!e.mods.isCtrlDown() && clipSnap > 0.0)
-                beat = std::round(beat / clipSnap) * clipSnap;
+            if (!e.mods.isCtrlDown())
+                beat = std::round(beat / grid()) * grid();
             if (autoDragIdx > 0)
                 beat = juce::jmax(beat, pts[(size_t) autoDragIdx - 1].beat);   // points keep their order
             if (autoDragIdx + 1 < (int) pts.size())
@@ -2244,7 +2244,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 
     if (trimMode != 0)
     {
-        const double beat = std::round(xToBeat((float) e.x) / clipSnap) * clipSnap;   // snaps like the piano roll, at least one beat long
+        const double beat = std::round(xToBeat((float) e.x) / grid()) * grid();   // snaps like the piano roll, at least one beat long
         if (trimMode == 1) trimStart = juce::jlimit(0.0, trimEnd - 1.0, beat);
         else               trimEnd = juce::jmax(trimStart + 1.0, beat);
         if (dragTrack >= 0 && dragTrack < numTracks() && dragClip >= 0 && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
@@ -2264,7 +2264,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         for (const auto& sel : allSelected())
             if (sel.first < numTracks() && sel.second < (int) song.tracks[(size_t) sel.first].clips.size())
                 minStart = juce::jmin(minStart, song.tracks[(size_t) sel.first].clips[(size_t) sel.second].start);
-        groupDelta = std::round((xToBeat((float) e.x) - groupGrab) / clipSnap) * clipSnap;
+        groupDelta = std::round((xToBeat((float) e.x) - groupGrab) / grid()) * grid();
         // The grabbed clip close to the start or end of a clip that stays: line up with it instead (Alt: off).
         if (! e.mods.isAltDown() && collapseTrack >= 0 && collapseTrack < numTracks()
             && collapseClip >= 0 && collapseClip < (int) song.tracks[(size_t) collapseTrack].clips.size())
@@ -2295,7 +2295,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     if (dragClip >= 0 && e.mouseWasDraggedSinceMouseDown() && downPos.getDistanceFrom(e.getPosition()) > 4)
     {
         dragMoving = true;
-        ghostStart = juce::jmax(0.0, std::round((xToBeat((float) e.x) - dragGrab) / clipSnap) * clipSnap);   // snaps like the piano roll
+        ghostStart = juce::jmax(0.0, std::round((xToBeat((float) e.x) - dragGrab) / grid()) * grid());   // snaps like the piano roll
         ghostTrack = juce::jlimit(0, numTracks() - 1, trackAt(e.y));
         ghostLane = laneAtY(ghostTrack, e.y);   // dropping on a lower take lane moves the clip there
         if (dragTrack < numTracks() && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())

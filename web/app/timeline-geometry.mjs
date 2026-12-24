@@ -57,7 +57,13 @@ export class View {
     this.viewStart = Math.max(0, anchor - (x - this.headerW) / this.ppb);
   }
   // Snap step in beats: a quarter beat when zoomed in, coarser when zoomed out; `bar` (Alt) snaps to bars.
-  snapStep(bar = false) { if (this.snapFixed !== null) return this.snapFixed === 'bar' || bar ? this.barBeats : this.snapFixed; return bar ? this.barBeats : this.ppb >= 18 ? 0.25 : this.ppb >= 6 ? 1 : this.barBeats; }
+  snapStep(bar = false) {
+    if (this.snapFixed !== null) return this.snapFixed === 'bar' || bar ? this.barBeats : this.snapFixed;
+    if (bar || this.ppb < 6) return this.barBeats;
+    if (this.ppb < 18) return 1;
+    let s = 0.25; while (s > 1 / 32 && s * 0.5 * this.ppb >= 10) s *= 0.5;   // finer the closer the zoom, down to 1/32 beat
+    return s;
+  }
   snap(beat, bar = false) { const s = this.snapStep(bar); return Math.max(0, Math.round(beat / s) * s); }
 
   // ---- rows
