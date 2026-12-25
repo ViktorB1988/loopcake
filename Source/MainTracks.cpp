@@ -361,7 +361,7 @@ void MainComponent::openInstrumentPicker(int t)
     }
     // Drop down directly beneath the track's instrument name.
     const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
-    picker.setSize(380, picker.getHeight());   // (the effect list is narrower)
+    picker.setSize(340, picker.getHeight());   // (the effect list is narrower)
     picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
                               juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
     pickerTrack = t;
@@ -372,14 +372,19 @@ void MainComponent::openInstrumentPicker(int t)
             return;
         sequencer.setInstrument(pickerTrack, id >= 0 && id < 100 ? (Instrument) id : song.tracks[(size_t) pickerTrack].instrument);
     };
-    picker.open(std::move(items), (int) song.tracks[(size_t) t].instrument,
+    int current = (int) song.tracks[(size_t) t].instrument;
+    if (song.tracks[(size_t) t].instrument == Instrument::vst)   // a plugin track starts on its plugin
+        for (size_t k = 0; k < vsts.size(); ++k)
+            if (PluginHost::identifierOf(vsts[k]).toStdString() == song.tracks[(size_t) t].vstId)
+                current = 100 + (int) k;
+    picker.open(std::move(items), current,
                 [this, t, vsts](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())
                         setTrackVst(t, vsts[(size_t) (id - 100)]);
                     else
                         setTrackInstrument(t, (Instrument) id);
-                }, "Type to search instruments...");
+                }, "Type to search instruments...", true);
     pickerJustOpened = true;
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
 }

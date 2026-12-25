@@ -8,6 +8,7 @@ import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
 import { ContextMenus } from './context-menus.mjs';
 import { TimelineTouch } from './touch.mjs';
 import { popupMenu } from './popup.mjs';
+import { dbText } from './mixer.mjs';
 import { HIDDEN, SHOWN, EDIT, lineAt, points as autoPoints, hitPoint, valueAt, setPoints, addPoint, movePoint, drawLines } from './auto-lines.mjs';
 
 const AUTO = { HIDDEN, SHOWN, EDIT };
@@ -15,6 +16,11 @@ const AUTO = { HIDDEN, SHOWN, EDIT };
 // '#rrggbb' between two colours.
 const mixHex = (a, b, k) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
+// The colour of a muted track's fader: most of the saturation and more than half of the opacity gone.
+const faded = (hex) => {
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), top = Math.max(...rgb);
+  return `rgba(${rgb.map((c) => Math.round(top - (top - c) * 0.25)).join(',')},0.45)`;
+};
 
 export class Timeline {
   // app: { history, engine?, commit(result, label, mergeKey), position() -> beats, playing() }
@@ -123,7 +129,7 @@ export class Timeline {
     } else {
       const nameY = top + (v.roomy(t) ? 15 : 12);
       ctx.fillText(coll ? '\u25b8' : '\u25be', 7, nameY);
-      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 122, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
     }
     const synth = M.INSTRUMENTS[tr.instrument] === 'synth';
     for (const r of v.headerRects(t)) {
@@ -154,16 +160,37 @@ export class Timeline {
       } else ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
       ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     }
-    for (const r of v.paramRects(t)) {
-      ROUND(ctx, r.x, r.y, r.w, r.h, 3); ctx.fillStyle = C.control; ctx.fill();
-      ROUND(ctx, r.x, r.y, Math.max(3, r.w * tr[r.key]), r.h, 3); ctx.fillStyle = col; ctx.fill();
-    }
+    for (const r of v.paramRects(t)) this.drawFader(ctx, t, r, tr, col);
     ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = C.dim;
     if (!coll) for (let l = 1; l < lanes; ++l) ctx.fillText('Lane ' + (l + 1), 10, top + l * lh + (v.roomy(t) ? 16 : 12));
     ctx.font = '12px system-ui, sans-serif';
     if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.gridBar, 0.35); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
     if (armed) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 5, h - 1); }   // the armed track: an amber marker
   }
+
+  // A hairline with scale marks and a small round knob; while it is held, the level in dB.
+  drawFader(ctx, t, r, tr, col) {
+    const level = Math.min(1, Math.max(0, tr[r.key])), y = r.y + r.h - level * r.h, cx = r.x + r.w / 2;
+    const colour = tr.mute ? faded(col) : col, held = this.drag?.kind === 'param' && this.drag.p.t === t;
+    ctx.fillStyle = alpha(C.dim, 0.3);
+    for (let k = 0; k <= 4; ++k) {   // scale marks at both sides of the line
+      const my = r.y + r.h * k / 4;
+      ctx.fillRect(cx - 7, my - 0.5, 3, 1); ctx.fillRect(cx + 4, my - 0.5, 3, 1);
+    }
+    ROUND(ctx, cx - 1, r.y, 2, r.h, 1); ctx.fillStyle = alpha(C.dim, 0.22); ctx.fill();
+    ROUND(ctx, cx - 1, y, 2, r.y + r.h - y, 1); ctx.fillStyle = colour; ctx.fill();
+    const radius = held ? 5.5 : 4.5;
+    const dot = (size, fill) => { ctx.beginPath(); ctx.arc(cx, y, size, 0, 7); ctx.fillStyle = fill; ctx.fill(); };
+    dot(radius + 1, this.app.armed === t ? C.headerArmed : C.bg);   // a thin gap sets the knob off from the line and marks
+    dot(radius, colour);
+    if (!held) return;
+    const ly = Math.max(r.y, Math.min(r.y + r.h - 16, y - 8));
+    ROUND(ctx, r.x - 58, ly, 54, 16, 3); ctx.fillStyle = C.bg; ctx.fill();
+    ctx.fillStyle = C.text; ctx.font = '10.5px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(dbText(level), r.x - 31, ly + 8.5); ctx.textAlign = 'left';
+  }
+  // Double click or double tap on the fader: back to the level a new track starts with (same undo step as the last press).
+  resetParam(p) { this.app.setParam(p.t, p.key, M.newTrack('').volume, this.drags); }
 
   drawGrid(ctx, top, h) {
     const v = this.view, bb = v.barBeats, first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
@@ -326,7 +353,7 @@ export class Timeline {
     if (x < v.headerW) {
       if (y < RULER_H) return this.app.addTrack();
       const p = v.hitParam(x, y);
-      if (p) { this.drag = { kind: 'param', p, id: ++this.drags }; return this.app.setParam(p.t, p.key, v.paramValue(p, x), this.drags); }
+      if (p) { this.drag = { kind: 'param', p, id: ++this.drags }; this.redraw(); return this.app.setParam(p.t, p.key, v.paramValue(p, y), this.drags); }
       const t = v.trackAt(y);
       if (t >= 0 && !v.hitHeader(x, y)) this.drag = { kind: 'track', t, y0: y, to: -1 };   // the header itself can be dragged to reorder
       return this.headerDown(x, y, e);
@@ -441,7 +468,7 @@ export class Timeline {
       this.preview = setPoints(d.song, d.t, d.lane, movePoint(d.pts, d.k, e.ctrlKey || e.metaKey ? Math.max(0, beat) : v.snap(beat), valueAt(v, d.t, d.lane, y))).song;
       return this.redraw();
     }
-    if (d.kind === 'param') return this.app.setParam(d.p.t, d.p.key, v.paramValue(d.p, x), d.id);
+    if (d.kind === 'param') return this.app.setParam(d.p.t, d.p.key, v.paramValue(d.p, y), d.id);
     if (d.kind === 'seek') return this.app.seek(v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey));
     if (d.kind === 'marquee') {
       this.marquee = { x0: Math.min(d.x0, x), y0: Math.min(d.y0, y), x1: Math.max(d.x0, x), y1: Math.max(d.y0, y) };
@@ -523,6 +550,8 @@ export class Timeline {
   dbl(e) {   // double click on an empty lane: a new empty clip of one bar
     if (this.touchUi) return;   // (double tap is handled by the touch input)
     const { x, y } = this.pos(e), v = this.view;
+    const p = x < v.headerW && v.hitParam(x, y);
+    if (p) return this.resetParam(p);
     if (x < v.headerW || y < RULER_H || v.hitSection(x, y)) return;
     const hit = v.hitClip(x, y);
     if (hit) { this.sel = [[hit.t, hit.i]]; return this.app.openRoll(hit.t, hit.i); }

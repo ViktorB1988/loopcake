@@ -32,6 +32,14 @@ InstrumentPicker::InstrumentPicker()
         if (k == juce::KeyPress::returnKey)  { choose(highlight); return true; }
         if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
         if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
+        if (columns && editor.isEmpty() && !shown.empty() && (k == juce::KeyPress::leftKey || k == juce::KeyPress::rightKey))
+        {
+            const auto all = groups();
+            const int at = (int) (std::find(all.begin(), all.end(), groupOf(highlight)) - all.begin());
+            const int step = k == juce::KeyPress::rightKey ? 1 : (int) all.size() - 1;
+            highlightGroup(all[(size_t) ((at + step) % (int) all.size())]);
+            return true;
+        }
         return false;
     };
     addAndMakeVisible(editor);
@@ -39,8 +47,10 @@ InstrumentPicker::InstrumentPicker()
 }
 
 void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::function<void(int)> onChoose,
-                            const juce::String& placeholder)
+                            const juce::String& placeholder, bool twoColumns)
 {
+    columns = twoColumns;
+    currentChoice = currentId;
     items = std::move(newItems);
     chooseCallback = std::move(onChoose);
     editor.setTextToShowWhenEmpty(placeholder, dim);
@@ -107,11 +117,22 @@ void InstrumentPicker::refilter()
 
     highlight = 0;
     scrollY = 0;
+    listedGroup = {};
     layoutLines();
+    int wanted = contentH;
+    if (columns)   // room for the longest type, so the panel keeps its size while the types are browsed
+    {
+        const auto all = groups();
+        int longest = editor.isEmpty() ? 0 : (int) shown.size();
+        if (editor.isEmpty())
+            for (const auto& g : all)
+                longest = juce::jmax(longest, (int) std::count_if(shown.begin(), shown.end(), [&](int i) { return items[(size_t) i].group == g; }));
+        wanted = juce::jmax(longest, (int) all.size()) * slimH;
+    }
     int maxH = maxHeight;
     if (auto* p = getParentComponent())
         maxH = juce::jmin(maxHeight, juce::jmax(200, p->getHeight() - 16));
-    setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, contentH) + 10));
+    setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, wanted) + 10));
     if (auto* p = getParentComponent())   // stay inside the window
         setTopLeftPosition(getX(), juce::jlimit(0, juce::jmax(0, p->getHeight() - getHeight()), getY()));
     repaint();
@@ -121,6 +142,23 @@ void InstrumentPicker::layoutLines()
 {
     lines.clear();
     int y = 0;
+    if (columns)
+    {
+        const bool searching = !editor.isEmpty();
+        const bool any = highlight >= 0 && highlight < (int) shown.size();
+        const auto group = any && !searching ? groupOf(highlight) : juce::String();
+        if (group != listedGroup)
+            scrollY = 0;
+        listedGroup = group;
+        for (int i = 0; i < (int) shown.size(); ++i)
+            if (searching || groupOf(i) == group)
+            {
+                lines.push_back({ i, y, slimH, {} });
+                y += slimH;
+            }
+        contentH = y;
+        return;
+    }
     juce::String lastGroup = "\x01";
     for (int i = 0; i < (int) shown.size(); ++i)
     {
@@ -138,8 +176,41 @@ void InstrumentPicker::layoutLines()
     contentH = y;
 }
 
-int InstrumentPicker::rowAt(int y) const
+std::vector<juce::String> InstrumentPicker::groups() const
 {
+    std::vector<juce::String> all;
+    for (int i = 0; i < (int) shown.size(); ++i)
+        if (std::find(all.begin(), all.end(), groupOf(i)) == all.end())
+            all.push_back(groupOf(i));
+    return all;
+}
+
+int InstrumentPicker::groupAt(int x, int y) const
+{
+    if (!columns || x >= leftW || y < headerH)
+        return -1;
+    const int i = (y - headerH) / slimH;
+    return i < (int) groups().size() ? i : -1;
+}
+
+// Moves to a type: its current choice if it is in there, else its first entry.
+void InstrumentPicker::highlightGroup(const juce::String& group)
+{
+    int to = -1;
+    for (int i = 0; i < (int) shown.size(); ++i)
+        if (groupOf(i) == group && (to < 0 || items[(size_t) shown[(size_t) i]].id == currentChoice))
+            to = i;
+    if (to < 0)
+        return;
+    highlight = to;
+    ensureHighlightVisible();
+    repaint();
+}
+
+int InstrumentPicker::rowAt(int x, int y) const
+{
+    if (x < listLeft())
+        return -1;
     const int yy = y - headerH + scrollY;
     for (auto& l : lines)
         if (l.item >= 0 && yy >= l.y && yy < l.y + l.h)
@@ -149,6 +220,8 @@ int InstrumentPicker::rowAt(int y) const
 
 void InstrumentPicker::ensureHighlightVisible()
 {
+    if (columns)
+        layoutLines();   // the right column follows the highlight
     for (auto& l : lines)
         if (l.item == highlight)
         {
@@ -185,7 +258,14 @@ void InstrumentPicker::resized()
 
 void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 {
-    const int row = rowAt(e.y);
+    if (const int g = groupAt(e.x, e.y); g >= 0)
+    {
+        const auto all = groups();
+        if (highlight >= (int) shown.size() || groupOf(highlight) != all[(size_t) g])
+            highlightGroup(all[(size_t) g]);
+        return;
+    }
+    const int row = rowAt(e.x, e.y);
     if (e.y >= headerH && row >= 0 && row != highlight)
     {
         highlight = row;
@@ -195,8 +275,10 @@ void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 
 void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
 {
-    if (e.y >= headerH)
-        choose(rowAt(e.y));
+    if (const int g = groupAt(e.x, e.y); g >= 0)
+        highlightGroup(groups()[(size_t) g]);
+    else if (e.y >= headerH)
+        choose(rowAt(e.x, e.y));
 }
 
 void InstrumentPicker::paint(juce::Graphics& g)
@@ -219,6 +301,27 @@ void InstrumentPicker::paint(juce::Graphics& g)
 
     juce::Graphics::ScopedSaveState state(g);
     g.reduceClipRegion(0, headerH, getWidth(), getHeight() - headerH - 6);
+    if (columns)
+    {
+        const auto all = groups();
+        const auto current = highlight >= 0 && highlight < (int) shown.size() ? groupOf(highlight) : juce::String();
+        g.setFont(Palette::fs(12.5f));
+        for (int i = 0; i < (int) all.size(); ++i)
+        {
+            const juce::Rectangle<int> r(6, headerH + i * slimH, leftW - 10, slimH - 1);
+            const bool on = all[(size_t) i] == current;
+            if (on)
+            {
+                g.setColour(hilite.withAlpha(0.45f));
+                g.fillRoundedRectangle(r.toFloat(), 4.0f);
+            }
+            g.setColour(on ? text : Palette::accent);
+            g.drawText(all[(size_t) i], r.reduced(8, 0), juce::Justification::centredLeft);
+        }
+        g.setColour(edge);
+        g.drawVerticalLine(leftW - 1, (float) headerH, (float) getHeight() - 8.0f);
+    }
+
     for (auto& l : lines)
     {
         const int y = headerH + l.y - scrollY;
@@ -232,19 +335,20 @@ void InstrumentPicker::paint(juce::Graphics& g)
             continue;
         }
         const auto& item = items[(size_t) shown[(size_t) l.item]];
-        const juce::Rectangle<int> r(6, y, getWidth() - 12, l.h - 2);
+        const juce::Rectangle<int> r(listLeft() + 6, y, getWidth() - listLeft() - 12, l.h - (columns ? 1 : 2));
         if (l.item == highlight)
         {
             g.setColour(hilite);
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
         }
         g.setColour(text);
-        g.setFont(Palette::fs(15.0f));
+        const float nameSize = Palette::fs(columns ? 13.0f : 15.0f);
+        g.setFont(nameSize);
         const int textY = item.detail.isEmpty() ? r.getY() + (r.getHeight() - 18) / 2 : r.getY() + 3;
         g.drawText(item.name, r.getX() + 10, textY, r.getWidth() - 20, 18, juce::Justification::left);
         if (item.chipEnv)
         {
-            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(Palette::fs(15.0f))), item.name);
+            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(nameSize)), item.name);
             const juce::Rectangle<float> chip((float) r.getX() + 26.0f + nameW, (float) textY + 2.0f, 30.0f, 14.0f);
             g.setColour(Palette::accent);
             g.fillRoundedRectangle(chip, 3.0f);

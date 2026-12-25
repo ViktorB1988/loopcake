@@ -2,7 +2,7 @@
 // the song: no DOM, so everything here is testable in node. All sizes are CSS pixels.
 import { laneCountOf } from '../model.mjs';
 
-export const RULER_H = 28, COLL_H = 31, MIN_HEADER_W = 190, RAIL_W = 56, MAX_HEADER_W = 420, SCROLL_W = 12, EDGE_PX = 6;
+export const RULER_H = 28, COLL_H = 31, MIN_HEADER_W = 216, FADER_W = 26, RAIL_W = 56, MAX_HEADER_W = 420, SCROLL_W = 12, EDGE_PX = 6;
 
 export class View {
   constructor() {
@@ -143,17 +143,18 @@ export class View {
       return out;
     }
     const row = (close, spread) => (this.roomy(t) ? spread : close), y1 = top + row(3, 6), y2 = top + row(21, 29);
-    add('solo', w - 50, y1, 18, 16); add('mute', w - 30, y1, 22, 16);
+    const right = w - FADER_W;   // the buttons end left of the track fader
+    add('solo', right - 50, y1, 18, 16); add('mute', right - 30, y1, 22, 16);
     add('collapse', 2, y1, 18, 16);
     if (this.isCollapsed(t)) return out;
-    add('auto', w - 70, y1, 18, 16);
-    add('instrument', 10, y2, w - 138, 14);
-    add('arp', w - 122, y2, 24, 14); add('arpMore', w - 97, y2, 11, 14);
-    add('env', w - 84, y2, 36, 14); add('fx', w - 44, y2, 36, 14);
+    add('auto', right - 70, y1, 18, 16);
+    add('instrument', 10, y2, w - 164, 14);
+    add('arp', right - 122, y2, 24, 14); add('arpMore', right - 97, y2, 11, 14);
+    add('env', right - 84, y2, 36, 14); add('fx', right - 44, y2, 36, 14);
     if (this.laneH(t) >= 60) add('tone', 10, top + row(40, 52), 96, 14);
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
-      add('laneSolo', w - 50, y + row(3, 7), 18, 16, { lane: l }); add('laneMute', w - 30, y + row(3, 7), 22, 16, { lane: l });
+      add('laneSolo', right - 50, y + row(3, 7), 18, 16, { lane: l }); add('laneMute', right - 30, y + row(3, 7), 22, 16, { lane: l });
       ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + row(22, 32), 30, 14, { lane: l }));
     }
     return out;
@@ -163,17 +164,17 @@ export class View {
     const r = t < 0 ? null : this.headerRects(t).find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
     return r ? { t, ...r } : null;
   }
-  // The thin volume slider at the bottom of the header.
+  // The track fader: upright at the right edge of an expanded header (not on the phone's rail).
   paramRects(t) {
-    if (this.rail || this.isCollapsed(t) || this.laneH(t) < 60) return [];
-    return [{ key: 'volume', x: 8, y: this.trackTop(t) + (this.roomy(t) ? 70 : 56), w: this.headerW - 16, h: 6, min: 0, max: 1 }];
+    if (this.rail || this.isCollapsed(t)) return [];
+    return [{ key: 'volume', x: this.headerW - 23, y: this.trackTop(t) + 9, w: 16, h: this.laneH(t) - 22, min: 0, max: 1 }];
   }
   hitParam(x, y) {
     const t = this.trackAt(y);
-    const r = t < 0 ? null : this.paramRects(t).find((p) => x >= p.x - 3 && x <= p.x + p.w + 3 && y >= p.y - 1 && y <= p.y + p.h + 2);
+    const r = t < 0 ? null : this.paramRects(t).find((p) => x >= p.x - 4 && x <= p.x + p.w + 4 && y >= p.y - 3 && y <= p.y + p.h + 3);
     return r ? { t, ...r } : null;
   }
-  paramValue(r, x) { return r.min + (r.max - r.min) * Math.min(1, Math.max(0, (x - r.x) / r.w)); }
+  paramValue(r, y) { return r.min + (r.max - r.min) * Math.min(1, Math.max(0, (r.y + r.h - y) / r.h)); }
 
   // Topmost clip at a point: { t, i } or null
   hitClip(x, y) {

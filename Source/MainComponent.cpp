@@ -232,8 +232,11 @@ MainComponent::MainComponent()
     };
     timeline.onSetVolume = [this](int t, float volume)
     {
+        if (song.tracks[(size_t) t].volume == volume)
+            return;   // (no empty undo step, e.g. a double-click on a fader that is already at the starting level)
         song.tracks[(size_t) t].volume = volume;
         syncEngines();
+        timeline.repaintMeters();   // the header fader follows (also when the Mixer moved it)
         recordEdit("vol" + juce::String(t));
     };
     timeline.onSetAutomation = [this](int t, int lane, std::vector<AutoPoint> pts)

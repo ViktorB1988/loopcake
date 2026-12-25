@@ -58,7 +58,7 @@ export class TimelineTouch extends Fingers {
     else if (y < RULER_H) g.on = x < v.headerW ? 'add' : 'ruler';
     else if (x < v.headerW) Object.assign(g, { on: 'header', t: v.trackAt(y), param: v.hitParam(x, y) });
     else { const hit = v.hitClip(x, y); Object.assign(g, hit ? { on: 'clip', hit } : { on: 'empty', t: v.trackAt(y) }); }
-    this.hold(g, () => this.long(g, x, y));
+    if (!g.param) this.hold(g, () => this.long(g, x, y));   // (a finger resting on the fader stays a fader drag)
   }
   // The large handles of the selected clips: an edge is grabbed from outside, or from just inside it.
   handleAt(x, y) {
@@ -93,7 +93,7 @@ export class TimelineTouch extends Fingers {
         tl.drag = { kind: 'move', song, sel: tl.sel.map((p) => [...p]), x0: g.x0, y0: g.y0, beat0: v.xToBeat(g.x0), t, i, moved: false, track0: t };
       } else if (g.on === 'ruler') tl.drag = { kind: 'seek' };
       else if (g.on === 'marker') tl.drag = { kind: 'marker', k: g.k, song, moved: false, x0: g.x0 };
-      else if (g.on === 'header' && g.param && Math.abs(x - g.x0) > Math.abs(y - g.y0)) tl.drag = { kind: 'param', p: g.param, id: ++tl.drags };
+      else if (g.on === 'header' && g.param) tl.drag = { kind: 'param', p: g.param, id: ++tl.drags };
       else tl.drag = { kind: 'pan', x: g.x0, y: g.y0, start: g.view, sy: g.scroll };
     }
     tl.move(e);
@@ -116,7 +116,12 @@ export class TimelineTouch extends Fingers {
       tl.sel = M.clipsInSection(app.history.current, app.history.current.sections[g.sec.k]);
     } else if (g.on === 'header') {
       if (g.t < 0) return;
-      if (g.param) return app.setParam(g.param.t, g.param.key, v.paramValue(g.param, x), ++tl.drags);
+      if (g.param) {   // a tap sets the level there, a double tap resets it
+        const key = 'fader ' + g.param.t;
+        if (this.last?.key === key && e.timeStamp - this.last.at < DOUBLE_MS) { this.last = null; return tl.resetParam(g.param); }
+        this.last = { key, at: e.timeStamp };
+        return app.setParam(g.param.t, g.param.key, v.paramValue(g.param, y), ++tl.drags);
+      }
       if (v.hitHeader(x, y)) return tl.headerDown(x, y);
       app.arm(g.t); return app.trackTapped?.(g.t);
     } else if (g.on === 'clip') {

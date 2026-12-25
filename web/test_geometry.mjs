@@ -15,7 +15,9 @@ assert.equal(at(0, 'laneFX').lane, 1); assert.equal(at(1, 'laneFX'), undefined);
 assert.ok(!at(0, 'fx').off && !at(0, 'env').off && !at(0, 'arp').off);
 const vol = v.paramRects(0)[0];
 assert.equal(v.hitParam(vol.x + 1, vol.y + 3).key, 'volume');
-assert.equal(v.paramValue(vol, -50), 0); assert.equal(v.paramValue(vol, 5000), 1);
+assert.equal(v.paramValue(vol, -50), 1); assert.equal(v.paramValue(vol, 5000), 0);   // upright: full at the top
+assert.ok(vol.h > vol.w && vol.x + vol.w < v.headerW && v.headerRects(0).every((r) => r.x + r.w <= vol.x - 4), 'the fader stands right of every header button');
+song.tracks[0].collapsed = true; assert.equal(v.paramRects(0).length, 0); song.tracks[0].collapsed = false;
 
 assert.equal(v.laneCount(0), 2); assert.equal(v.laneCount(1), 1);
 assert.equal(v.trackTop(0), RULER_H); assert.equal(v.trackTop(1), RULER_H + 128);

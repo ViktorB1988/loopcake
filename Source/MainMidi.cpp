@@ -397,6 +397,7 @@ void MainComponent::applyContinuous(int action, float v)
         default: return;
     }
     syncEngines();
+    timeline.repaintMeters();   // (the header fader follows the knob)
     recordEdit("midi" + juce::String(armedTrack * 10 + action));
 }
 

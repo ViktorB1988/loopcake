@@ -73,9 +73,14 @@
  #arp input{accent-color:var(--accent)} #arp .hint{color:var(--dim);font-size:12px}
  #picker{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw / var(--ui,1) - 16px);flex-direction:column;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
  #picker input{margin:8px;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
- #picker .list{overflow:auto;padding:0 4px 4px} #picker h3{margin:8px 8px 2px;font-size:11px;text-transform:uppercase;color:var(--accent)}
- #picker .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:4px 8px}
- #picker .item small{display:block;color:var(--dim)} #picker .item:hover,#picker .item:focus{background:var(--control)} #picker .item.current{outline:1px solid var(--accent)}
+ #picker{--row:20px} #picker>*{flex:0 0 auto}
+ #picker .cols{display:flex;flex:0 1 auto;min-height:0;height:calc(var(--rows) * var(--row) + 4px)}
+ #picker .types,#picker .list{overflow:auto;padding:0 4px 4px} #picker .types{flex:0 0 40%;border-right:1px solid var(--edge)} #picker .list{flex:1;min-width:0;color:var(--dim)}
+ #picker .type,#picker .item{display:block;width:100%;height:var(--row);padding:0 8px;text-align:left;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none;border:0;border-radius:4px}
+ #picker .type{color:var(--accent);font-size:12.5px} #picker .type.on{color:var(--text);background:color-mix(in srgb,var(--highlight) 45%,transparent)}
+ #picker .item.lit{background:var(--highlight)} #picker .item:focus{background:var(--highlight)} #picker .item.current{outline:1px solid var(--accent);outline-offset:-1px}
+ @media (pointer:coarse){ #picker{--row:44px} }
+ .phone #picker{--row:40px}
  #picker .hint{padding:4px 10px 8px;color:var(--dim);font-size:12px}
  #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:var(--bg);border-top:1px solid var(--edge);color:var(--faint);font-size:12px}
  #foot a{color:var(--dim)}

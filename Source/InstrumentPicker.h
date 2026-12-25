@@ -24,7 +24,7 @@ public:
 
     // Shows the list; onChoose gets the picked item's id. The row with currentId starts highlighted.
     void open(std::vector<Item> newItems, int currentId, std::function<void(int id)> onChoose,
-              const juce::String& placeholder = "Type to search...");
+              const juce::String& placeholder = "Type to search...", bool twoColumns = false);
     void close();
 
     void paint(juce::Graphics&) override;
@@ -51,7 +51,18 @@ private:
     void choose(int row);
     void layoutLines();
     void ensureHighlightVisible();
-    int rowAt(int y) const;
+    int rowAt(int x, int y) const;
+    const juce::String& groupOf(int row) const { return items[(size_t) shown[(size_t) row]].group; }
+    std::vector<juce::String> groups() const;   // of the shown entries, in order
+    int groupAt(int x, int y) const;            // two columns: index of the type under the mouse, or -1
+    void highlightGroup(const juce::String& group);
+
+    // Two columns: the types on the left, the entries of the highlighted entry's type on the right.
+    static constexpr int slimH = 20, leftW = 136;
+    bool columns = false;
+    int currentChoice = -1;
+    juce::String listedGroup;
+    int listLeft() const { return columns ? leftW : 0; }
     int listHeight() const { return getHeight() - headerH - 10; }
 
     std::vector<Line> lines;

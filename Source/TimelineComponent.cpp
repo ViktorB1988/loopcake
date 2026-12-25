@@ -1186,6 +1186,47 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 }
             }
 
+        // the track fader: a hairline with scale marks and a small round knob
+        {
+            const auto v = volumeRect(t).toFloat();
+            const float level = juce::jlimit(0.0f, 1.0f, tr.volume);
+            const float y = v.getBottom() - level * v.getHeight();
+            const float cx = v.getCentreX();
+            const auto colour = Palette::trackColour(effectiveColour(tr)).withMultipliedSaturation(tr.mute ? 0.25f : 1.0f)
+                                    .withAlpha(tr.mute ? 0.45f : 1.0f);
+
+            g.setColour(dim.withAlpha(0.3f));
+            for (int k = 0; k <= 4; ++k)   // scale marks at both sides of the line
+            {
+                const float my = v.getY() + v.getHeight() * (float) k / 4.0f;
+                g.fillRect(cx - 7.0f, my - 0.5f, 3.0f, 1.0f);
+                g.fillRect(cx + 4.0f, my - 0.5f, 3.0f, 1.0f);
+            }
+
+            const juce::Rectangle<float> line(cx - 1.0f, v.getY(), 2.0f, v.getHeight());
+            g.setColour(dim.withAlpha(0.22f));
+            g.fillRoundedRectangle(line, 1.0f);
+            g.setColour(colour);
+            g.fillRoundedRectangle(line.withTop(y), 1.0f);
+
+            const float r = volumeDragTrack == t ? 5.5f : 4.5f;   // a little bigger while held
+            const juce::Rectangle<float> knob(cx - r, y - r, 2.0f * r, 2.0f * r);
+            g.setColour(bg);
+            g.fillEllipse(knob.expanded(1.0f));   // a thin gap sets the knob off from the line and marks
+            g.setColour(colour);
+            g.fillEllipse(knob);
+            if (volumeDragTrack == t)
+            {
+                const juce::Rectangle<float> label(v.getX() - 58.0f, juce::jlimit(v.getY(), v.getBottom() - 16.0f, y - 8.0f), 54.0f, 16.0f);
+                g.setColour(bg);
+                g.fillRoundedRectangle(label, 3.0f);
+                g.setColour(text);
+                g.setFont(Palette::fs(10.5f));
+                g.drawText(level < 0.001f ? juce::String("-inf dB") : juce::String(20.0f * std::log10(level), 1) + " dB",
+                           label, juce::Justification::centred);
+            }
+        }
+
         // level meter: thin bar along the bottom of the header
         {
             const float lv = juce::jlimit(0.0f, 1.0f, t < maxTracks ? meterLevels[t] : 0.0f);
@@ -1358,11 +1399,12 @@ void TimelineComponent::setFilterFromX(int t, int which, int x)
         onSetFilter(t, which, juce::jlimit(0.0f, 1.0f, (float) (x - f.getX()) / (float) f.getWidth()));
 }
 
-void TimelineComponent::setVolumeFromX(int t, int x)
+void TimelineComponent::setVolumeFromY(int t, int y)
 {
     const auto v = volumeRect(t);
     if (onSetVolume)
-        onSetVolume(t, juce::jlimit(0.0f, 1.0f, (float) (x - v.getX()) / (float) v.getWidth()));
+        onSetVolume(t, juce::jlimit(0.0f, 1.0f, (float) (v.getBottom() - y) / (float) v.getHeight()));
+    repaint();
 }
 
 void TimelineComponent::seekTo(float x, double)
@@ -1867,6 +1909,13 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             return;
         }
 
+        if (!isCollapsed(t) && volumeRect(t).expanded(4, 3).contains(e.getPosition()))
+        {
+            volumeDragTrack = t;
+            setVolumeFromY(t, e.y);
+            return;
+        }
+
         if (soloRect(t).contains(e.getPosition()))
         {
             if (onSetSolo)
@@ -2124,6 +2173,12 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
             return;
         if (nameRect(t).contains(e.getPosition()))
             beginRename(t);
+        else if (!isCollapsed(t) && volumeRect(t).expanded(4, 3).contains(e.getPosition()) && onSetVolume)
+        {
+            onSetVolume(t, Track{}.volume);   // double-click the fader: back to the starting level
+            volumeDragTrack = -1;
+            repaint();
+        }
         return;
     }
 
@@ -2281,7 +2336,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     }
     if (volumeDragTrack >= 0)
     {
-        setVolumeFromX(volumeDragTrack, e.x);
+        setVolumeFromY(volumeDragTrack, e.y);
         return;
     }
     if (filterDragTrack >= 0)
@@ -2521,6 +2576,8 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 
     autoDragTrack = -1;
     autoDragIdx = -1;
+    if (volumeDragTrack >= 0)
+        repaint();   // (the value label goes away)
     volumeDragTrack = -1;
     masterDrag = false;
     filterDragTrack = -1;
