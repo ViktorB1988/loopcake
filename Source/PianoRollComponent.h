@@ -147,6 +147,7 @@ private:
     void timerCallback() override;
     void clampView();
     void centreOnNotes();
+    void growToHold(double noteEnd);   // the edited clip grows to hold a note that ends at noteEnd
     void finishEdit();
     void audition(int pitch);
     void seekToX(float x);

@@ -1,4 +1,5 @@
 #include "PianoRollComponent.h"
+#include "../engine/SongEdit.h"
 #include "../engine/DrumKit.h"
 #include "Palette.h"
 
@@ -509,9 +510,7 @@ void PianoRollComponent::pasteNotes()
         double end = at;
         for (const auto& n : noteClipboard)
             end = juce::jmax(end, at + n.start + n.length);
-        double s0 = c->start, e0 = c->start + juce::jmax(c->length, std::ceil(end / song.barBeats()) * song.barBeats());
-        clampClipExtent(song.tracks[(size_t) trackIndex].clips, clipIndex, s0, e0);
-        c->length = juce::jmax(c->length, e0 - c->start);   // the clip grows (whole bars) so the pasted notes are not hidden
+        growToHold(end);   // the clip grows so the pasted notes are not hidden
     }
     selection.clear();
     double end = at;
@@ -1726,7 +1725,7 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& e)
             for (const auto& [i, n0] : others)
                 if (i < (int) c->notes.size())
                     end = juce::jmax(end, c->notes[(size_t) i].start + c->notes[(size_t) i].length);
-            c->length = juce::jmax(c->length, std::ceil(end / song.barBeats() - 1.0e-9) * song.barBeats());
+            growToHold(end);
         }
     }
     dragLen = -1.0;
@@ -1800,6 +1799,18 @@ void PianoRollComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::M
     }
 }
 
+void PianoRollComponent::growToHold(double noteEnd)
+{
+    if (group.active)   // the temporary clip of several edited clips has no neighbours; commit() and finishEdit() handle the real ones
+    {
+        std::vector<Clip> alone { group.merged };
+        SongEdit::growClip(alone, 0, noteEnd, song.barBeats());
+        group.merged.length = alone[0].length;
+    }
+    else if (clip() != nullptr)
+        SongEdit::growClip(song.tracks[(size_t) trackIndex].clips, clipIndex, noteEnd, song.barBeats());
+}
+
 void PianoRollComponent::finishEdit()
 {
     if (auto* c = clip())
@@ -1808,7 +1819,7 @@ void PianoRollComponent::finishEdit()
         for (auto& n : c->notes)
             if (n.start >= -1.0e-9 && n.start < c->length - 1.0e-9)   // notes hidden outside the clip do not grow it
                 end = juce::jmax(end, n.start + n.length);
-        c->length = juce::jmax(c->length, std::ceil(end / song.barBeats()) * song.barBeats());   // clips grow in whole bars
+        growToHold(end);
     }
     if (group.active)
     {
@@ -1822,7 +1833,7 @@ void PianoRollComponent::finishEdit()
                 for (auto& n : rc.notes)
                     if (n.start >= -1.0e-9 && n.start < rc.length - 1.0e-9)
                         end = juce::jmax(end, n.start + n.length);
-                rc.length = juce::jmax(rc.length, std::ceil(end / song.barBeats()) * song.barBeats());
+                SongEdit::growClip(song.tracks[(size_t) r.first].clips, r.second, end, song.barBeats());
             }
         ownEdit = true;
     }

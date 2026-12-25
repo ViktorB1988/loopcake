@@ -47,4 +47,12 @@ N.paste(clips, 0, board, 'a', 4); assert.equal(a.notes[2].start, 5);
 N.paste(clips, 1, board, 'b', 4); assert.equal(b.notes[0].start, 0);
 N.growClip(clips, 0, 20, 4); assert.equal(a.length, 8);   // the next clip is in the way
 
+// a clip ending inside a bar (a cut take) only grows when something ends past it, then in whole bars
+const cut = M.newClip(0, 6), take = [cut, M.newClip(8, 4)];
+cut.notes = [M.newNote(0, 1, 60)];
+N.growClip(take, 0, 3, 4); assert.equal(cut.length, 6);
+N.growClip(take, 0, 6, 4); assert.equal(cut.length, 6);
+N.paste(take, 0, N.copy(cut, [0], 'c'), 'c', 4); assert.equal(cut.notes.length, 2); assert.equal(cut.length, 6);
+N.growClip(take, 0, 7, 4); assert.equal(cut.length, 8);
+
 console.log('note ops ok');

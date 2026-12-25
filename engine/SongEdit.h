@@ -319,6 +319,19 @@ namespace SongEdit
         return true;
     }
 
+    // After an edit: a clip only grows when a note now ends past it, and then in whole bars, never into the next clip on the lane.
+    // A looped clip keeps its length. (A clip ending inside a bar, e.g. a cut take, is not rounded up just because a note was muted:
+    // it would run into its neighbour, which would then move to another lane.)
+    inline void growClip(std::vector<Clip>& clips, int index, double noteEnd, double bar)
+    {
+        auto& c = clips[(size_t) index];
+        if (c.patternLength > 0.0 || noteEnd <= c.length + 1.0e-6)
+            return;
+        double a = c.start, b = c.start + std::ceil(noteEnd / bar - 1.0e-9) * bar;
+        clampClipExtent(clips, index, a, b);
+        c.length = std::max(c.length, b - c.start);
+    }
+
     // True when the clips can be combined: at least two, all on the same track.
     inline bool canCombine(const Song& s, const std::vector<std::pair<int, int>>& sel)
     {

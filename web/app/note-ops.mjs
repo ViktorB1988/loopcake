@@ -15,11 +15,12 @@ const hidden = (c, n) => n.start < -EPS || n.start >= c.length - EPS;
 const noteAt = (c, pitch, start) => c.notes.some((n) => n.pitch === pitch && Math.abs(n.start - start) < EPS);
 const append = (c, notes) => notes.map((n) => c.notes.push(n) - 1);
 
-// Clips grow in whole bars to hold what now ends at `end` (never into the next clip on the lane; looped clips keep their length).
+// A clip only grows when something ends past it, and then in whole bars (never into the next clip on the lane; looped clips keep
+// their length). A clip ending inside a bar (a cut take) otherwise stays as it is: rounded up it would run into its neighbour.
 export function growClip(clips, i, end, bar) {
   const c = clips[i];
-  if (c.loop > 0) return;
-  const wanted = Math.max(c.length, Math.ceil(end / bar - 1e-9) * bar);
+  if (c.loop > 0 || end <= c.length + EPS) return;
+  const wanted = Math.ceil(end / bar - 1e-9) * bar;
   const [, e] = clampClipExtent(clips, i, c.start, c.start + wanted);
   c.length = Math.max(c.length, e - c.start);
 }

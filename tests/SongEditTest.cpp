@@ -722,6 +722,19 @@ int main()
         CHECK(SongEdit::stretchClip(t, 0, 0, 0.5) && t.tracks[0].clips[0].length == 4.0);
         CHECK(SongEdit::stretchClip(t, 0, 0, 0.25) && t.tracks[0].clips[0].length == 4.0);   // never below one bar
     }
+    {   // a clip ending inside a bar (a cut take) only grows when a note ends past it: whole bars, never into the next clip
+        std::vector<Clip> take { mk(0, 6), mk(12, 4) };
+        SongEdit::growClip(take, 0, 3.0, 4.0);
+        SongEdit::growClip(take, 0, 6.0, 4.0);
+        CHECK(take[0].length == 6.0);
+        SongEdit::growClip(take, 0, 7.0, 4.0);
+        CHECK(take[0].length == 8.0);
+        SongEdit::growClip(take, 0, 20.0, 4.0);
+        CHECK(take[0].length == 12.0);   // the next clip is in the way
+        take[1].patternLength = 4.0;
+        SongEdit::growClip(take, 1, 20.0, 4.0);
+        CHECK(take[1].length == 4.0);    // looped clips keep their length
+    }
     {   // section markers and repeat section
         Song s = twoTracks();
         s.tracks[0].clips = { mk(0, 8), mk(8, 8) };
