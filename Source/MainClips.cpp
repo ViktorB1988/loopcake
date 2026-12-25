@@ -464,6 +464,14 @@ void MainComponent::splitSelectedClip()
 bool MainComponent::loopRange(double& lo, double& hi) const
 {
     const double bar = song.barBeats();
+    if (noteLoop && noteRange(lo, hi))
+        return true;
+    if (markFrom >= 0.0 && markTo > markFrom)   // a range set in the beat-number menu comes before the highlighted clips
+    {
+        lo = markFrom;
+        hi = markTo;
+        return true;
+    }
     if (const int k = SongEdit::sectionOfClips(song, lastSolo); k >= 0)
     {
         lo = song.sections[(size_t) k].start;
@@ -492,6 +500,153 @@ bool MainComponent::loopRange(double& lo, double& hi) const
     return hi > lo + 0.25;
 }
 
+// From the first to the end of the last looped note. False when none is left (deleted, or another project).
+bool MainComponent::noteRange(double& lo, double& hi) const
+{
+    lo = 1.0e18;
+    hi = -1.0;
+    for (const auto& tr : song.tracks)   // (the marks move with their notes: moving or deleting tracks does not matter)
+        for (const auto& c : tr.clips)
+            for (const auto& n : c.notes)
+                if (n.looped)
+                {
+                    lo = juce::jmin(lo, c.start + n.start);
+                    hi = juce::jmax(hi, c.start + n.start + n.length);
+                }
+    if (hi < 0.0)
+        return false;
+    hi = juce::jmax(hi, lo + 0.25);
+    return true;
+}
+
+std::shared_ptr<const Song> MainComponent::playbackSong() const
+{
+    auto copy = std::make_shared<Song>(song);
+    double lo = 0.0, hi = 0.0;
+    if (noteLoop && noteRange(lo, hi))   // everything but the looped notes falls silent
+        for (auto& tr : copy->tracks)
+            for (auto& c : tr.clips)
+                for (auto& n : c.notes)
+                {
+                    n.muted = !n.looped;
+                    if (n.looped)
+                        c.muted = false;
+                }
+    return copy;
+}
+
+// Takes the looped marks off the song and every undo state of it, so that an undo cannot bring old ones back.
+void MainComponent::dropLoopedMarks()
+{
+    auto drop = [](Song& s)
+    {
+        for (auto& tr : s.tracks)
+            for (auto& c : tr.clips)
+                clearLooped(c);
+    };
+    drop(song);
+    drop(committed);
+    for (auto* stack : { &undoStack, &redoStack })
+        for (auto& s : *stack)
+            drop(s);
+}
+
+void MainComponent::showLoopMarks()
+{
+    // Only a range set by hand is shown, and not while notes are looped (it is not in effect then; looped notes need no bar).
+    const double lo = noteLoop ? -1.0 : markFrom, hi = noteLoop ? -1.0 : markTo;
+    if (timeline.loopFrom != lo || timeline.loopTo != hi || timeline.noteLooping != noteLoop)
+    {
+        timeline.loopFrom = lo;
+        timeline.loopTo = hi;
+        timeline.noteLooping = noteLoop;
+        stepSeq.noteLooping = noteLoop;
+        timeline.repaint();
+        stepSeq.repaint();
+        pianoRoll.repaint();
+    }
+    pianoRoll.loopFrom = lo;
+    pianoRoll.loopTo = hi;
+    pianoRoll.noteLooping = noteLoop;
+}
+
+void MainComponent::setLoopMark(double beat, int what)
+{
+    if (sequencer.isRecording())
+        return;
+    stopNoteLoop();
+    markProject = activeProjectKey();
+    if (what == 0)
+    {
+        markFrom = beat;
+        if (markTo <= markFrom)
+            markTo = -1.0;
+    }
+    else if (what == 1)
+    {
+        markTo = beat + 1.0;   // the clicked beat is still part of the loop
+        if (markFrom >= markTo)
+            markFrom = -1.0;
+    }
+    else
+        markFrom = markTo = -1.0;
+    if (what != 2 && markFrom >= 0.0 && markTo > markFrom)   // both ends set: loop it
+    {
+        loopEnabled = true;
+        loopButton.setToggleState(true, juce::dontSendNotification);
+        if (!sequencer.isPlaying())
+            seek(markFrom);
+    }
+    updateLoop();
+    showLoopMarks();
+    pianoRoll.repaint();
+}
+
+void MainComponent::startNoteLoop(int track, int clip, const std::vector<int>& notes)
+{
+    if (sequencer.isRecording() || !SongEdit::validClip(song, track, clip) || notes.empty())
+        return;
+    dropLoopedMarks();
+    for (auto* s : { &song, &committed })   // (also the undo baseline: undoing an edit made during the loop keeps it)
+        if (SongEdit::validClip(*s, track, clip))
+        {
+            auto& chosen = s->tracks[(size_t) track].clips[(size_t) clip].notes;
+            for (int i : notes)
+                if (i >= 0 && i < (int) chosen.size())
+                    chosen[(size_t) i].looped = true;
+        }
+    noteLoop = true;
+    markProject = activeProjectKey();
+    double lo = 0.0, hi = 0.0;
+    if (!noteRange(lo, hi))
+    {
+        noteLoop = false;
+        return;
+    }
+    loopEnabled = true;
+    loopButton.setToggleState(true, juce::dontSendNotification);
+    sequencer.setSong(playbackSong());
+    updateLoop();
+    seek(lo);
+    if (!sequencer.isPlaying())
+        togglePlay();
+    showLoopMarks();
+    sayStatus("Looping only the selected notes. Switch Loop off to hear everything again.");
+}
+
+void MainComponent::stopNoteLoop()
+{
+    if (!noteLoop)
+        return;
+    noteLoop = false;
+    loopEnabled = false;
+    loopButton.setToggleState(false, juce::dontSendNotification);
+    dropLoopedMarks();
+    sequencer.setSong(playbackSong());
+    updateLoop();
+    showLoopMarks();
+}
+
 void MainComponent::updateLoop()
 {
     if (sequencer.isRecording() && recLooping)
@@ -501,6 +656,15 @@ void MainComponent::updateLoop()
         return;
     }
     double lo = 0.0, hi = 0.0;
+    if (markProject >= 0 && markProject != activeProjectKey())   // the range belongs to the project it was set in
+    {
+        markFrom = markTo = -1.0;
+        markProject = -1;
+        stopNoteLoop();
+    }
+    if (noteLoop && !noteRange(lo, hi))   // the looped notes are gone
+        stopNoteLoop();
+    showLoopMarks();
     loopActive = loopEnabled && loopRange(lo, hi);
     sequencer.setLoop(loopActive, lo, hi);
     if (loopActive && sequencer.isPlaying() && !sequencer.isRecording())
@@ -519,6 +683,8 @@ void MainComponent::loopSection(int i)
     const auto clips = SongEdit::clipsInSection(song, song.sections[(size_t) i]);
     if (clips.empty())
         return;
+    stopNoteLoop();
+    markFrom = markTo = -1.0;   // the section replaces a range set by hand
     timeline.highlight(clips);
     lastSolo = clips;   // (also while another loop is running)
     loopEnabled = true;
@@ -530,6 +696,11 @@ void MainComponent::loopSection(int i)
 
 void MainComponent::toggleLoop()
 {
+    if (noteLoop)
+    {
+        stopNoteLoop();   // switching Loop off brings everything else back
+        return;
+    }
     loopEnabled = !loopEnabled;
     loopButton.setToggleState(loopEnabled, juce::dontSendNotification);
     updateLoop();

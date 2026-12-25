@@ -6,6 +6,11 @@ import * as A from './app/auto-lines.mjs';
 import { StepRecord } from './app/step-record.mjs';
 import { MidiLearn } from './app/midi-learn.mjs';
 import { Chords, scaleMask, nearestInMask } from './app/chords.mjs';
+import * as L from './app/loop-follow.mjs';
+import * as N from './app/note-ops.mjs';
+import { copyClips } from './app/clipboard.mjs';
+import { writeSnapshot } from './snapshot.mjs';
+import { loadSettings } from './app/settings.mjs';
 
 // a dragged clip lines up with another clip's start or end, also off the grid
 {
@@ -89,5 +94,68 @@ assert.ok(Math.abs(E.toSlider('release', E.fromSlider('release', 0.3)) - 0.3) < 
   assert.ok(learn.handle('pad', 0x90, 40, 100) && learn.handle('pad', 0x80, 40, 0));
   assert.ok(!learn.handle('pad', 0x90, 41, 100));
   assert.deepStrictEqual(ran, [['cutoff', 1], ['playStop', undefined]]);
+}
+// loop range of the beat-number menu: the end includes the clicked beat, a crossing end drops the other one
+{
+  let m = L.markLoop(L.noMarks(), 4, 'from');
+  assert.deepStrictEqual(m, { from: 4, to: -1 });
+  m = L.markLoop(m, 7, 'to');
+  assert.deepStrictEqual(m, { from: 4, to: 8 });
+  assert.deepStrictEqual(L.markLoop(m, 8, 'from'), { from: 8, to: -1 });
+  assert.deepStrictEqual(L.markLoop(m, 2, 'to'), { from: -1, to: 3 });
+  assert.deepStrictEqual(L.markLoop(m, 4, 'to'), { from: 4, to: 5 });
+  assert.deepStrictEqual(L.markLoop(m, 0, 'clear'), L.noMarks());
+}
+// looped notes: only they play, the song and the saved file stay as they are, copies are not looped
+{
+  const song = M.newSong();
+  const clip = M.newClip(4, 4);
+  clip.muted = true;
+  clip.notes = [M.newNote(0, 1, 60), M.newNote(1, 0.5, 62), M.newNote(2, 1, 64)];
+  song.tracks[0].clips = [clip, { ...M.newClip(12, 4), notes: [M.newNote(0, 1, 67)] }];
+  const saved = M.serializeProject(song), snapshot = [...writeSnapshot(song)];
+  assert.strictEqual(L.noteRange(song), null);
+  clip.notes[1].looped = clip.notes[2].looped = true;
+  assert.deepStrictEqual(L.noteRange(song), [5, 7]);
+  assert.strictEqual(M.serializeProject(song), saved, 'the mark is never saved');
+  assert.deepStrictEqual([...writeSnapshot(song)], snapshot, 'an export has everything');
+  const heard = L.onlyLooped(song);
+  assert.deepStrictEqual(heard.tracks[0].clips.map((c) => c.notes.map((n) => n.muted)), [[true, false, false], [true]]);
+  assert.strictEqual(heard.tracks[0].clips[0].muted, false);
+  assert.ok(clip.muted && !clip.notes[0].muted, 'the song itself is unchanged');
+  // edits keep the mark (and the range follows); copies drop it
+  assert.deepStrictEqual(L.noteRange(M.moveClipsBy(song, [[0, 0]], 4).song), [9, 11]);
+  assert.deepStrictEqual(L.noteRange(M.duplicateClip(song, 0, 0).song), [5, 7]);
+  assert.deepStrictEqual(L.noteRange(M.pasteClip(song, clip, 0, 20).song), [5, 7]);
+  assert.ok(!copyClips(song, [[0, 0]])[0][1].notes.some((n) => n.looped));
+  assert.ok(!N.copy(clip, [1, 2], '0:0').notes.some((n) => n.looped));
+  const chord = structuredClone(clip);
+  N.addChord(chord, [1], [7]);
+  assert.strictEqual(chord.notes.filter((n) => n.looped).length, 2, 'added chord notes do not join the loop');
+  assert.strictEqual(L.noteRange(M.deleteClips(song, [[0, 0]]).song), null);
+  // the range Loop repeats: looped notes, else the range set by hand, else the highlighted clips
+  assert.deepStrictEqual(L.chosenRange(song, [[0, 1]], true, { from: 0, to: 2 }), [5, 7]);
+  assert.deepStrictEqual(L.chosenRange(song, [[0, 1]], false, { from: 0, to: 2 }), [0, 2]);
+  assert.deepStrictEqual(L.chosenRange(song, [[0, 1]], false, { from: 0, to: -1 }), [12, 16]);
+  L.clearLooped(song);
+  assert.strictEqual(L.noteRange(song), null);
+}
+// "Follow clip": the clip under the line; overlapping takes stay on the followed / shown one, else the lowest lane; gaps: none
+{
+  const song = M.newSong(), take = (start, length, lane) => ({ ...M.newClip(start, length), lane });
+  song.tracks[0].clips = [take(0, 8, 1), take(0, 4, 0), take(12, 4, 0)];
+  assert.strictEqual(L.playingClip(song, 0, 1, -1, -1), 1);
+  assert.strictEqual(L.playingClip(song, 0, 1, -1, 0), 0);
+  assert.strictEqual(L.playingClip(song, 0, 1, 1, 0), 1);
+  assert.strictEqual(L.playingClip(song, 0, 5, 1, 1), 0);
+  assert.strictEqual(L.playingClip(song, 0, 9, 0, 0), -1);
+  song.tracks[0].clips[1].muted = true;
+  assert.strictEqual(L.playingClip(song, 0, 1, -1, -1), 0);
+}
+// the follow toggles are off until chosen
+{
+  const store = (text) => ({ getItem: () => text });
+  assert.ok(!loadSettings(store(null)).followLine && !loadSettings(store(null)).followClip);
+  assert.ok(loadSettings(store('{"followLine":true}')).followLine);
 }
 console.log('features ok');

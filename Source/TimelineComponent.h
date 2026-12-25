@@ -100,6 +100,8 @@ public:
     std::function<void(int track)> onDeleteTrack;
     std::function<void(int track, int semitones)> onTransposeTrack;   // move all notes of the track (adjust key)
     std::function<void()> onAddTrack;
+    std::function<void(double beat, int what)> onLoopMark;  // right-click on the ruler: 0 = the loop starts here, 1 = ends here, 2 = clear
+    double loopFrom = -1.0, loopTo = -1.0;                  // the loop range set with those (-1: not set)
     std::function<void(double beat)> onAddMarker;           // right-click on the ruler
     std::function<void(int bar)> onRemoveBar;               // right-click on the ruler: remove that bar (0-based index)
     std::function<void(double beat)> onRemoveBeat;          // right-click on the ruler: remove the beat that starts there
@@ -193,6 +195,8 @@ public:
     int liveLaneOverride = -1;   // >= 0: the take being recorded is drawn on this lane (S was pressed: it stays on the start lane)
     std::vector<Note> liveNotes;
 
+    bool noteLooping = false;  // single notes are looped: the others are silent and stay dark
+    bool followHead = false;   // setting: while playing, the view scrolls so the position line stays in the middle
     void followPlayhead();
     int countdown = 0;         // 3, 2, 1 during a count-in, otherwise 0 (drawn large over the lanes)
     juce::Point<int> laneFxAnchor(int t, int lane) const { const auto r = laneBtnRect(t, lane, 3); return { r.getX(), r.getBottom() + 2 }; }   // just under a lane's FX button

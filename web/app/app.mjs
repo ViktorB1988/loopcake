@@ -18,8 +18,9 @@ import { midiFile, songEndBeat } from './export.mjs';
 import { initMobile } from './mobile.mjs';
 import { SoundPanel } from './sound-panel.mjs';
 import { copyClips, copyTracks, pasteCopied, pasteForeign, pastedText } from './clipboard.mjs';
-import { popupMenu, popupText, closePopup } from './popup.mjs';
-import { notesFromEvents, addRecordedClip, addLoopTakes, loopRange } from './record.mjs';
+import { popupMenu, popupText, closePopup, popupOpen } from './popup.mjs';
+import { notesFromEvents, addRecordedClip, addLoopTakes } from './record.mjs';
+import { noMarks, markLoop, marksSet, clearLooped, noteRange, onlyLooped, chosenRange, playingClip } from './loop-follow.mjs';
 import { Mixer } from './mixer.mjs';
 import { EnvPanel } from './env-panel.mjs';
 import { StepRecord } from './step-record.mjs';
@@ -35,7 +36,7 @@ import { heardBeat, clipSounds, trackActivity, canSound } from './highlight.mjs'
 import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS } from './settings.mjs';
 
 const $ = (id) => document.getElementById(id);
-let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0, ready = false, seekCount = 0;
+let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0, ready = false, seekCount = 0, soughtAt = 0;
 const settings = loadSettings();
 setUiScale(settings.uiPct); setTheme(settings.theme); scaleCanvasFonts(settings.fontPct); document.body.style.fontSize = 14 * settings.fontPct / 100 + 'px';
 
@@ -64,7 +65,7 @@ const app = {
   openRoll(t, i) { closeSteps(); closeMixer(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i, timeline.sel); },
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = roll.group ? `Notes: ${roll.group.length} clips` : `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
-  seek(beat) { ++seekCount; lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
+  seek(beat) { ++seekCount; soughtAt = performance.now(); lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
   // "Loop section" in a section's menu: highlights its clips and switches Loop on; stopped, the play bar goes to its start.
   loopSection(k) {
     const sec = history.current.sections[k];
@@ -73,10 +74,43 @@ const app = {
     if (!clips.length) return;
     timeline.setSelection(clips); this.selectionChanged();
     loopSel = clips.map((c) => [...c]);   // (also while another loop is running)
+    stopNoteLoop(); marks = noMarks();    // the section replaces a range set by hand
     loopOn = true; $('loop').classList.add('on');
     if (!playing) this.seek(sec.start);
     updateLoop();
   },
+  // ---- the loop range of the beat-number menu, and looping single notes on their own
+  // the bar in the rulers: only a range set by hand, and not while notes are looped (it is not in effect then)
+  loopBar: () => (noteLoop ? noMarks() : marks),
+  setLoopMark(beat, what) {
+    if (rec) return;
+    stopNoteLoop();
+    marks = markLoop(marks, beat, what); loopTab = projects.current;
+    if (what !== 'clear' && marksSet(marks)) {   // both ends set: loop it
+      loopOn = true; $('loop').classList.add('on');
+      if (!playing) this.seek(marks.from);
+    }
+    updateLoop(); redrawRulers();
+  },
+  get noteLooping() { return noteLoop; },
+  silenced: (n) => noteLoop && !n.looped,   // muted by a note loop: not lit
+  startNoteLoop(t, i, notes) {
+    const clip = history.current.tracks[t]?.clips[i];
+    if (rec || !clip || !notes.length) return;
+    dropLoopedMarks();
+    for (const k of notes) if (clip.notes[k]) clip.notes[k].looped = true;   // (in place: no undo step, nothing to save)
+    const range = noteRange(history.current);
+    if (!range) return;
+    noteLoop = true; loopTab = projects.current; loopOn = true; $('loop').classList.add('on');
+    sync(); updateLoop(); this.seek(range[0]); redrawRulers();
+    if (!playing) togglePlay();
+    setStatus('Looping only the selected notes. Switch Loop off to hear everything again.');
+  },
+  stopNoteLoop: () => stopNoteLoop(),
+  // ---- the two view toggles
+  setFollow(key, on) { set(key, on); showFollow(); followed = null; },
+  get follow() { return settings; },
+  followsLine: () => settings.followLine && playing && !pointersDown.size,
   // for the step sequencer
   isPlaying: () => playing,
   locked: () => !!rec,
@@ -89,7 +123,7 @@ const app = {
   },
   addTrack() { if (rec) return; const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); mixer.refresh(); },
-  selectionChanged() { followRoll(); steps.follow(); },
+  selectionChanged() { followRoll(); steps.follow(true); },
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
   renumbering() { this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
   // ---- clipboard (outlives tab changes)
@@ -238,7 +272,7 @@ const launchkey = new Launchkey({
   toggleArm: (t) => app.toggleArm(t), toggleMute: (t) => app.toggleMute(t),
   addTrack: () => { const n = history.current.tracks.length; app.addTrack(); if (history.current.tracks.length > n) app.arm(n); },
   get latency() { return engine?.outputLatency ?? 0; },
-  activity: (t) => (playing && !history.current.tracks[t]?.mute ? trackActivity(history.current, t, app.heard(), (a, i) => app.sounds(a, i), app.arpLevel) : 0),
+  activity: (t) => (playing && !history.current.tracks[t]?.mute ? trackActivity(noteLoop ? onlyLooped(history.current) : history.current, t, app.heard(), (a, i) => app.sounds(a, i), app.arpLevel) : 0),
   canSound: (t) => canSound(history.current, t, app.solo, app.soloLanes),
   jumpTo: (beat) => { if (!rec) { app.seek(beat); showPlayhead(); } },
   colour: (t) => trackColour(history.current.tracks[t]),
@@ -301,7 +335,7 @@ function pruneSolo() {
 async function sync(song = history.current) {      // hand the song to the engine (playback position survives)
   if (!engine) return;
   const seq = ++loadSeq, at = ready ? engine.beats : null, seeks = seekCount;
-  const n = await engine.loadSong(writeSnapshot(song));
+  const n = await engine.loadSong(writeSnapshot(noteLoop ? onlyLooped(song) : song));
   if (n < 0 && seq === loadSeq) setStatus('The engine rejected the song', true);
   // (a new engine knows no position yet; the playhead may move while it loads, and a seek made meanwhile counts)
   else if (playing === false) engine.setPosition(seeks === seekCount ? at ?? lastBeats : lastBeats);
@@ -309,20 +343,67 @@ async function sync(song = history.current) {      // hand the song to the engin
 }
 // The Loop button repeats the highlighted clips (a section's clips: the section from its start to its end), else the whole song. A running loop keeps its clips when the highlight changes.
 let loopOn = false, loopSel = [], loopSent = '';
+// A range of its own (beat-number menu) or looped notes; both belong to the tab they were set in.
+let marks = noMarks(), noteLoop = false, loopTab = null;
+function redrawRulers() { timeline.redraw(); roll.redraw(); }
+function dropLoopedMarks() {   // in every state of every song, so that an undo cannot bring old ones back
+  for (const { history: h } of projects.tabs) for (const song of [...h.past, h.current, ...h.future]) clearLooped(song);
+}
+// Looped notes end with Loop off: everything else comes back.
+function stopNoteLoop() {
+  if (!noteLoop) return;
+  noteLoop = false; loopOn = false; $('loop').classList.remove('on');
+  dropLoopedMarks(); sync(); updateLoop(); redrawRulers();
+}
 function updateLoop() {
+  if (loopTab && loopTab !== projects.current) { stopNoteLoop(); marks = noMarks(); loopTab = null; }
+  if (noteLoop && !noteRange(history.current)) stopNoteLoop();   // the looped notes are gone
   if (!engine) return;
   let range = null;
   if (rec?.loop) range = rec.loop;   // fixed while recording
   else if (loopOn) {
     if (!(playing && loopSent.startsWith('true'))) loopSel = timeline.sel.map((s) => [...s]);
-    range = loopRange(history.current, loopSel);
+    range = chosenRange(history.current, loopSel, noteLoop, marks);
   }
   const key = range ? `true ${range[0]} ${range[1]}` : 'false';
   if (key === loopSent) return;
   loopSent = key; engine.setLoop(!!range, ...(range ?? []));
   if (range && playing && !rec && engine.beats >= range[1]) engine.setPosition(range[0]);   // the loop changed under the play bar
 }
-$('loop').onclick = () => { if (rec) return; loopOn = !loopOn; loopSent = ''; $('loop').classList.toggle('on', loopOn); updateLoop(); $('loop').blur(); };
+$('loop').onclick = () => {
+  if (rec) return;
+  if (noteLoop) stopNoteLoop();
+  else { loopOn = !loopOn; loopSent = ''; $('loop').classList.toggle('on', loopOn); updateLoop(); }
+  $('loop').blur();
+};
+// ---- "Follow line" and "Follow clip"
+const pointersDown = new Set();   // the views stay put while something is held
+window.addEventListener('pointerdown', (e) => { if (e.isPrimary) pointersDown.clear(); pointersDown.add(e.pointerId); }, true);
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, (e) => pointersDown.delete(e.pointerId), true);
+window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && !e.buttons) pointersDown.delete(e.pointerId); }, true);
+window.addEventListener('blur', () => pointersDown.clear());
+function showFollow() {
+  $('followline').classList.toggle('on', settings.followLine); $('followclip').classList.toggle('on', settings.followClip);
+}
+let followed = null;   // [track, clip] "Follow clip" went to last: it only moves on when this changes
+// While the song plays, the open Notes / Steps view moves to the clip of the selected track under the line.
+function followPlayingClip() {
+  if (!settings.followClip || !(roll.isOpen || steps.isOpen) || !playing || rec || stepRec.on) { followed = null; return; }
+  const t = app.armed;
+  if (t < 0 || timeline.sel.length > 1 || pointersDown.size || popupOpen() || steps.menu) return;   // (several clips are edited together: stay on them)
+  if (performance.now() - soughtAt < 150) return;   // (a report from before the seek may still arrive)
+  const view = steps.isOpen ? steps.ref : roll.ref, shown = view?.t === t ? view.i : -1;
+  const i = playingClip(history.current, t, app.position(), followed?.[0] === t ? followed[1] : -1, shown);
+  if (i < 0 || (followed?.[0] === t && followed[1] === i)) return;   // a gap, or nothing new: a clip clicked meanwhile stays
+  followed = [t, i];
+  // The highlight on the tracks moves along (not with Loop on: the loop is taken from it). On a phone, where a highlight
+  // brings up the edit bar, only one that is there already moves.
+  const mark = !loopOn && (timeline.sel.length > 0 || !document.body.classList.contains('phone'));
+  if (mark) timeline.setSelection([[t, i]]);
+  if (shown === i) return;
+  if (steps.isOpen) steps.show(t, i, mark);
+  if (roll.isOpen) roll.open(t, i, null, false);
+}
 function showSong() {
   if (document.activeElement !== $('bpm')) $('bpm').value = Math.round(history.current.bpm * 100) / 100;
   $('master').value = history.current.master;
@@ -392,7 +473,12 @@ async function boot() {
   engine.onError = (e) => setStatus(e.message, true);
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
-  engine.onStatus = (m) => { updateLoop(); if (playing) timeline.follow(engine.beats); timeline.redraw(); roll.redraw(); steps.tick(); showPos(); mixer.meters(m.peaks); };
+  engine.onStatus = (m) => {
+    updateLoop(); followPlayingClip();
+    if (app.followsLine()) { timeline.centre(app.heard()); roll.followHead(); }
+    else if (playing && !settings.followLine) timeline.follow(engine.beats);
+    timeline.redraw(); roll.redraw(); steps.tick(); showPos(); mixer.meters(m.peaks);
+  };
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   engine.setMetronome($('metro').classList.contains('on'));
   engine.setClickStep(settings.clickStep);
@@ -429,7 +515,7 @@ function startRecording() {
   if (playing) return;
   if (app.armed < 0) return setStatus('Arm a track first (click its header).', true);
   let startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
-  const loop = loopOn ? loopRange(history.current, timeline.sel) : null;
+  const loop = loopOn ? chosenRange(history.current, timeline.sel, noteLoop, marks) : null;
   if (loop && (startBeat < loop[0] - 1e-9 || startBeat >= loop[1] - 1e-9)) startBeat = loop[0];   // recording starts inside the loop
   rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count, loop };
   roll.close(); updateLoop();
@@ -590,6 +676,7 @@ function exportSong(kind) {
   if (rec) return setStatus('Stop the recording first.', true);
   const song = history.current, name = projects.current.name;
   if (songEndBeat(song) <= 0) return setStatus('There is nothing to export yet. Record or draw some notes first.', true);
+  stopNoteLoop();   // (an export always has everything)
   if (kind === 'mid') { download(midiFile(song), '.mid', 'audio/midi'); return setStatus('Exported ' + name + '.mid'); }
   if (exporting) return setStatus('An export is already running.', true);
   setStatus('Exporting WAV...');
@@ -761,6 +848,8 @@ $('tabkb').onclick = toggleKeyboard;
 $('tabnotes').onclick = toggleNotes;
 $('tabsteps').onclick = toggleSteps;
 $('tabmixer').onclick = toggleMixer;
+for (const [id, key] of [['followline', 'followLine'], ['followclip', 'followClip']]) $(id).onclick = (e) => { app.setFollow(key, !settings[key]); e.currentTarget.blur(); };
+showFollow();
 $('sclose').onclick = closeSteps;
 
 const armed = () => app.armed >= 0;

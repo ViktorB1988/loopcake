@@ -147,6 +147,9 @@ export class RollTools {
       sub('Create chord', N.CHORDS.map(([name, intervals]) => [name, tool('Add chord', (cl) => N.addChord(cl, this.sel, intervals))]), some),
       null,
       [muted ? 'Unmute note' : 'Mute note', () => this.mute(), { enabled: some, shortcut: 'M' }],
+      [sel.length > 1 ? 'Loop selected notes (only they play)' : 'Loop selected note (only it plays)',
+        () => this.app.startNoteLoop(this.roll.ref.t, this.roll.ref.i, this.sel), { enabled: some && !this.roll.group }],
+      ...(this.app.noteLooping ? [['Stop looping notes', () => this.app.stopNoteLoop()]] : []),
       ['Copy', () => this.copy(), { enabled: some, shortcut: 'Ctrl+C' }],
       ['Cut', () => this.copy(true), { enabled: some, shortcut: 'Ctrl+X' }],
       ['Paste', () => this.paste(), { enabled: !!this.clipboard, shortcut: 'Ctrl+V' }],
@@ -166,7 +169,11 @@ export class RollTools {
     const label = `${Math.floor(at / bar) + 1}.${Math.floor(at % bar) + 1}`;
     this.beatMark = from; this.roll.redraw();
     addEventListener('pointerdown', () => { this.beatMark = null; this.roll.redraw(); }, { once: true, capture: true });
+    const mark = (what) => () => { this.beatMark = null; this.app.setLoopMark(at, what); this.roll.redraw(); }, marks = this.app.loopBar();
     popupMenu(x, y, [
+      ['Loop starts here', mark('from')], ['Loop ends here', mark('to')],
+      ['Clear loop range', mark('clear'), { enabled: marks.from >= 0 || marks.to >= 0 }],
+      null,
       [`Remove beat ${label} (later notes move left)`, () => { this.beatMark = null; this.run('Remove beat', (cl) => N.removeBeat(cl, from)); },
         { enabled: c.length >= 2 - 1e-9 && from >= -1e-9 && from + 1 <= c.length + 1e-9 }],
       null,

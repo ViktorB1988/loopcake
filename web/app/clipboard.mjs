@@ -4,7 +4,7 @@ import * as M from '../model.mjs';
 
 // What Ctrl+C keeps of a selection [[t, i], ...]: copies of the clips with their tracks, or null when there is none.
 export function copyClips(song, sel) {
-  const group = sel.filter(([t, i]) => song.tracks[t]?.clips[i]).map(([t, i]) => [t, structuredClone(song.tracks[t].clips[i])]);
+  const group = sel.filter(([t, i]) => song.tracks[t]?.clips[i]).map(([t, i]) => [t, M.copyClip(song.tracks[t].clips[i])]);
   return group.length ? group : null;
 }
 

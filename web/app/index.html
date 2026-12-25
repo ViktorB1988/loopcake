@@ -65,6 +65,7 @@
  #timesig,#bar .right button{min-width:48px}
  #tabs{align-items:center} #tabs .hint{flex:1;color:var(--dim);padding-left:8px;white-space:nowrap;overflow:hidden}
  #tabs kbd{font:inherit;border:1px solid var(--panelEdge);border-radius:4px;padding:0 6px;margin:0 2px} #tabs .off{opacity:.45}
+ #tabs button.toggle{white-space:nowrap} #tabs button.toggle.on{background:var(--accent);border-color:var(--accent);color:var(--deep)}
  #tabs button{border:1px solid var(--panelEdge)} #tone{display:none;position:fixed;left:8px;width:260px;flex-direction:column;gap:8px;padding:10px;background:var(--deep);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
  #tone label span{width:48px} #tone input{flex:1;accent-color:var(--accent)}
  #play:not(:disabled){background:var(--play);color:var(--deep);border-color:var(--play)}
@@ -218,6 +219,8 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
  <span class="hint">Click a clip, then press <kbd>Enter</kbd> to edit its notes <kbd>G</kbd> <span>step sequencer</span></span>
  <button id="tabkb">Keyboard</button>
  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
+ <button id="followline" class="toggle" title="While playing, the views scroll so the position line stays in the middle">Follow line</button>
+ <button id="followclip" class="toggle" title="While playing, Notes / Steps show the clip of the selected track under the position line">Follow clip</button>
  <button id="tabmixer" title="Mixer (X)">Mixer</button>
 </div>
 <div id="foot">

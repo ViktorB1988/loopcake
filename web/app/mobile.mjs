@@ -97,6 +97,7 @@ export function initMobile(h) {
       ['Metronome', () => $('metro').click(), { checked: $('metro').classList.contains('on') }],
       ['Loop', () => $('loop').click(), { checked: $('loop').classList.contains('on') }],
       ['Chord mode', h.toggleChords, { checked: chords.on }],
+      ...[['followLine', 'Follow line'], ['followClip', 'Follow clip']].map(([key, label]) => [label, () => app.setFollow(key, !app.follow[key]), { checked: app.follow[key] }]),
       slider('Master', app.history.current.master, 0, 1, (v) => { $('master').value = v; $('master').dispatchEvent(new Event('input')); }),
       ['Quantize recording...', () => popupMenu(0, 0, ['Quantize recording', ...[...$('rq').options].map((o) => [o.text, () => { $('rq').value = o.value; }, { checked: o.selected }])])],
       ['MIDI and chord key...', () => h.midiMenu(0, 0)], null,

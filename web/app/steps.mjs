@@ -27,8 +27,15 @@ export class Steps {
 
   open() { this.isOpen = true; this.sig = ''; this.els.wrap.style.display = 'flex'; this.resize(); this.follow(); }
   close() { this.cancel(); this.closeMenu(); this.isOpen = false; this.els.wrap.style.display = 'none'; }
-  // Follows the armed track and the highlighted clip (else the clip at the position line).
-  follow() {
+  // "Follow clip" moves on to clip i of the track shown; `highlighted`: the tracks' highlight went there too.
+  show(t, i, highlighted) {
+    this.cancel(); this.closeMenu();
+    this.ref = { t, i }; if (highlighted) this.sig = `${t}:${i}`;
+    this.selected = null; this.scrollStep = 0; this.centre = true;
+    this.head = this.headStep(); this.redraw();
+  }
+  // Follows the armed track and the highlighted clip (else the clip at the position line). `clicked`: the highlight was set by hand.
+  follow(clicked = false) {
     if (!this.isOpen) return;
     const song = this.app.history.current;
     // the song changed under a drag (undo, Delete ...) or an open menu: drop them, or they would act on the old notes
@@ -37,6 +44,7 @@ export class Steps {
     const t = clamp(this.app.armed >= 0 ? this.app.armed : this.ref?.t ?? 0, 0, song.tracks.length - 1);
     const sel = this.app.selectedClip(t), sig = `${t}:${sel}`;
     const gone = this.ref && this.ref.i >= 0 && !song.tracks[this.ref.t]?.clips[this.ref.i];
+    if (clicked && sel >= 0 && this.ref?.i !== sel) this.sig = '';   // (also back from a clip "Follow clip" went to)
     if (!gone && this.ref && this.ref.t === t && sel >= 0 && this.ref.i === sel) this.sig = sig;   // the clip already shown: keep the view
     if (sig !== this.sig || gone) {
       this.cancel(); this.closeMenu(); this.sig = sig;
@@ -61,15 +69,28 @@ export class Steps {
     const c = this.clip(), bar = M.barBeats(this.song());
     return c ? c.start : Math.floor(this.app.position() / bar) * bar;
   }
-  headStep() {   // the column of the playhead (-1 = outside the pattern)
+  headBeat() {   // the playhead in the pattern (-1 = outside)
     if (!this.ref) return -1;
     const c = this.clip();
     let rel = (this.app.heard?.() ?? this.app.position()) - this.clipStart();
     if (c?.loop > 0 && rel >= 0 && rel < c.length) rel %= c.loop;
-    return rel >= -1e-9 && rel < S.contentBeats(this.song(), c) - 1e-9 ? Math.floor(Math.max(0, rel) / this.unit + 1e-6) : -1;
+    return rel >= -1e-9 && rel < S.contentBeats(this.song(), c) - 1e-9 ? Math.max(0, rel) : -1;
+  }
+  headStep() {   // the column of the playhead (-1 = outside the pattern)
+    const beat = this.headBeat();
+    return beat < 0 ? -1 : Math.floor(beat / this.unit + 1e-6);
+  }
+  followHead() {   // "Follow line": the position stays in the middle, up to the ends of the pattern
+    const beat = this.headBeat();
+    if (beat < 0 || this.drag || !this.width) return;
+    const before = this.scrollStep;
+    this.scrollStep = Math.round((beat / this.unit - (this.width - LABEL_W) / this.cellW / 2) * this.cellW) / this.cellW;   // whole pixels
+    this.clampScroll();
+    if (this.scrollStep !== before) this.redraw();
   }
   tick() {   // the position or the transport changed: redraw only when what is shown differs
     if (!this.isOpen) return;
+    if (this.app.followsLine()) this.followHead();
     const h = this.headStep();
     // With an arpeggiator a note lights up when the arpeggiator plays it, which can change between two steps.
     let lit = '';
@@ -80,7 +101,7 @@ export class Steps {
   }
   // How brightly a note is lit (0..1) with the playhead in column `head`.
   noteLevel(n, head) {
-    if (!this.app.isPlaying() || head < 0 || !this.clip()) return 0;
+    if (!this.app.isPlaying() || head < 0 || !this.clip() || this.app.silenced?.(n)) return 0;
     return noteLevel(this.song(), this.ref.t, this.ref.i, n.pitch, n.start, n.length, head * this.unit, this.app.arpLevel);
   }
 

@@ -9,6 +9,7 @@ import { ContextMenus } from './context-menus.mjs';
 import { TimelineTouch } from './touch.mjs';
 import { popupMenu } from './popup.mjs';
 import { dbText } from './mixer.mjs';
+import { drawLoopBar } from './loop-follow.mjs';
 import { HIDDEN, SHOWN, EDIT, lineAt, points as autoPoints, hitPoint, valueAt, setPoints, addPoint, movePoint, drawLines } from './auto-lines.mjs';
 
 const AUTO = { HIDDEN, SHOWN, EDIT };
@@ -50,6 +51,12 @@ export class Timeline {
   follow(beat) {
     const v = this.view, at = v.warp(beat);
     if (at > v.viewStart + v.visibleBeats() - 0.5 || at < v.viewStart) { v.viewStart = Math.max(0, at - 1); this.redraw(); }
+  }
+  // "Follow line": the position line stays in the middle (clamped at the start of the song).
+  centre(beat) {
+    const v = this.view, want = Math.max(0, v.warp(Math.max(0, beat)) - (v.width - v.headerW) / v.ppb / 2);
+    const at = Math.round(want * v.ppb) / v.ppb;   // whole pixels
+    if (Math.abs(at - v.viewStart) * v.ppb >= 0.5) { v.viewStart = at; this.redraw(); }
   }
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
 
@@ -231,7 +238,7 @@ export class Timeline {
         const x = v.beatToX(abs), w = Math.max(2, len * v.ppb - 1);
         if (x + w < v.headerW || x > v.width) return;
         const y = r.y + 4 + (bar ? 13 : 0) + (hi - n.pitch) * (room / span);
-        const level = plays && !n.muted ? noteLevel(this.song, t, i, n.pitch, abs, len, heard, this.app.arpLevel) : 0;
+        const level = plays && !n.muted && !this.app.silenced?.(n) ? noteLevel(this.song, t, i, n.pitch, abs, len, heard, this.app.arpLevel) : 0;
         const base = pitchColour(n.pitch);   // (a note that plays right now is just a little lighter, no glow)
         ctx.fillStyle = n.muted ? alpha(C.text, 0.3) : blend(base, muted ? all : lit ? 0.9 : 0.75, mixHex(base, C.soundingNote, 0.55), level);
         ctx.beginPath(); ctx.roundRect(x, y - level / 2, w, nh + level, (nh + level) / 2); ctx.fill();
@@ -279,6 +286,8 @@ export class Timeline {
     const first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
     const barStep = Math.max(1, Math.ceil(46 / (v.ppb * bb)));   // label every n-th bar when zoomed out
     ctx.textAlign = 'left'; ctx.fillStyle = C.dim;
+    drawLoopBar(ctx, this.app.loopBar(), (b) => v.beatToX(b), 0, RULER_H, (a) => alpha(C.accent, a), C.accent);
+    ctx.fillStyle = C.dim;
     const hidden = v.squeezed();
     for (let b = first; b <= last; ++b) {
       if (hidden.some((r) => b >= r.s - 1e-9 && b < r.e - 1e-9)) continue;

@@ -60,6 +60,7 @@ bool MainComponent::renderWavFile(const juce::File& f)
     sequencer.setPlaying(false);
     sequencer.setRecording(false);
     deviceManager.removeAudioCallback(&player);
+    sequencer.setLoop(false, 0.0, 0.0);   // the whole song, once (the timer puts the loop back)
     sequencer.setMetronome(false);
     sequencer.setCountInEnd(-1.0e9);
     sequencer.setPositionBeats(0.0);
@@ -152,6 +153,7 @@ void MainComponent::exportWav()
                              if (f == juce::File())
                                  return;
                              f = f.withFileExtension("wav");
+                             stopNoteLoop();   // (an export always has everything; here: the render runs on its own thread)
                              runExport("Exporting WAV...", [this, f] { return renderWavFile(f); }, [f](bool ok)
                              {
                                  juce::AlertWindow::showMessageBoxAsync(ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,

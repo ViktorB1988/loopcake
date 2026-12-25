@@ -98,7 +98,11 @@ export class ContextMenus {
   // The ruler away from a marker flag.
   ruler(e, beat) {
     const bar = M.barBeats(this.song), n = Math.floor(beat / bar), x = e.clientX, y = e.clientY;
+    const mark = (what) => () => this.app.setLoopMark(Math.floor(beat + 1e-9), what), marks = this.app.loopBar();
     popupMenu(x, y, [
+      ['Loop starts here', mark('from')], ['Loop ends here', mark('to')],
+      ['Clear loop range', mark('clear'), { enabled: marks.from >= 0 || marks.to >= 0 }],
+      null,
       ['Add section marker here...', () => popupText(x, y, 'Marker name', `Part ${this.song.markers.length + 1}`,
         (name) => { if (name) this.run(M.addMarker(this.song, this.tl.view.snap(beat), name), 'Add marker'); })],
       ['Select everything from here on', () => {

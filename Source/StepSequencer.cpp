@@ -329,6 +329,8 @@ bool StepSequencer::arpPlaysClip() const
 // How brightly this note is lit (0..1). `rel`: the shown step's position in the clip (not used with an arpeggiator).
 float StepSequencer::noteLevel(const Note& n, double rel) const
 {
+    if (noteLooping && !n.looped)
+        return 0.0f;
     if (!arpPlaysClip())
         return rel >= 0.0 && rel >= n.start && rel < n.start + n.length ? 1.0f : 0.0f;
     const double fadeBeats = engine::Core::arpFadeSeconds * song.bpm / 60.0;   // (the fade may outlast the note)
@@ -345,6 +347,14 @@ void StepSequencer::tick()
     const double hs = currentStep();
     const int step = hs >= 0.0 ? (int) std::floor(hs + 1.0e-6) : -1;
     const bool playing = sequencer.isPlaying();
+    if (keepHeadCentred && playing && hs >= 0.0 && !isMouseButtonDown(true))
+    {
+        const double before = scrollStep;
+        scrollStep = std::round((hs - (getWidth() - labelW) * 0.5 / cellW) * cellW) / cellW;   // whole pixels
+        updateScrollBar();   // (also keeps it inside the clip)
+        if (scrollStep != before)
+            repaint();
+    }
     const auto grid = gridArea();
     // With an arpeggiator a note lights up when the arpeggiator plays it, which can change between two steps.
     arpBeat = hs * unit();

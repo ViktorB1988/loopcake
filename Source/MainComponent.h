@@ -409,6 +409,22 @@ private:
     bool quantizeRec = false;   // snap recorded notes to the grid when the take ends
     int quantizeIndex = 2;      // 0..3 = 1/4, 1/8, 1/16, 1/32
     void updateQuantizeButton();
+    bool followLine = false;   // setting: the views scroll with the position line, which stays in the middle
+    bool followClip = false;   // setting: Notes / Steps show the clip of the selected track that is playing
+    void setFollow(bool line, bool clip);
+    // A loop range of its own (beat-number menu), and looping single notes on their own.
+    void setLoopMark(double beat, int what);
+    void startNoteLoop(int track, int clip, const std::vector<int>& notes);
+    void stopNoteLoop();
+    void dropLoopedMarks();
+    bool noteRange(double& lo, double& hi) const;
+    std::shared_ptr<const Song> playbackSong() const;   // what the engine plays: the song, or only the looped notes of it
+    void showLoopMarks();
+    double markFrom = -1.0, markTo = -1.0;
+    int markProject = -1;
+    bool noteLoop = false;
+    void followPlayingClip();
+    std::pair<int, int> followedClip { -1, -1 };   // where "Follow clip" last went: it only moves on when this changes
     bool colourPerTrack = false;   // setting: tracks without a colour of their own get the palette colours one after another
     void refreshAutoColours();
     bool countIn = false;   // one-bar count-in before recording starts

@@ -19,6 +19,7 @@ struct Note
     float velocity = 0.8f; // 0..1
     bool muted = false;    // a muted note stays in the clip but is not played
     int src = -1;          // only while several clips are edited together (ClipGroup): which clip of the group the note belongs to; never saved
+    bool looped = false;   // only while single notes are looped on their own: this is one of them; never saved
 };
 
 enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugin (see Track::vstId)
@@ -332,6 +333,13 @@ inline void bakeLoop(Clip& c)
     });
     c.notes = std::move(baked);
     c.patternLength = 0.0;
+}
+
+// Copies of clips do not take part in the loop of single notes.
+inline void clearLooped(Clip& c)
+{
+    for (auto& n : c.notes)
+        n.looped = false;
 }
 
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the

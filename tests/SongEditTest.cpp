@@ -177,7 +177,9 @@ int main()
         auto p = SongEdit::pasteClip(s, src, 1, 5.1);
         CHECK(p.ok && p.track == 1 && p.clip == 0);
         CHECK(s.tracks[1].clips[0].start == 5.0 && s.tracks[1].clips[0].lane == 0 && s.tracks[1].clips[0].notes.size() == 1);
+        src.notes[0].looped = true;                        // a copy does not join the loop of single notes
         auto p2 = SongEdit::pasteClip(s, src, 1, 5.0);     // lands after the existing clip, not on top
+        CHECK(p2.ok && !s.tracks[1].clips[(size_t) p2.clip].notes[0].looped);
         CHECK(p2.ok && s.tracks[1].clips[1].start >= 7.0);
         CHECK(!SongEdit::pasteClip(s, src, -1, 0));
         auto p3 = SongEdit::pasteClip(s, src, 1, -3.0);

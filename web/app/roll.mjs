@@ -9,6 +9,7 @@ import { RollTouch } from './touch.mjs';
 import { RollTools } from './roll-tools.mjs';
 import { buildGroup, writeGroup, validRefs, inGap, gaps } from './roll-group.mjs';
 import { stretchStarts } from './note-ops.mjs';
+import { drawLoopBar } from './loop-follow.mjs';
 
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 const f32 = Math.fround;
@@ -65,6 +66,15 @@ export class Roll {
   }
   redraw() { if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; if (this.ref) this.draw(); }); } }
 
+  // "Follow line": scrolls so the position line is in the middle (while it is inside what is being edited), up to the clip's ends.
+  followHead() {
+    const c = this.ref && this.clip(this.app.history.current), v = this.view;
+    if (!c || this.drag) return;
+    const rel = this.app.heard() - c.start, visible = (v.width - KEY_W) / v.ppb;
+    if (rel < 0 || rel > c.length) return;
+    v.viewStart = Math.max(-0.25, Math.min(rel - visible / 2, c.length + 0.25 - visible));   // (the caller redraws)
+  }
+
   // Commits a song made by this view.
   commit(song, label) { this.expected = song; this.app.commit(song, label, true); }
 
@@ -105,7 +115,7 @@ export class Roll {
     c.notes.forEach((n, k) => {
       // lit while it sounds (with an arpeggiator: when the arpeggiator plays it, then fading)
       const [t, i] = this.group?.[n.src] ?? [this.ref.t, this.ref.i];
-      const level = playing && !n.muted && song.tracks[t]?.clips[i] ? noteLevel(song, t, i, n.pitch, n.start, n.length, head, this.app.arpLevel) : 0;
+      const level = playing && !n.muted && !this.app.silenced?.(n) && song.tracks[t]?.clips[i] ? noteLevel(song, t, i, n.pitch, n.start, n.length, head, this.app.arpLevel) : 0;
       this.drawNote(ctx, n, col, this.sel.includes(k), false, level);
     });
     ctx.strokeStyle = C.playhead; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
@@ -180,6 +190,7 @@ export class Roll {
     ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, v.width, RULER_H);
     ctx.save(); ctx.beginPath(); ctx.rect(KEY_W, 0, v.width - KEY_W, RULER_H); ctx.clip();
     const first = Math.floor(v.viewStart + c.start), last = Math.ceil(v.xToBeat(v.width) + c.start);
+    drawLoopBar(ctx, this.app.loopBar(), (b) => v.beatToX(b - c.start), 0, RULER_H, (a) => alpha(C.accent, a), C.accent);
     for (let b = first; b <= last; ++b) {
       const x = Math.round(v.beatToX(b - c.start)), bar = b % bb === 0;
       ctx.fillStyle = bar ? C.gridBar : C.gridBeat; ctx.fillRect(x, bar ? 4 : 12, 1, RULER_H);

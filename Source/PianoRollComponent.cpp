@@ -176,6 +176,24 @@ void PianoRollComponent::setClip(int track, int index)
     repaint();
 }
 
+void PianoRollComponent::followHead()
+{
+    const auto* c = clip();
+    if (c == nullptr || !sequencer.isPlaying() || isMouseButtonDown(true))
+        return;
+    const double rel = heardBeat() - c->start;
+    if (rel < 0.0 || rel > c->length)
+        return;
+    const double before = viewStart;
+    viewStart = rel - (getWidth() - keyW() - 12) / ppb() * 0.5;
+    clampView();
+    if (viewStart != before)
+    {
+        updateScrollBar();
+        repaint();
+    }
+}
+
 void PianoRollComponent::setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip)
 {
     setClip(mainTrack, mainClip);
@@ -482,6 +500,7 @@ void PianoRollComponent::copyNotes(bool cut)
     {
         Note n = c->notes[(size_t) i];
         n.start -= first;
+        n.looped = false;
         noteClipboard.push_back(n);
     }
     copyTrack = trackIndex;
@@ -589,6 +608,7 @@ void PianoRollComponent::addChord(const std::vector<int>& intervals)
                 if (n.pitch == p && std::abs(n.start - base.start) < 1.0e-6) exists = true;
             if (exists) continue;
             Note n = base;
+            n.looped = false;
             n.pitch = p;
             c->notes.push_back(n);
             added.insert((int) c->notes.size() - 1);
@@ -631,6 +651,7 @@ void PianoRollComponent::suitableChord()
                 if (n.pitch == p && std::abs(n.start - base.start) < 1.0e-6) exists = true;
             if (exists) continue;
             Note n = base;
+            n.looped = false;
             n.pitch = p;
             c->notes.push_back(n);
             added.insert((int) c->notes.size() - 1);
@@ -654,6 +675,10 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
         highlightBeat = from;
         repaint();
         juce::PopupMenu m;
+        m.addItem(21, "Loop starts here");
+        m.addItem(22, "Loop ends here");
+        m.addItem(23, "Clear loop range", loopFrom >= 0.0 || loopTo >= 0.0);
+        m.addSeparator();
         m.addItem(1, "Remove beat " + label + " (later notes move left)", c->length >= 2.0 - 1.0e-9 && from >= -1.0e-9 && from + 1.0 <= c->length + 1.0e-9);
         m.addSeparator();
         m.addItem(11, "Stretch clip x2 (notes twice as long, plays slower)");
@@ -661,12 +686,13 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
         m.addItem(13, "Shrink clip x0.75");
         m.addItem(14, "Shrink clip x0.5 (notes half as long, plays faster)");
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({ e.getScreenX(), e.getScreenY(), 1, 1 }),
-                        [safe = juce::Component::SafePointer<PianoRollComponent>(this), from](int r)
+                        [safe = juce::Component::SafePointer<PianoRollComponent>(this), from, abs](int r)
                         {
                             if (safe == nullptr) return;
                             safe->highlightBeat = -1.0;
                             safe->repaint();
                             if (r == 1) safe->removeBeat(from);
+                            else if (r >= 21 && r <= 23) { if (safe->onLoopMark) safe->onLoopMark(abs, r - 21); }
                             else if (r == 11) safe->stretchClip(2.0);
                             else if (r == 12) safe->stretchClip(1.5);
                             else if (r == 13) safe->stretchClip(0.75);
@@ -719,6 +745,10 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
             if (i >= 0 && i < (int) c->notes.size() && !c->notes[(size_t) i].muted)
                 allMuted = false;
         m.addItem(80, allMuted ? "Unmute note" : "Mute note", !selection.empty());
+        m.addItem(81, selection.size() > 1 ? "Loop selected notes (only they play)" : "Loop selected note (only it plays)",
+                  !selection.empty() && !group.active);
+        if (noteLooping)
+            m.addItem(82, "Stop looping notes");
     }
     m.addSeparator();
     m.addItem(40, "Copy\tCtrl+C", !selection.empty());
@@ -761,6 +791,11 @@ void PianoRollComponent::showContextMenu(const juce::MouseEvent& e)
                                 break;
                             case 4: safe->deleteSelected(); break;
                             case 80: safe->toggleMute(-1); break;
+                            case 81:
+                                if (safe->onLoopNotes)
+                                    safe->onLoopNotes(safe->trackIndex, safe->clipIndex, std::vector<int>(safe->selection.begin(), safe->selection.end()));
+                                break;
+                            case 82: if (safe->onStopNoteLoop) safe->onStopNoteLoop(); break;
                             case 10: safe->suitableChord(); break;
                             case 70: safe->splitNotes(2); break;
                             case 71: safe->splitNotes(3); break;
@@ -1013,7 +1048,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
             const double head = heardBeat() - c->start;
             const bool arp = trackIndex >= 0 && trackIndex < (int) song.tracks.size() && arpAffects(song.tracks[(size_t) trackIndex], clipIndex);
             const double fadeBeats = arp ? engine::Core::arpFadeSeconds * song.bpm / 60.0 : 0.0;
-            float level = sequencer.isPlaying() && head >= note.start && head < note.start + note.length + fadeBeats ? 1.0f : 0.0f;
+            float level = sequencer.isPlaying() && !(noteLooping && !note.looped)   // (a note silenced by a note loop stays dark)
+                                  && head >= note.start && head < note.start + note.length + fadeBeats ? 1.0f : 0.0f;
             if (arp && level > 0.0f)
                 level = sequencer.arpLevel(trackIndex, note.pitch, outputDelay());   // lit when the arpeggiator plays it, then fading
             const auto sprinkle = Palette::pitchColour(note.pitch);
@@ -1094,6 +1130,20 @@ void PianoRollComponent::paint(juce::Graphics& g)
         g.fillRect(xOf(highlightBeat), (float) toolH, juce::jmax(2.0f, xOf(highlightBeat + 1.0) - xOf(highlightBeat)), (float) (rulerH - toolH));
     }
     g.reduceClipRegion(keyW(), toolH, w - keyW(), rulerH - toolH);
+    if (loopFrom >= 0.0 || loopTo >= 0.0)   // the loop range: a bar along the bottom of the ruler
+    {
+        const double a = (loopFrom >= 0.0 ? loopFrom : loopTo - 1.0) - c->start, b = (loopTo >= 0.0 ? loopTo : loopFrom + 1.0) - c->start;
+        const bool both = loopFrom >= 0.0 && loopTo >= 0.0;
+        g.setColour(accent.withAlpha(both ? 0.22f : 0.12f));
+        g.fillRect(xOf(a), (float) toolH, xOf(b) - xOf(a), (float) (rulerH - toolH));
+        g.setColour(accent);
+        if (both)
+            g.fillRect(xOf(a), (float) rulerH - 4.0f, xOf(b) - xOf(a), 4.0f);
+        if (loopFrom >= 0.0)
+            g.fillRect(xOf(a), (float) toolH, 2.0f, (float) (rulerH - toolH));
+        if (loopTo >= 0.0)
+            g.fillRect(xOf(b) - 2.0f, (float) toolH, 2.0f, (float) (rulerH - toolH));
+    }
     g.addTransform(juce::AffineTransform::translation(0.0f, (float) toolH));
     g.setFont(Palette::fs(12.0f));
     // Ruler marks and bar numbers follow the song position (whole beats and bars), not the clip's start.

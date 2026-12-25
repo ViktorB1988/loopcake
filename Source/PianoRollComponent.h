@@ -38,11 +38,17 @@ public:
     void applyColours();   // (re)sets the widget colours from the current Palette theme
 
     std::function<void()> onChanged;                    // song edited: publish it
+    std::function<void(double beat, int what)> onLoopMark;   // beat-number menu (song position): 0 = loop starts here, 1 = ends here, 2 = clear
+    double loopFrom = -1.0, loopTo = -1.0;                   // the loop range set that way (song position, -1: not set)
+    std::function<void(int track, int clip, std::vector<int> notes)> onLoopNotes;   // "Loop selected note"
+    std::function<void()> onStopNoteLoop;
+    bool noteLooping = false;
     std::function<void(int pitch, bool on)> onAudition; // preview a note
     std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // opens the track's arpeggiator popup
 
     void setClip(int track, int index);
+    void followHead();   // scrolls so the position line is in the middle (while it is inside what is being edited)
     // Several highlighted clips at once: their notes are shown and edited together (the first one is the "main" clip).
     void setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip);
     void reload();                         // after the song changed from outside: shows the same clip(s) again

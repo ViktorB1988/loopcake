@@ -26,6 +26,8 @@ public:
     void showRow(int pitch);                          // selects a row from outside (the Launchkey) and scrolls to it
     std::function<int(int track)> onCreateClip;       // makes an empty one-bar clip on the track; returns its index (or -1)
 
+    bool keepHeadCentred = false;   // setting "Follow line"
+    bool noteLooping = false;       // single notes are looped: the others are silent and stay dark
     void setClip(int track, int index);
     void setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip);   // several highlighted clips edited together
     void reload();

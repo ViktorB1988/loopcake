@@ -42,7 +42,7 @@ void MainComponent::applyProject(Song s)
     timeline.extraSel.clear();
     timeline.selectedClipTrack = 0;
 
-    sequencer.setSong(std::make_shared<const Song>(song));
+    sequencer.setSong(playbackSong());
     sequencer.setPositionBeats(0.0);
 
     bpmSlider.setValue(song.bpm, juce::dontSendNotification);
@@ -394,7 +394,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -408,6 +408,7 @@ void MainComponent::loadSettings()
         countIn = xml->getBoolAttribute("countIn", false);
         colourPerTrack = xml->getBoolAttribute("colourPerTrack", false);
         refreshAutoColours();
+        setFollow(xml->getBoolAttribute("followLine", false), xml->getBoolAttribute("followClip", false));
         quantizeRec = xml->getBoolAttribute("quantizeRec", false);
         sequencer.setClickStep(xml->getDoubleAttribute("clickStep", 1.0));
         quantizeIndex = juce::jlimit(0, 3, xml->getIntAttribute("quantizeGrid", 2));
@@ -455,6 +456,8 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("metronome", sequencer.isMetronomeOn());
     xml.setAttribute("countIn", countIn);
     xml.setAttribute("colourPerTrack", colourPerTrack);
+    xml.setAttribute("followLine", followLine);
+    xml.setAttribute("followClip", followClip);
     xml.setAttribute("quantizeRec", quantizeRec);
     xml.setAttribute("clickStep", sequencer.getClickStep());
     xml.setAttribute("keyLock", keyLockIndex);

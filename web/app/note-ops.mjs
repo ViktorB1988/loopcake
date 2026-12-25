@@ -76,6 +76,9 @@ export function arpeggiate(c, sel, pattern, step, rng = (n) => Math.floor(Math.r
   return append(c, created);
 }
 
+// A further chord note: it does not join a note loop.
+const another = ({ looped, ...n }, pitch) => ({ ...n, pitch });
+
 export function addChord(c, sel, intervals) {
   const added = [];
   for (const k of sel) {
@@ -83,7 +86,7 @@ export function addChord(c, sel, intervals) {
     for (const iv of intervals) {
       const pitch = base.pitch + iv;
       if (iv === 0 || pitch > 127 || noteAt(c, pitch, base.start)) continue;
-      added.push(c.notes.push({ ...base, pitch }) - 1);
+      added.push(c.notes.push(another(base, pitch)) - 1);
     }
   }
   return [...sel, ...added];
@@ -98,7 +101,7 @@ export function suitableChord(c, sel) {
     const base = c.notes[k];
     let third = next(base.pitch); if (third < 0) third = base.pitch + 4;
     let fifth = next(third); if (fifth < 0) fifth = third + 3;
-    for (const pitch of [third, fifth]) if (pitch <= 127 && !noteAt(c, pitch, base.start)) added.push(c.notes.push({ ...base, pitch }) - 1);
+    for (const pitch of [third, fifth]) if (pitch <= 127 && !noteAt(c, pitch, base.start)) added.push(c.notes.push(another(base, pitch)) - 1);
   }
   return [...sel, ...added];
 }
@@ -157,7 +160,7 @@ export function removeBeat(c, from) {
 
 // The note clipboard: the selected notes relative to the first one, and where they came from.
 export function copy(c, sel, from) {
-  const notes = sel.map((k) => ({ ...c.notes[k] })), first = Math.min(...notes.map((n) => n.start));
+  const notes = sel.map((k) => { const { looped, ...n } = c.notes[k]; return n; }), first = Math.min(...notes.map((n) => n.start));
   const end = Math.max(...notes.map((n) => n.start + n.length));
   for (const n of notes) n.start -= first;
   return { notes, from, songStart: c.start + first, end, last: null };

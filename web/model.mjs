@@ -47,6 +47,12 @@ export const newLane = () => ({ muted: false, ownSound: false, cutoff: f(0.65), 
 export const laneAny = (l) => l.ownSound || l.ownPan || l.ownFx || l.ownArp;
 export const clipOverrides = (c) => !!c.over && laneAny(c.over);
 export const newNote = (start, length, pitch = 60, velocity = f(0.8)) => ({ start, length, pitch, velocity, muted: false });
+// A copy of a clip for another place: without the transient `looped` mark of its notes (app/loop-follow.mjs).
+export function copyClip(c) {
+  const copy = structuredClone(c);
+  for (const n of copy.notes) delete n.looped;
+  return copy;
+}
 export const newClip = (start = 0, length = 4) => ({ start, length, loop: 0, lane: 0, name: '', muted: false, arp: false, over: newLane(), notes: [] });
 export const newTrack = (name = 'Track 1') => ({
   name, instrument: 0, vstId: '', vstName: '', vstState: '', cutoff: f(0.65), resonance: f(0.1), volume: f(0.8), pan: 0, mute: false,
@@ -461,7 +467,7 @@ export const toggleLoop = (song, t, i) => !validClip(song, t, i) ? null : edit(s
 
 export const duplicateClip = (song, t, i) => !validClip(song, t, i) ? null : edit(song, (s) => {
   const clips = s.tracks[t].clips;
-  const copy = structuredClone(clips[i]);
+  const copy = copyClip(clips[i]);
   copy.start = freeClipStart(clips, copy.start + copy.length, copy.length, -1, true, copy.lane);
   clips.push(copy);
   return done(s, t, clips.length - 1);
@@ -469,7 +475,7 @@ export const duplicateClip = (song, t, i) => !validClip(song, t, i) ? null : edi
 
 // Puts a copy of `clip` on a track at `beat` (rounded to a quarter), after an existing clip, never on top of one.
 export const pasteClip = (song, clip, track, beat, lane = 0) => !validTrack(song, track) ? null : edit(song, (s) => {
-  const copy = structuredClone(clip);
+  const copy = copyClip(clip);
   copy.lane = Math.max(0, lane);
   copy.start = Math.max(0, Math.round(beat * 4) / 4);
   const clips = s.tracks[track].clips;
@@ -505,7 +511,7 @@ export function pasteClips(song, group, beat) {
   const placed = [];
   for (const [t, c] of group) {
     if (!validTrack(s, t)) continue;
-    const copy = structuredClone(c);
+    const copy = copyClip(c);
     copy.start = c.start - lo + shift;
     s.tracks[t].clips.push(copy);
     placed.push([t, s.tracks[t].clips.length - 1]);
@@ -799,7 +805,7 @@ export const repeatSection = (song, start, end, times) => {
       for (const c of tr.clips) {
         if (c.start >= end - EPS) c.start += len * times;
         else if (c.start >= start - EPS)
-          for (let k = 1; k <= times; ++k) copies.push({ ...structuredClone(c), start: c.start + len * k });
+          for (let k = 1; k <= times; ++k) copies.push({ ...copyClip(c), start: c.start + len * k });
       }
       tr.clips.push(...copies);
       tr.volumeAuto = repeatLine(tr.volumeAuto);
@@ -922,7 +928,7 @@ export function duplicateSection(song, k) {
   const s = structuredClone(song);
   const sec = { ...s.sections[k] };
   const len = sec.end - sec.start;
-  const copies = clipsInSection(s, sec).map(([t, i]) => [t, structuredClone(s.tracks[t].clips[i])]);
+  const copies = clipsInSection(s, sec).map(([t, i]) => [t, copyClip(s.tracks[t].clips[i])]);
   for (const [t, c] of copies) { c.start += len; s.tracks[t].clips.push(c); }
   sec.start += len; sec.end += len; sec.collapsed = false; sec.name = freeSectionName(s);
   s.sections.push(sec);

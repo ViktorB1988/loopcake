@@ -88,7 +88,7 @@ void MainComponent::publishSong(const juce::String& coalesceKey, bool keepVoices
     for (auto& tr : song.tracks)
         tidyTakes(tr);   // lanes follow the overlaps
     recordEdit(coalesceKey);
-    sequencer.setSong(std::make_shared<const Song>(song), keepVoices);
+    sequencer.setSong(playbackSong(), keepVoices);
 }
 
 void MainComponent::resetHistory()
@@ -123,7 +123,7 @@ void MainComponent::restoreSnapshot(Song s)
     }
 
     committed = song;
-    sequencer.setSong(std::make_shared<const Song>(song));
+    sequencer.setSong(playbackSong());
     bpmSlider.setValue(song.bpm, juce::dontSendNotification);
     armedTrack = juce::jlimit(0, (int) song.tracks.size() - 1, armedTrack);
     syncEngines();

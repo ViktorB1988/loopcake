@@ -168,6 +168,7 @@ namespace SongEdit
             return {};
         auto& clips = s.tracks[(size_t) t].clips;
         Clip copy = clips[(size_t) i];
+        clearLooped(copy);
         copy.start = freeClipStart(clips, copy.start + copy.length, copy.length, -1, true, copy.lane);
         clips.push_back(std::move(copy));
         return { true, t, (int) clips.size() - 1 };
@@ -179,6 +180,7 @@ namespace SongEdit
         if (!validTrack(s, track))
             return {};
         Clip copy = clip;
+        clearLooped(copy);
         copy.start = std::max(0.0, std::round(beat * 4.0) / 4.0);
         auto& clips = s.tracks[(size_t) track].clips;
         copy.lane = std::max(0, lane);
@@ -226,6 +228,7 @@ namespace SongEdit
             if (!validTrack(s, g.first))
                 continue;
             Clip copy = g.second;
+            clearLooped(copy);
             copy.start = g.second.start - lo + shift;
             auto& clips = s.tracks[(size_t) g.first].clips;
             clips.push_back(std::move(copy));
@@ -601,6 +604,7 @@ namespace SongEdit
         for (auto& [t, c] : copies)
         {
             c.start += len;
+            clearLooped(c);
             s.tracks[(size_t) t].clips.push_back(std::move(c));
         }
         sec.start += len;
@@ -791,6 +795,7 @@ namespace SongEdit
                     {
                         Clip copy = c;
                         copy.start += len * k;
+                        clearLooped(copy);
                         copies.push_back(std::move(copy));
                     }
             }

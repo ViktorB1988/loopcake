@@ -109,8 +109,16 @@ void TimelineComponent::showBeat(double beat)
 
 void TimelineComponent::followPlayhead()
 {
-    // Intentionally empty: the view never jumps by itself when the playhead leaves the screen.
-    // Scroll with the mouse wheel instead.
+    // Only with "Follow line" on; otherwise the view never moves by itself (scroll with the mouse wheel).
+    if (!followHead || !sequencer.isPlaying() || isMouseButtonDown(true))
+        return;
+    const double visible = (getWidth() - headerW) / ppb;
+    const double wanted = juce::jmax(minViewStart, warp(juce::jmax(0.0, playheadBeat())) - visible * 0.5);
+    const double snapped = juce::jmax(minViewStart, std::round(wanted * ppb) / ppb);   // whole pixels
+    if (std::abs(snapped - viewStart) * ppb < 0.5)
+        return;
+    viewStart = snapped;
+    repaint();
 }
 
 void TimelineComponent::beginRename(int t)
@@ -202,7 +210,7 @@ float TimelineComponent::trackActivity(int t)
         const bool arp = arpAffects(song.tracks[(size_t) t], i);
         forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
         {
-            if (note.muted)
+            if (note.muted || (noteLooping && !note.looped))
                 return;
             if (arp)
                 level = juce::jmax(level, noteLevel(t, i, note.pitch, ns, nlen, head));
@@ -294,7 +302,7 @@ void TimelineComponent::tickPlayhead()
                 const int lane = juce::jlimit(0, maxLanesShown - 1, clip.lane);
                 if (laneAudible[lane] || head >= clip.start + clip.length || !clipSounds(t, ci))
                     continue;
-                forEachClipNote(clip, [&](double ns, double nlen, const Note&) { if (ns + nlen > head) laneAudible[lane] = true; });
+                forEachClipNote(clip, [&](double ns, double nlen, const Note& n) { if (ns + nlen > head && !(noteLooping && !n.looped)) laneAudible[lane] = true; });
             }
         bool any = false;
         for (int lane = 0; lane < maxLanesShown; ++lane)
@@ -320,6 +328,7 @@ void TimelineComponent::tickPlayhead()
             overlay.repaint();
         }
     }
+    followPlayhead();   // (every screen refresh: smooth scrolling)
     const int x = (int) beatToX(playheadBeat());
     const int bottom = laneTop(numTracks());
     const bool recording = sequencer.isRecording();
@@ -358,7 +367,7 @@ bool TimelineComponent::needsFullRepaint()
                 int idx = 0;
                 forEachClipNote(clip, [&](double ns, double nlen, const Note& n)
                 {
-                    if (const float level = noteLevel(t, ci, n.pitch, ns, nlen, head); level > 0.0f)
+                    if (const float level = noteLooping && !n.looped ? 0.0f : noteLevel(t, ci, n.pitch, ns, nlen, head); level > 0.0f)
                         sig = (sig ^ (juce::uint64) ((ci * 7919 + idx) * 16 + (int) (level * 8.0f))) * 1099511628211ull;
                     ++idx;
                 });
@@ -669,7 +678,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 if (!isCollapsed(t))
                 forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
                 {
-                    const float level = playing && clipPlays && !song.tracks[(size_t) t].mute ? noteLevel(t, i, note.pitch, ns, nlen, heard) : 0.0f;
+                    const float level = playing && clipPlays && !song.tracks[(size_t) t].mute && !(noteLooping && !note.looped) ? noteLevel(t, i, note.pitch, ns, nlen, heard) : 0.0f;
                     const float ny = noteY(note.pitch, t, lane);
                     const float thick = 3.0f + level + 3.0f * note.velocity;   // louder = chunkier sprinkle
                     const float w = juce::jmax(3.0f, wpx(ns, nlen));
@@ -1308,6 +1317,21 @@ void TimelineComponent::paintRulerBand(juce::Graphics& g)
     {
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(headerW, 0, w - headerW, rulerH);
+        if (loopFrom >= 0.0 || loopTo >= 0.0)   // the loop range: a bar along the bottom of the ruler
+        {
+            const double a = loopFrom >= 0.0 ? loopFrom : loopTo - 1.0, b = loopTo >= 0.0 ? loopTo : loopFrom + 1.0;
+            const float x0 = beatToX(a), x1 = beatToX(b);
+            const bool both = loopFrom >= 0.0 && loopTo >= 0.0;
+            g.setColour(accent.withAlpha(both ? 0.22f : 0.12f));
+            g.fillRect(x0, 0.0f, x1 - x0, (float) rulerH);
+            g.setColour(accent);
+            if (both)
+                g.fillRect(x0, (float) rulerH - 4.0f, x1 - x0, 4.0f);
+            if (loopFrom >= 0.0)
+                g.fillRect(x0, 0.0f, 2.0f, (float) rulerH);
+            if (loopTo >= 0.0)
+                g.fillRect(x1 - 2.0f, 0.0f, 2.0f, (float) rulerH);
+        }
         const auto first = (juce::int64) std::floor(unwarp(viewStart));
         const auto last = (juce::int64) std::ceil(xToBeat((float) w));
         const double barLen = song.barBeats();
@@ -1626,6 +1650,10 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             const double beat = xToBeat((float) e.x);
             juce::PopupMenu menu;
             const int bar = juce::jmax(0, (int) std::floor(beat / song.barBeats() + 1.0e-9));
+            menu.addItem(7, "Loop starts here");
+            menu.addItem(8, "Loop ends here");
+            menu.addItem(9, "Clear loop range", loopFrom >= 0.0 || loopTo >= 0.0);
+            menu.addSeparator();
             menu.addItem(1, "Add section marker here");
             menu.addSeparator();
             const int beatInBar = juce::jmax(0, (int) std::floor(beat - bar * song.barBeats() + 1.0e-9));
@@ -1636,6 +1664,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 [this, beat, bar](int r)
                 {
                     if (r == 1 && onAddMarker) onAddMarker(beat);
+                    else if (r >= 7 && r <= 9 && onLoopMark) onLoopMark(std::floor(beat + 1.0e-9), r - 7);
                     else if (r == 2 && onRemoveBar) onRemoveBar(bar);
                     else if (r == 3) highlightFrom(std::round(beat / grid()) * grid());
                     else if (r == 4 && onRemoveBeat) onRemoveBeat(std::floor(beat + 1.0e-9));

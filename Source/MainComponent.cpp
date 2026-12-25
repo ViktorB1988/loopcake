@@ -192,6 +192,8 @@ MainComponent::MainComponent()
             clickRollClip  = pianoRollOpen ? pianoRoll.getClip()  : -1;
         }
         lastSelectMs = now;
+        if (stepsOpen && clip >= 0 && (stepSeq.getTrack() != t || stepSeq.getClip() != clip))
+            lastStepSig = -1;   // (also back from a clip "Follow clip" went to)
         tabs.notesEnabled = clip >= 0 || pianoRollOpen || defaultClipFor(t) >= 0;
         tabs.repaint();
         if (clip >= 0 || timeline.deselectingClip)
@@ -378,6 +380,10 @@ MainComponent::MainComponent()
     };
     timeline.onAddTrack = [this] { addTrack(); };
     timeline.onAddMarker = [this](double beat) { addMarkerAt(beat); };
+    timeline.onLoopMark = [this](double beat, int what) { setLoopMark(beat, what); };
+    pianoRoll.onLoopMark = [this](double beat, int what) { setLoopMark(beat, what); };
+    pianoRoll.onLoopNotes = [this](int t, int clip, std::vector<int> notes) { startNoteLoop(t, clip, notes); };
+    pianoRoll.onStopNoteLoop = [this] { stopNoteLoop(); };
     auto removeSpan = [this](double from, double to)
     {
         if (tracksLocked() || !SongEdit::removeRange(song, from, to))
@@ -621,6 +627,8 @@ MainComponent::MainComponent()
         else if (tab == 2) { if (stepsOpen) closeSteps(); else openSteps(); }
     };
     tabs.onMixer = [this] { toggleMixer(); };
+    tabs.onFollowLine = [this] { setFollow(!followLine, followClip); };
+    tabs.onFollowClip = [this] { setFollow(followLine, !followClip); };
     mixer.onSetVolume = timeline.onSetVolume;
     mixer.onSetPan = timeline.onSetPan;
     mixer.onSetMaster = [this](float v)
@@ -985,6 +993,61 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     return true;
 }
 
+void MainComponent::setFollow(bool line, bool clip)
+{
+    followLine = tabs.followLine = timeline.followHead = stepSeq.keepHeadCentred = line;
+    followClip = tabs.followClip = clip;
+    tabs.repaint();
+}
+
+// "Follow clip": while the song plays, the open Notes / Steps view moves on to the clip of the selected track under the line.
+void MainComponent::followPlayingClip()
+{
+    if (!followClip || !(pianoRollOpen || stepsOpen) || !sequencer.isPlaying() || sequencer.isRecording() || stepRecording.load())
+    {
+        followedClip = { -1, -1 };
+        return;
+    }
+    if (!SongEdit::validTrack(song, armedTrack) || timeline.allSelected().size() > 1)   // (several clips are edited together: stay on them)
+        return;
+    if (juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()
+        || juce::Component::getCurrentlyModalComponent() != nullptr)   // (an open menu acts on the clip it was opened on)
+        return;
+    const double head = sequencer.getPositionBeats();
+    const auto& tr = song.tracks[(size_t) armedTrack];
+    auto covers = [&](int i)
+    {
+        if (i < 0 || i >= (int) tr.clips.size())
+            return false;
+        const auto& c = tr.clips[(size_t) i];
+        return head >= c.start && head < c.start + c.length && !clipSilent(tr, c);
+    };
+    // Takes overlap: stay on the one already followed or shown while it is still playing, otherwise the topmost.
+    const int shown = stepsOpen ? (stepSeq.getTrack() == armedTrack ? stepSeq.getClip() : -1)
+                                : (pianoRoll.getTrack() == armedTrack ? pianoRoll.getClip() : -1);
+    int found = followedClip.first == armedTrack && covers(followedClip.second) ? followedClip.second : covers(shown) ? shown : -1;
+    if (found < 0)
+        for (int i = 0; i < (int) tr.clips.size(); ++i)
+            if (covers(i) && (found < 0 || tr.clips[(size_t) i].lane < tr.clips[(size_t) found].lane))
+                found = i;
+    if (found < 0 || followedClip == std::make_pair(armedTrack, found))
+        return;   // a gap, or nothing new: a clip clicked in the meantime stays
+    followedClip = { armedTrack, found };
+    if (stepsOpen && shown != found)
+        stepSeq.setClip(armedTrack, found);
+    if (pianoRollOpen && shown != found)
+        pianoRoll.setClip(armedTrack, found);
+    // The highlight on the tracks moves along, so it always marks what Notes / Steps show.
+    // (Not with Loop on: the loop is taken from the highlight.)
+    if (!loopEnabled && clipSolo.first < 0)
+    {
+        timeline.extraSel.clear();
+        timeline.selectedClipTrack = armedTrack;
+        timeline.selectedClip = found;
+        timeline.repaint();
+    }
+}
+
 void MainComponent::timerCallback()
 {
     if (exporting)
@@ -1187,7 +1250,10 @@ void MainComponent::timerCallback()
     }
 
     timeline.trackHeldNotes();
+    followPlayingClip();
     timeline.followPlayhead();
+    if (pianoRollOpen && followLine)
+        pianoRoll.followHead();
     if (timeline.needsFullRepaint())
         timeline.repaint();   // while playing only when a note starts or ends; the position line moves by itself
     dial.repaint();
