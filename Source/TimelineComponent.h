@@ -201,6 +201,7 @@ public:
     void startRename(int t) { beginRename(t); }   // F2 / menu
     void startRenameClip(int t, int i) { beginRenameClip(t, i); }   // clip menu
     void scrollToPlayhead();   // bring the position line into view (J key)
+    void showBeat(double beat);   // scrolls sideways when that beat is out of view
     void resetView() { viewStart = 0.0; shownInit = false; }   // (a different project: the note range jumps to its new place instead of gliding)
 
     // Zoom keeps the playhead (if visible) or the middle of the view in place. factor 0 = back to the default.

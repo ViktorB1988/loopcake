@@ -8,6 +8,24 @@ export function copyClips(song, sel) {
   return group.length ? group : null;
 }
 
+// The tracks of the song copied from, without their clips: what a paste into another project needs for tracks it lacks.
+export const copyTracks = (song) => song.tracks.map((tr) => structuredClone({ ...tr, clips: [] }));
+
+// Ctrl+V in another project than the one copied in: the same bar positions, the topmost clip on track `onto` (the highlighted one,
+// -1 = none: the same track numbers). Result: { song, placed: [[t, i], ...] } or null.
+export function pasteForeign(song, group, sources, onto) {
+  const r = group && M.pasteFromProject(song, group, sources, onto);
+  if (r) for (const t of new Set(r.placed.map(([t]) => t))) M.tidyTakes(r.song.tracks[t]);   // (the track limit may merge tracks)
+  return r;
+}
+
+// The status message after a paste.
+export function pastedText(song, placed) {
+  const [t, i] = placed[0];
+  const what = placed.length === 1 ? 'Clip' : placed.length + ' clips';
+  return `${what} pasted at bar ${Math.floor(song.tracks[t].clips[i].start / M.barBeats(song) + 1e-9) + 1}`;
+}
+
 // Pastes right behind the copied clips (their tracks and lanes), or at `at` = { track, beat, lane } (a right-click on a lane).
 // Result: { song, placed: [[t, i], ...] } or null.
 export function pasteCopied(song, group, at = null) {
@@ -22,7 +40,7 @@ export function pasteCopied(song, group, at = null) {
     }
     return placed.length ? { song: s, placed } : null;
   }
-  const inSong = group.map(([t, c]) => [Math.min(t, song.tracks.length - 1), c]);   // (another tab may have fewer tracks)
+  const inSong = group.map(([t, c]) => [Math.min(t, song.tracks.length - 1), c]);   // (the copied track may be gone)
   if (inSong.length === 1) {
     const [t, c] = inSong[0];
     const r = M.pasteClip(song, c, t, c.start + c.length, c.lane);

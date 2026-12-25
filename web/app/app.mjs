@@ -17,7 +17,7 @@ import { Chords, chordKey, scaleMask, keyName } from './chords.mjs';
 import { midiFile, songEndBeat } from './export.mjs';
 import { initMobile } from './mobile.mjs';
 import { SoundPanel } from './sound-panel.mjs';
-import { copyClips, pasteCopied } from './clipboard.mjs';
+import { copyClips, copyTracks, pasteCopied, pasteForeign, pastedText } from './clipboard.mjs';
 import { popupMenu, popupText, closePopup } from './popup.mjs';
 import { notesFromEvents, addRecordedClip, addLoopTakes, loopRange } from './record.mjs';
 import { Mixer } from './mixer.mjs';
@@ -93,15 +93,27 @@ const app = {
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
   renumbering() { this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
   // ---- clipboard (outlives tab changes)
-  clipboard: null,
+  clipboard: null, clipboardFrom: null,   // { tab, tracks }: the project the clips were copied in and its tracks
   canPaste() { return !!this.clipboard; },
-  copy() { const g = copyClips(history.current, timeline.sel); if (g) { this.clipboard = g; setStatus(g.length === 1 ? 'Clip copied' : g.length + ' clips copied'); } return !!g; },
+  copy() {
+    const g = copyClips(history.current, timeline.sel);
+    if (!g) { setStatus('Highlight a clip to copy it'); return false; }
+    this.clipboard = g; this.clipboardFrom = { tab: projects.current, tracks: copyTracks(history.current) };
+    setStatus(g.length === 1 ? 'Clip copied' : g.length + ' clips copied');
+    return true;
+  },
   cut() { if (rec || !this.copy()) return false; return timeline.key({ key: 'delete' }); },
   paste(at = null) {
-    if (rec) return false;
-    const r = pasteCopied(history.current, this.clipboard, at);
-    if (r) { this.commit(r.song, 'Paste', true); timeline.setSelection(r.placed); timeline.reveal(...r.placed[0]); this.selectionChanged(); }
-    return !!r;
+    if (rec) { setStatus("Can't paste while recording"); return false; }
+    if (!this.clipboard) { setStatus('Nothing copied yet'); return false; }
+    // (copied in another project: same place, on the highlighted track)
+    const r = !at && this.clipboardFrom.tab !== projects.current
+      ? pasteForeign(history.current, this.clipboard, this.clipboardFrom.tracks, this.armed)
+      : pasteCopied(history.current, this.clipboard, at);
+    if (!r) { setStatus('Nothing could be pasted'); return false; }
+    this.commit(r.song, 'Paste', true); timeline.setSelection(r.placed); timeline.reveal(...r.placed[0]); this.selectionChanged();
+    if (!at) setStatus(pastedText(r.song, r.placed));
+    return true;
   },
   // ---- effects and lane / clip sound
   openSound(at) { if (rec) return; arpPanel.close(); tonePanel.close(); envPanel.close(); soundPanel.open(at); },

@@ -99,6 +99,14 @@ void TimelineComponent::scrollToPlayhead()
     repaint();
 }
 
+void TimelineComponent::showBeat(double beat)
+{
+    const double visible = (getWidth() - headerW) / ppb;
+    if (warp(beat) < viewStart || warp(beat) > viewStart + visible - 0.5)
+        viewStart = juce::jmax(minViewStart, warp(std::floor(beat / song.barBeats()) * song.barBeats() - song.barBeats()));
+    repaint();
+}
+
 void TimelineComponent::followPlayhead()
 {
     // Intentionally empty: the view never jumps by itself when the playhead leaves the screen.

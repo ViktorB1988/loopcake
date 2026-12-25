@@ -513,6 +513,33 @@ export function pasteClips(song, group, beat) {
   return { song: s, placed };
 }
 
+// Pastes clips copied in another project ([[track there, clip], ...]; `sources[n]` is that project's track n) at the positions they
+// had. The topmost one goes onto track `onto` and the others keep their distance below it (-1: same track numbers); a track this
+// project lacks is added with the source track's instrument and sound (empty tracks fill a gap, so the distances stay). Clips in the
+// way push the whole group on, as with pasteClips.
+export function pasteFromProject(song, group, sources, onto = -1) {
+  if (!group.length) return null;
+  const top = Math.min(...group.map(([t]) => t)), shift = validTrack(song, onto) ? onto - top : 0;
+  const s = structuredClone(song), had = s.tracks.length;
+  const dressed = new Set();   // new tracks that have their source track's settings
+  const moved = group.map(([from, c]) => {
+    const t = Math.min(from + shift, MAX_TRACKS - 1);   // (no room for more tracks: the last one)
+    while (s.tracks.length <= t) appendTrack(s);   // a gap is filled, so a second paste finds the same tracks
+    const source = sources[from];
+    if (t >= had && !dressed.has(t) && source) {
+      const tr = structuredClone(source);
+      tr.clips = [];
+      tr.volumeAuto = []; tr.laneAuto = [];   // (volume lines belong to the other song's timeline)
+      tr.autoSlot = -1;                       // gets its own colour here
+      if (s.tracks.some((o, k) => k !== t && o.name === tr.name)) tr.name = s.tracks[t].name;
+      s.tracks[t] = tr;
+      dressed.add(t);
+    }
+    return [t, c];
+  });
+  return pasteClips(s, moved, Math.min(...group.map(([, c]) => c.start)));
+}
+
 // The clip of a track under `beat` (the one on the lowest lane if several overlap), or -1.
 export function clipAt(song, t, beat) {
   if (!validTrack(song, t)) return -1;
@@ -599,13 +626,14 @@ export const transposeTrack = (song, t, semitones) => !validTrack(song, t) || !s
   return true;
 });
 
-export const addTrack = (song) => song.tracks.length >= MAX_TRACKS ? null : edit(song, (s) => {
+// Appends a new, empty, numbered track to `s` (in place) and returns its index.
+function appendTrack(s) {
   // The first free number: after deleting a track, names stay unique.
   let n = s.tracks.length + 1;
   while (s.tracks.some((o) => o.name === 'Track ' + n)) ++n;
-  s.tracks.push(newTrack('Track ' + n));
-  return done(s, s.tracks.length - 1);
-});
+  return s.tracks.push(newTrack('Track ' + n)) - 1;
+}
+export const addTrack = (song) => song.tracks.length >= MAX_TRACKS ? null : edit(song, (s) => done(s, appendTrack(s)));
 
 // Removes a track (the last one stays). Sections lose the track (and vanish when it was their only one); those below move up.
 export const removeTrack = (song, t) => song.tracks.length <= 1 || !validTrack(song, t) ? null : edit(song, (s) => {

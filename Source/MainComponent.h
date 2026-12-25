@@ -53,7 +53,11 @@ public:
         bool dirty = false;
         double position = 0.0;
         Cloud::Link cloud;
+        int key = 0;         // tells the tabs apart for the clipboard (0 = not asked yet)
     };
+    int activeProjectKey();
+    void sayStatus(const juce::String& text);                 // a short message in the status line
+    void showPasted(const std::vector<std::pair<int, int>>& placed);   // brings pasted clips into view and says where they are
     void storeActiveProject();                    // live project -> its tab
     void loadProjectState(int index);             // a tab -> live project
     void switchProject(int index);
@@ -193,6 +197,8 @@ private:
     Clip clipboardClip;
     std::vector<std::pair<int, Clip>> clipboardGroup;   // several clips copied together (track, clip); empty = just clipboardClip
     bool haveClipboardClip = false;
+    int clipboardProjectKey = 0, lastProjectKey = 0;   // the tab the clips were copied in
+    std::vector<Track> clipboardSources;                // ... and its tracks without their clips
     int clipboardTrack = -1;   // the track the clipboard clip was copied from
     void splitSelectedClip();
     double playbackEnd() const;

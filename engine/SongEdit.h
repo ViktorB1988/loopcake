@@ -419,6 +419,46 @@ namespace SongEdit
         return true;
     }
 
+    inline int addTrack(Song& s);
+
+    // Pastes clips copied in another project (each with its track number there; `sources[n]` is that project's track n) at the
+    // positions they had. The topmost one goes onto track `onto` and the others keep their distance below it (-1: same track
+    // numbers); a track this project lacks is added with the source track's instrument and sound (empty tracks fill a gap, so the
+    // distances stay). Clips in the way push the whole group on, as with pasteClips.
+    inline std::vector<std::pair<int, int>> pasteFromProject(Song& s, std::vector<std::pair<int, Clip>> group, const std::vector<Track>& sources, int onto = -1)
+    {
+        int top = maxTracks;
+        for (const auto& g : group)
+            top = std::min(top, g.first);
+        const int shift = validTrack(s, onto) ? onto - top : 0;
+        std::vector<int> dressed;   // new tracks that have their source track's settings
+        double lo = 1.0e18;
+        const int had = (int) s.tracks.size();
+        for (auto& g : group)
+        {
+            lo = std::min(lo, g.second.start);
+            const int from = g.first;
+            g.first = std::min(g.first + shift, maxTracks - 1);   // (no room for more tracks: the last one)
+            while ((int) s.tracks.size() <= g.first && addTrack(s) >= 0) {}   // a gap is filled, so a second paste finds the same tracks
+            if (g.first < had || std::find(dressed.begin(), dressed.end(), g.first) != dressed.end())
+                continue;
+            dressed.push_back(g.first);
+            if (from >= 0 && from < (int) sources.size())
+            {
+                Track tr = sources[(size_t) from];
+                tr.clips.clear();
+                tr.volumeAuto.clear();   // (volume lines belong to the other song's timeline)
+                tr.laneAuto.clear();
+                tr.autoSlot = -1;        // gets its own colour here
+                for (const auto& other : s.tracks)
+                    if (&other != &s.tracks[(size_t) g.first] && other.name == tr.name)
+                        tr.name = s.tracks[(size_t) g.first].name;
+                s.tracks[(size_t) g.first] = std::move(tr);
+            }
+        }
+        return group.empty() ? std::vector<std::pair<int, int>>() : pasteClips(s, group, lo);
+    }
+
     // Appends a new, empty, numbered track. Returns its index, or -1 when the track limit is reached.
     inline int addTrack(Song& s)
     {

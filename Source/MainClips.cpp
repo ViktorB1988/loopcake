@@ -289,11 +289,29 @@ void MainComponent::toggleLoopSelectedClip()
     publishSong();
 }
 
+void MainComponent::sayStatus(const juce::String& text)
+{
+    statusMessage = text;
+    statusMessageUntilMs = juce::Time::getMillisecondCounter() + 4000;
+    repaint();
+}
+
+void MainComponent::showPasted(const std::vector<std::pair<int, int>>& placed)
+{
+    if (placed.empty())
+        return sayStatus("Nothing could be pasted");
+    const auto& first = song.tracks[(size_t) placed.front().first].clips[(size_t) placed.front().second];
+    timeline.ensureTrackVisible(placed.front().first);
+    timeline.showBeat(first.start);
+    sayStatus((placed.size() == 1 ? juce::String("Clip") : juce::String((int) placed.size()) + " clips") + " pasted at bar "
+              + juce::String((int) std::floor(first.start / song.barBeats() + 1.0e-9) + 1));
+}
+
 void MainComponent::copySelectedClip()
 {
     const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
     if (!SongEdit::validClip(song, t, i))
-        return;
+        return sayStatus("Highlight a clip to copy it");
     clipboardClip = song.tracks[(size_t) t].clips[(size_t) i];
     clipboardTrack = t;
     clipboardGroup.clear();
@@ -302,6 +320,12 @@ void MainComponent::copySelectedClip()
             if (SongEdit::validClip(song, p.first, p.second))
                 clipboardGroup.emplace_back(p.first, song.tracks[(size_t) p.first].clips[(size_t) p.second]);
     haveClipboardClip = true;
+    captureVstStates();   // so a plugin's preset travels along into another project
+    clipboardProjectKey = activeProjectKey();
+    clipboardSources = song.tracks;
+    for (auto& source : clipboardSources)
+        source.clips.clear();
+    sayStatus(clipboardGroup.size() > 1 ? juce::String((int) clipboardGroup.size()) + " clips copied" : juce::String("Clip copied"));
 }
 
 void MainComponent::cutSelectedClip()
@@ -313,8 +337,26 @@ void MainComponent::cutSelectedClip()
 
 void MainComponent::pasteClip()
 {
-    if (tracksLocked() || !haveClipboardClip)
+    if (tracksLocked())
+        return sayStatus("Can't paste while recording or exporting");
+    if (!haveClipboardClip)
+        return sayStatus("Nothing copied yet");
+    if (clipboardProjectKey != activeProjectKey())   // copied in another project: same place, on the highlighted track
+    {
+        auto group = clipboardGroup;
+        if (group.size() <= 1)
+            group = { { clipboardTrack, clipboardClip } };
+        const auto placed = SongEdit::pasteFromProject(song, group, clipboardSources, trackActive ? armedTrack : -1);
+        if (placed.empty())
+            return sayStatus("Nothing could be pasted");
+        publishSong();
+        syncEngines();   // (added tracks need their instruments)
+        timeline.selectedClipTrack = placed.front().first;
+        timeline.selectedClip = placed.front().second;
+        timeline.extraSel.assign(placed.begin() + 1, placed.end());
+        showPasted(placed);
         return;
+    }
     if (clipboardGroup.size() > 1)
     {
         // Several clips: they keep their distances, tracks and lanes; they land at the position line, or right behind clips in the way.
@@ -328,7 +370,7 @@ void MainComponent::pasteClip()
         timeline.selectedClipTrack = placed.front().first;
         timeline.selectedClip = placed.front().second;
         timeline.extraSel.assign(placed.begin() + 1, placed.end());
-        timeline.repaint();
+        showPasted(placed);
         return;
     }
     // Right behind the copied clip, on its own track and lane (whichever track is highlighted).
@@ -340,6 +382,7 @@ void MainComponent::pasteClip()
     timeline.selectedClipTrack = r.track;
     timeline.selectedClip = r.clip;
     publishSong();
+    showPasted({ { r.track, r.clip } });
 }
 
 // Several clips keep their distances, tracks and lanes relative to the first; a single one goes onto the clicked lane.

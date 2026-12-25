@@ -293,6 +293,27 @@ int main()
         CHECK(f6.allows(solo[0].first, solo[0].second));
         CHECK(f3.allows(0, 0));
 
+        // Clips pasted from another project keep their place; missing tracks come with them.
+        {
+            Song there, here;
+            there.tracks.resize(3);
+            there.tracks[2].name = "Bass";
+            there.tracks[2].volume = 0.25f;
+            here.tracks.resize(1);
+            Clip a; a.start = 8.0; a.length = 4.0;
+            Clip b; b.start = 12.0; b.length = 4.0;
+            const auto placed = SongEdit::pasteFromProject(here, { { 0, a }, { 2, b } }, there.tracks);
+            CHECK(placed.size() == 2 && here.tracks.size() == 3 && here.tracks[1].clips.empty());   // the gap is kept
+            CHECK(here.tracks[2].name == "Bass" && here.tracks[2].volume == 0.25f);
+            CHECK(here.tracks[0].clips[0].start == 8.0 && here.tracks[2].clips[0].start == 12.0);
+            const auto again = SongEdit::pasteFromProject(here, { { 0, a }, { 2, b } }, there.tracks);
+            CHECK(again.size() == 2 && again[1].first == 2 && here.tracks.size() == 3);   // no further track
+            Song other;
+            other.tracks.resize(3);
+            const auto onThird = SongEdit::pasteFromProject(other, { { 0, a } }, there.tracks, 2);   // the highlighted track
+            CHECK(onThird.size() == 1 && onThird[0].first == 2 && other.tracks.size() == 3);
+        }
+
         // Arpeggiator: pattern Up over a held chord, 1/16 steps (stepLen 250 samples at 1000 samples per beat)
         engine::Arpeggiator arp;
         Arp cfg; cfg.on = true; cfg.pattern = 0; cfg.rate = 2; cfg.octaves = 1; cfg.gate = 0.5f;

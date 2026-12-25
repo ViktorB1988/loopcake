@@ -198,6 +198,14 @@ void MainComponent::openDemoSong()
 
 // ---- Several open projects (tabs) -----------------------------------------------------------------------------
 
+int MainComponent::activeProjectKey()
+{
+    auto& p = projects[(size_t) activeProject];
+    if (p.key == 0)
+        p.key = ++lastProjectKey;
+    return p.key;
+}
+
 void MainComponent::storeActiveProject()
 {
     captureVstStates();
@@ -257,6 +265,7 @@ void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool f
         projects.emplace_back();
         activeProject = (int) projects.size() - 1;
     }
+    projects[(size_t) activeProject].key = 0;   // a reused empty tab now holds another project
     applyProject(std::move(s));
     currentFile = f;
     projectName = {};
