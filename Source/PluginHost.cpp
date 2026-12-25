@@ -1,9 +1,11 @@
 #include "PluginHost.h"
 #include "Palette.h"
+#include "PluginSafety.h"
 
 PluginHost::PluginHost() : juce::Thread("Plugin scan")
 {
     formats.addFormat(new juce::VST3PluginFormat());
+    list.setCustomScanner(PluginSafety::makeScanner());   // plugins are probed in a helper process
 
     const auto cache = dataFolder().getChildFile("plugins.xml");
     if (cache.existsAsFile())
@@ -37,18 +39,15 @@ void PluginHost::startScan(bool full)
     {
         list.clear();
         list.clearBlacklistedFiles();
-        dataFolder().getChildFile("scan-crash.txt").deleteFile();   // give plugins that crashed the scanner another chance
     }
     startThread(juce::Thread::Priority::background);
 }
 
 void PluginHost::run()
 {
-    const auto deadMans = dataFolder().getChildFile("scan-crash.txt");   // plugins that crashed the scanner are skipped next time
-
     for (auto* format : formats.getFormats())
     {
-        juce::PluginDirectoryScanner scanner(list, *format, format->getDefaultLocationsToSearch(), true, deadMans, true);
+        juce::PluginDirectoryScanner scanner(list, *format, format->getDefaultLocationsToSearch(), true, juce::File(), true);
         juce::String name;
         while (!threadShouldExit() && scanner.scanNextFile(true, name))
         {}

@@ -16,6 +16,7 @@ namespace
     std::vector<std::pair<int, int>> soloClips;
     std::vector<engine::RecEvent> recorded;
     double sr = 48000.0;
+    float arpOut[16 * 128];
 }
 
 extern "C"
@@ -84,6 +85,15 @@ extern "C"
     float host_track_peak(int track) { return core->takePeak(track); }
     float host_master_peak()         { return core->takeMasterPeak(); }
     int host_is_note_held(int note)  { return core->isNoteHeld(note) ? 1 : 0; }
+
+    // How brightly to light the held notes the arpeggiators play, `secondsAgo` (the audio output delay) before now:
+    // 16 tracks x 128 pitches, each 0..1.
+    float* host_arp_levels(double secondsAgo)
+    {
+        for (int t = 0; t < 16; ++t)
+            core->arpLevels(t, secondsAgo, arpOut + t * 128);
+        return arpOut;
+    }
 
     // Recorded notes since the last call: writes 4 doubles per event (samplePos, status, d1, d2) to `out`; returns the count.
     int host_take_recorded(double* out, int capacityEvents)

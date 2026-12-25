@@ -553,6 +553,7 @@ MainComponent::MainComponent()
         return 0.0;
     };
     stepSeq.latencySeconds = outputLatency;
+    pianoRoll.latencySeconds = outputLatency;
     timeline.latencySeconds = outputLatency;
     stepSeq.onSeek = [this](double beat) { seek(beat); };
     stepSeq.keyMask = [this] { return keyLockMask.load(); };

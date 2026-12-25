@@ -167,6 +167,44 @@ void TimelineComponent::resized()
     shownX = -1000;   // forces the position line to be drawn again
 }
 
+// How brightly a note is lit at beat `head` (0..1). With an arpeggiator it lights when the arpeggiator plays it and fades out.
+float TimelineComponent::noteLevel(int track, int clip, int pitch, double start, double length, double head) const
+{
+    const bool arp = arpAffects(song.tracks[(size_t) track], clip);
+    const double fadeBeats = arp ? engine::Core::arpFadeSeconds * song.bpm / 60.0 : 0.0;
+    if (head < start || head >= start + length + fadeBeats)
+        return 0.0f;
+    return arp ? sequencer.arpLevel(track, pitch, latencySeconds ? latencySeconds() : 0.0) : 1.0f;
+}
+
+float TimelineComponent::trackActivity(int t)
+{
+    if (!sequencer.isPlaying() || t < 0 || t >= numTracks() || song.tracks[(size_t) t].mute)
+        return 0.0f;
+    // (not playheadBeat(): asked once per pad, that would pull the smoothed position line towards the raw one)
+    const double latency = latencySeconds ? juce::jlimit(0.0, 0.3, latencySeconds()) : 0.0;
+    const double head = countdown > 0 ? liveStart : sequencer.getSmoothPositionBeats() - latency * song.bpm / 60.0;
+    float level = 0.0f;
+    const auto& clips = song.tracks[(size_t) t].clips;
+    for (int i = 0; i < (int) clips.size(); ++i)
+    {
+        const auto& clip = clips[(size_t) i];
+        if (head < clip.start || head >= clip.start + clip.length || !clipSounds(t, i))
+            continue;
+        const bool arp = arpAffects(song.tracks[(size_t) t], i);
+        forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
+        {
+            if (note.muted)
+                return;
+            if (arp)
+                level = juce::jmax(level, noteLevel(t, i, note.pitch, ns, nlen, head));
+            else if (const double window = juce::jmin(nlen, 0.5); head >= ns && head < ns + window)
+                level = juce::jmax(level, (float) (1.0 - 0.6 * (head - ns) / window));   // strongest at the start of the note
+        });
+    }
+    return level;
+}
+
 double TimelineComponent::playheadBeat()
 {
     if (countdown > 0)
@@ -295,7 +333,7 @@ bool TimelineComponent::needsFullRepaint()
             return true;   // a held key grows a note
 
     // Playing: a lane only changes when one of its notes starts or ends sounding; then only that lane is redrawn.
-    const double head = sequencer.getPositionBeats();
+    const double head = playheadBeat();   // what is heard now
     for (int t = 0; t < numTracks() && t < maxTracks; ++t)
     {
         juce::uint64 sig = 1469598103934665603ull;
@@ -310,10 +348,10 @@ bool TimelineComponent::needsFullRepaint()
                 if (!clipSounds(t, ci))
                     continue;
                 int idx = 0;
-                forEachClipNote(clip, [&](double ns, double nlen, const Note&)
+                forEachClipNote(clip, [&](double ns, double nlen, const Note& n)
                 {
-                    if (head >= ns && head < ns + nlen)
-                        sig = (sig ^ (juce::uint64) (ci * 7919 + idx)) * 1099511628211ull;
+                    if (const float level = noteLevel(t, ci, n.pitch, ns, nlen, head); level > 0.0f)
+                        sig = (sig ^ (juce::uint64) ((ci * 7919 + idx) * 16 + (int) (level * 8.0f))) * 1099511628211ull;
                     ++idx;
                 });
             }
@@ -465,6 +503,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
 
         const double head = countdown > 0 ? liveStart : sequencer.getPositionBeats();   // the count-in does not move the playhead
         const bool playing = sequencer.isPlaying();
+        const double heard = playheadBeat();   // notes light up when they are heard, not when the engine renders them
 
         // One pitch scale for everything in the lanes (clips, the take being recorded, held keys),
         // so a held key and its growing note always sit on the same line.
@@ -622,9 +661,9 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 if (!isCollapsed(t))
                 forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
                 {
-                    const bool sounding = playing && clipPlays && !song.tracks[(size_t) t].mute && head >= ns && head < ns + nlen;
+                    const float level = playing && clipPlays && !song.tracks[(size_t) t].mute ? noteLevel(t, i, note.pitch, ns, nlen, heard) : 0.0f;
                     const float ny = noteY(note.pitch, t, lane);
-                    const float thick = ((sounding ? 4.0f : 3.0f) + 3.0f * note.velocity);   // louder = chunkier sprinkle
+                    const float thick = 3.0f + level + 3.0f * note.velocity;   // louder = chunkier sprinkle
                     const float w = juce::jmax(3.0f, wpx(ns, nlen));
                     {
                         // Release tail: the sound keeps fading after the note ends (the track's envelope), drawn as a faint fading bar.
@@ -639,10 +678,9 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                         }
                     }
                     const float nx = beatToX(ns), nyTop = ny - thick * 0.5f + 2.0f, rad = juce::jmin(thick, w) * 0.5f;
-                    if (sounding)   // a note that plays right now: just a little lighter, no glow
-                        g.setColour(Palette::pitchColour(note.pitch).interpolatedWith(Palette::soundingNote, 0.3f));
-                    else
-                        g.setColour(Palette::pitchColour(note.pitch).withAlpha(style.notes));
+                    // A note that plays right now is just a little lighter, no glow.
+                    g.setColour(Palette::pitchColour(note.pitch).withAlpha(style.notes)
+                                    .interpolatedWith(Palette::pitchColour(note.pitch).interpolatedWith(Palette::soundingNote, 0.55f), level));
                     g.fillRoundedRectangle(nx, nyTop, w, thick, rad);
                 });
             }
@@ -1789,7 +1827,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                         onLaneSetting(t, (result - 600) / 10, (result - 600) % 10);
                     return;
                 }
-                if (result >= 300 && result < 310)
+                if (result >= 300 && result < 301 + Palette::numSwatches)
                 {
                     if (onSetTrackColour)
                         onSetTrackColour(t, result == 300 ? -1 : result - 301);

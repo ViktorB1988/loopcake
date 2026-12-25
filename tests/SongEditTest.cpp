@@ -87,6 +87,12 @@ int main()
         CHECK(parse(0xb0, play, 127).kind == Kind::button && parse(0xb6, 29, dawLayout).kind == Kind::padLayout);
         CHECK(parse(0xbe, 21, 127).kind == Kind::none && parse(0x90, 60, 100).kind == Kind::none);
         CHECK(paletteColour(0xff6060) == 5 && paletteColour(0x60c0ff) == 41);
+        // step pads: playhead white, pulsing red while recording, beats in the tint, a glow on every fourth step
+        CHECK(stepLight(3, 16, true, false, true, 9).colour == white && ! stepLight(3, 16, true, false, true, 9).pulse);
+        CHECK(stepLight(3, 16, true, true, false, 9).colour == red && stepLight(3, 16, true, true, false, 9).pulse);
+        CHECK(stepLight(4, 16, false, true, true, 9).colour == 9 && stepLight(4, 16, false, false, false, 9).colour == faint);
+        CHECK(stepLight(5, 16, false, false, false, 9).colour == off && stepLight(16, 16, false, false, false, 9).colour == off);
+        CHECK(stepLight(5, 16, false, false, true, 9).colour == 11 && stepLight(8, 16, false, false, true, 9).colour == 9);
         // Synth beats at middle C are drum pad 8 once the track plays drums.
         std::vector<Note> beats(1);
         beats[0].pitch = 60;
@@ -304,6 +310,23 @@ int main()
         in.clear(); in.push_back(engine::MidiEvent::noteOn(1, 50, 90, 10));
         arp.process(in, out, 100, off, 1000.0, 250.0, false);           // switched off: lets go, passes notes through
         CHECK(!arp.wasOn && !out.empty() && out.back().isNoteOn() && out.back().note() == 50);
+
+        // ... and the log tells the screen when it played which held note, also an octave up.
+        engine::Arpeggiator logArp;
+        engine::ArpLog log;
+        Arp two = cfg; two.octaves = 2;
+        in.clear();
+        in.push_back(engine::MidiEvent::noteOn(1, 60, 100, 100));       // between two steps: heard from the next one
+        logArp.process(in, out, 1000, two, 0.0, 250.0, false, &log, 5000);
+        CHECK(!log.sounded(60, 5100) && log.sounded(60, 5250) && log.sounded(60, 5374));
+        CHECK(!log.sounded(60, 5375));                                  // the gate closed
+        CHECK(log.level(60, 5300, 100) == 1.0f && std::abs(log.level(60, 5400, 100) - 0.75f) < 0.01f && log.level(60, 5480, 100) == 0.0f);   // fades out
+        CHECK(log.sounded(60, 5500) && !log.sounded(72, 5500));         // the octave step still lights the held note
+        in.clear();
+        logArp.process(in, out, 100, two, 1000.0, 250.0, false, &log, 6000);
+        CHECK(log.sounded(60, 6050));
+        logArp.process(in, out, 100, off, 1100.0, 250.0, false, &log, 6100);   // switched off: the entry is closed
+        CHECK(!log.sounded(60, 6100));
 
         // Metronome
         engine::ClickTriggers ct;

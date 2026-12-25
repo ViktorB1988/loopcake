@@ -2,7 +2,8 @@
 // The song itself lives in `app.history`; during a drag the timeline shows a preview song and commits it on mouse up.
 import { uiScale, local, pointIn } from './scale.mjs';
 import * as M from '../model.mjs';
-import { C, trackColour, pitchColour, alpha } from './palette.mjs';
+import { C, trackColour, pitchColour, alpha, blend } from './palette.mjs';
+import { noteLevel } from './highlight.mjs';
 import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
 import { ContextMenus } from './context-menus.mjs';
 import { TimelineTouch } from './touch.mjs';
@@ -11,6 +12,8 @@ import { HIDDEN, SHOWN, EDIT, lineAt, points as autoPoints, hitPoint, valueAt, s
 
 const AUTO = { HIDDEN, SHOWN, EDIT };
 
+// '#rrggbb' between two colours.
+const mixHex = (a, b, k) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
 const ROUND = (ctx, x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
 
 export class Timeline {
@@ -196,12 +199,15 @@ export class Timeline {
     if (any) {
       ctx.beginPath(); ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2); ctx.clip();
       const span = Math.max(11, hi - lo + 1), room = r.h - (bar ? 21 : 8), nh = Math.max(3, Math.min(5, room / span));
+      const plays = this.app.isPlaying?.() && this.app.sounds(t, i, this.song), heard = plays ? this.app.heard() : 0;
       M.forEachClipNote(c, (abs, len, n) => {
         const x = v.beatToX(abs), w = Math.max(2, len * v.ppb - 1);
         if (x + w < v.headerW || x > v.width) return;
         const y = r.y + 4 + (bar ? 13 : 0) + (hi - n.pitch) * (room / span);
-        ctx.fillStyle = n.muted ? alpha(C.text, 0.3) : alpha(pitchColour(n.pitch), muted ? all : lit ? 0.9 : 0.75);
-        ctx.beginPath(); ctx.roundRect(x, y, w, nh, nh / 2); ctx.fill();
+        const level = plays && !n.muted ? noteLevel(this.song, t, i, n.pitch, abs, len, heard, this.app.arpLevel) : 0;
+        const base = pitchColour(n.pitch);   // (a note that plays right now is just a little lighter, no glow)
+        ctx.fillStyle = n.muted ? alpha(C.text, 0.3) : blend(base, muted ? all : lit ? 0.9 : 0.75, mixHex(base, C.soundingNote, 0.55), level);
+        ctx.beginPath(); ctx.roundRect(x, y - level / 2, w, nh + level, (nh + level) / 2); ctx.fill();
       });
     }
     ctx.restore();
@@ -271,7 +277,7 @@ export class Timeline {
   }
 
   drawPlayhead(ctx) {
-    const v = this.view, x = v.beatToX(this.app.position());
+    const v = this.view, x = v.beatToX(this.app.heard?.() ?? this.app.position());
     if (x < v.headerW - 1 || x > v.width) return;
     ctx.fillStyle = C.playhead; ctx.fillRect(Math.round(x), 0, 2, v.height);
     ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x + 1, 8); ctx.fill();

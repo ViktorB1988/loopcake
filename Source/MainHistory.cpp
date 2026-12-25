@@ -35,9 +35,33 @@ void MainComponent::clearClipSolo()
 void MainComponent::refreshAutoColours()
 {
     // Neighbouring tracks alternate between warm and cool colours so they are easy to tell apart.
-    static const int order[Palette::numSwatches] = { 0, 6, 3, 4, 2, 7, 1, 5 };   // Cherry, Periwinkle, Apricot, Orchid, Peach, Ice, Rose, Wisteria
+    static const int order[Palette::numSwatches] = { 0, 6, 3, 4, 2, 7, 1, 5,      // Cherry, Periwinkle, Apricot, Orchid, Peach, Ice, Rose, Wisteria
+                                                      8, 12, 10, 13, 11, 9, 14, 15 };   // Mint, Coral, Lime, Fuchsia, Lemon, Lagoon, Mocha, Olive
     // Every track gets a slot once (the least used one, the lowest first) and keeps it: deleting or moving tracks never recolours the others.
     if (colourPerTrack)
+    {
+        // A slot shared by two tracks (projects made when there were fewer colours) is given up while others are still free.
+        bool taken[Palette::numSwatches] = {};
+        int distinct = 0;
+        for (const auto& tr : song.tracks)
+            if (tr.autoSlot >= 0 && !taken[tr.autoSlot % Palette::numSwatches])
+            {
+                taken[tr.autoSlot % Palette::numSwatches] = true;
+                ++distinct;
+            }
+        int spare = Palette::numSwatches - distinct;
+        bool seen[Palette::numSwatches] = {};
+        for (auto& tr : song.tracks)
+            if (tr.autoSlot >= 0)
+            {
+                if (seen[tr.autoSlot % Palette::numSwatches] && spare > 0)
+                {
+                    tr.autoSlot = -1;
+                    --spare;
+                }
+                else
+                    seen[tr.autoSlot % Palette::numSwatches] = true;
+            }
         for (auto& tr : song.tracks)
             if (tr.autoSlot < 0)
             {
@@ -51,6 +75,7 @@ void MainComponent::refreshAutoColours()
                         best = k;
                 tr.autoSlot = best;
             }
+    }
     for (auto& tr : song.tracks)
         tr.autoColour = colourPerTrack && tr.autoSlot >= 0 ? order[tr.autoSlot % Palette::numSwatches] : -1;
     timeline.vividClips = colourPerTrack;

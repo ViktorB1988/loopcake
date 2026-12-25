@@ -86,6 +86,7 @@ target_sources(CustomDAW PRIVATE
     Source/MidiLearn.cpp
     Source/MidiLearn.h
     Source/PluginHost.cpp
+    Source/PluginSafety.cpp
     Source/PluginHost.h
     Source/EffectInfo.h
     Source/EffectsPanel.cpp

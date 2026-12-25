@@ -90,5 +90,18 @@ const rec = posted.filter((m) => m.type === 'recorded').flatMap((m) => Array.fro
 check(rec.length === 4 && rec[1] === 0x90 && rec[2] === 40 && rec[3] === 100, 'recorded note arrives');
 check(rec.length === 4 && Math.abs(rec[0] - (0.1 + 0.010) * SR - 10 * 128) < 4, `recorded position ${rec[0]} (the 10 blocks before + 0.110 s)`);
 
+// --- the arpeggiator reports which held notes it plays, also an octave up
+const arped = parseProject({ bpm: 120, tracks: [{ instrument: 'synth', arp: { on: true, rate: 2, octaves: 2, gate: 0.5 }, clips: [{ start: 0, length: 4, notes: [[0, 4, 60, 1]] }] }] });
+send({ type: 'set', recording: false, playing: false });
+send({ type: 'snapshot', id: 11, data: writeSnapshot(arped) });
+send({ type: 'position', beats: 0 });
+send({ type: 'set', playing: true, arpDelay: 0 });
+posted.length = 0;
+run(Math.ceil(SR / 128));
+const arps = posted.filter((m) => m.type === 'status').map((m) => m.arp);
+check(arps.some((a) => a.some(([k, level]) => k === 60 && level === 1)), 'the held note lights when the arpeggiator plays it');
+check(arps.every((a) => a.every(([k]) => k === 60)), 'only the held note, whatever octave sounds');
+check(arps.some((a) => a.length === 0), 'and it goes out between the steps');
+
 console.log(failures === 0 ? 'ALL HOST CHECKS PASSED' : failures + ' FAILURES');
 process.exit(failures === 0 ? 0 : 1);

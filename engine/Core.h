@@ -131,6 +131,11 @@ namespace engine
 
         double getPositionBeats() const;
         double getSmoothPositionBeats() const;   // advanced by the time since the last block, for an even position line
+        // How brightly to light the held note `pitch`: 1 while an arpeggiator of this track plays it, then fading out over
+        // arpFadeSeconds. `secondsAgo`: the audio output delay.
+        static constexpr double arpFadeSeconds = 0.04;
+        float arpLevel(int track, int pitch, double secondsAgo) const;
+        void arpLevels(int track, double secondsAgo, float* out) const;   // all 128 pitches at once (the web app)
         void setPositionBeats(double beats);
         double getSampleRate() const { return sampleRate; }
         void drainRecorded(std::vector<RecEvent>& dest);
@@ -165,6 +170,9 @@ namespace engine
         std::atomic<int> instrument[maxTracks] {};
         std::atomic<std::int64_t> blockPos { 0 };   // position at the start of the last audio block ...
         std::atomic<double> blockStampMs { 0.0 };   // ... and when that block was rendered
+        std::atomic<std::int64_t> blockFrames { 0 };   // stream time of the last block (never jumps, unlike the position)
+        std::int64_t frames = 0;                       // audio thread: stream time of the next block
+        ArpLog arpLog[maxTracks];
         std::atomic<std::int64_t> position { 0 };   // transport position in samples; may be negative (count-in)
         std::atomic<double> sampleRate { 44100.0 }, bpm { 120.0 };
 

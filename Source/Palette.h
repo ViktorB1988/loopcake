@@ -92,17 +92,26 @@ namespace Palette
     inline const bool themeInit = (setTheme(midnight), true);
 
     // Track colours. A track has a colour index (Track::colour); -1 means the default, which is the same for every track.
-    constexpr int numSwatches = 8;
+    constexpr int numSwatches = 16;
     inline juce::Colour swatch(int i)
     {
-        // "Berry sunset": a gradient from pink through peach to violet and blue
-        static const juce::uint32 layers[numSwatches] = { 0xfff2799f, 0xfff594b8, 0xffffb08a, 0xffffcb8a, 0xffd79cf0, 0xffb49bf5, 0xff8f9df2, 0xff8cc4f2 };
+        // "Berry sunset": a gradient from pink through peach to violet and blue, then greens, yellow and stronger tones
+        static const juce::uint32 layers[numSwatches] = { 0xfff2799f, 0xfff594b8, 0xffffb08a, 0xffffcb8a, 0xffd79cf0, 0xffb49bf5, 0xff8f9df2, 0xff8cc4f2,
+                                                          0xff8fe0a8, 0xff7fdcd8, 0xffc4e88a, 0xffffe88a, 0xffff8a80, 0xffe57ad8, 0xffd4b59a, 0xffb9c27a };
         return juce::Colour(layers[((i % numSwatches) + numSwatches) % numSwatches]);
     }
     inline const char* swatchName(int i)
     {
-        static const char* names[numSwatches] = { "Cherry", "Rose", "Peach", "Apricot", "Orchid", "Wisteria", "Periwinkle", "Ice" };
+        static const char* names[numSwatches] = { "Cherry", "Rose", "Peach", "Apricot", "Orchid", "Wisteria", "Periwinkle", "Ice",
+                                                  "Mint", "Lagoon", "Lime", "Lemon", "Coral", "Fuchsia", "Mocha", "Olive" };
         return names[((i % numSwatches) + numSwatches) % numSwatches];
+    }
+    // The same swatches as strong colours for controller LEDs, where the soft screen tones would look alike.
+    inline juce::Colour ledColour(int i)
+    {
+        static const juce::uint32 leds[numSwatches] = { 0xffff003c, 0xffff3c82, 0xffff5014, 0xffff9600, 0xffbe00ff, 0xff6e1eff, 0xff1428ff, 0xff0096ff,
+                                                        0xff00ff5a, 0xff00ffc8, 0xff8cff00, 0xffffe600, 0xffff0000, 0xffff00c8, 0xff964614, 0xff788200 };
+        return juce::Colour(leds[i < 0 ? 0 : i % numSwatches]);
     }
     inline juce::Colour trackColour(int colourIndex) { return swatch(colourIndex < 0 ? 0 : colourIndex); }
 

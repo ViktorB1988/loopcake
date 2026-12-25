@@ -2,7 +2,8 @@
 // (preview during a drag) and committed to the history on mouse up.
 import { uiScale, local, pointIn } from './scale.mjs';
 import * as M from '../model.mjs';
-import { C, trackColour, pitchColour, alpha } from './palette.mjs';
+import { C, trackColour, pitchColour, alpha, blend } from './palette.mjs';
+import { noteLevel } from './highlight.mjs';
 import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName } from './roll-geometry.mjs';
 import { RollTouch } from './touch.mjs';
 import { RollTools } from './roll-tools.mjs';
@@ -100,7 +101,13 @@ export class Roll {
     if (this.others) this.drawOthers(ctx, song, c);
     // notes (repeats of a looped clip dim)
     if (c.loop > 0) for (let r = 1; r * c.loop < c.length; ++r) for (const n of c.notes) this.drawNote(ctx, { ...n, start: n.start + r * c.loop }, col, false, true);
-    c.notes.forEach((n, k) => this.drawNote(ctx, n, col, this.sel.includes(k), false));
+    const playing = this.app.isPlaying?.(), head = (this.app.heard?.() ?? this.app.position()) - c.start;
+    c.notes.forEach((n, k) => {
+      // lit while it sounds (with an arpeggiator: when the arpeggiator plays it, then fading)
+      const [t, i] = this.group?.[n.src] ?? [this.ref.t, this.ref.i];
+      const level = playing && !n.muted && song.tracks[t]?.clips[i] ? noteLevel(song, t, i, n.pitch, n.start, n.length, head, this.app.arpLevel) : 0;
+      this.drawNote(ctx, n, col, this.sel.includes(k), false, level);
+    });
     ctx.strokeStyle = C.playhead; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
     for (const g of this.guides) { const x = Math.round(v.beatToX(g)) + .5; ctx.beginPath(); ctx.moveTo(x, RULER_H); ctx.lineTo(x, gb); ctx.stroke(); }
     ctx.setLineDash([]);
@@ -117,7 +124,7 @@ export class Roll {
     this.drawRuler(ctx, c, bb);
     this.drawVelocity(ctx, c, col);
     // playhead
-    const px = v.beatToX(this.app.position() - c.start);
+    const px = v.beatToX(head);
     if (px >= KEY_W && px <= v.width) { ctx.fillStyle = C.playhead; ctx.fillRect(Math.round(px), 0, 2, gb); }
     // horizontal scrollbar hint
     ctx.fillStyle = C.deep; ctx.fillRect(0, v.height - SB, v.width, SB);
@@ -149,12 +156,12 @@ export class Roll {
     $('rothers').textContent = ['Show others: off', 'Show other clips', 'Show clips + tracks'][this.others];
   }
 
-  drawNote(ctx, n, col, sel, ghost) {
+  drawNote(ctx, n, col, sel, ghost, level = 0) {
     const v = this.view, r = v.noteRect(n);
     if (r.x > v.width || r.x + r.w < KEY_W || r.y > v.gridBottom() || r.y + r.h < RULER_H) return;
     ROUND(ctx, r.x, r.y, r.w, r.h, 3);
     const base = pitchColour(n.pitch);
-    ctx.fillStyle = alpha(base, ghost ? 0.18 : n.muted ? 0.25 : 0.4 + 0.6 * n.velocity); ctx.fill();
+    ctx.fillStyle = blend(base, ghost ? 0.18 : n.muted ? 0.25 : 0.4 + 0.6 * n.velocity, C.playhead, level); ctx.fill();
     if (!ghost) { ctx.strokeStyle = sel ? C.text : alpha(base, 0.9); ctx.lineWidth = sel ? 2 : 1; ctx.stroke(); }
   }
 

@@ -31,6 +31,7 @@ import { setTheme, THEME_NAMES, SWATCH_NAMES, trackColour } from './palette.mjs'
 import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
 import * as files from './local-file.mjs';
+import { heardBeat, clipSounds, trackActivity, canSound } from './highlight.mjs';
 import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS } from './settings.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -54,6 +55,10 @@ function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 7
 const app = {
   get history() { return history; }, armed: 0, solo: -1,
   position: () => (ready ? engine.beats : lastBeats),
+  // The position as heard: playhead and lit notes wait for the sound to reach the speakers.
+  heard() { return playing ? heardBeat(this.position(), engine.outputLatency, history.current.bpm) : this.position(); },
+  arpLevel: (t, pitch) => engine?.arpLevel?.(t, pitch) ?? 0,
+  sounds(t, i, song = history.current) { return clipSounds(song, t, i, this.solo, this.soloLanes); },
   notice(text) { setStatus(text, true); },
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); soundPanel.close(); envPanel.close(); afterEdit(); },
   openRoll(t, i) { closeSteps(); closeMixer(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i, timeline.sel); },
@@ -218,7 +223,13 @@ const launchkey = new Launchkey({
   get position() { return app.position(); }, get playing() { return playing; }, get recording() { return !!rec || stepRec.on; },
   togglePlay: () => togglePlay(), stopAndRewind: () => { stopTransport(); app.seek(0); }, record: () => $('rec').click(),
   undo: () => { if (!rec) travel('undo'); }, toggleLoop: () => $('loop').click(), toggleMetronome: () => $('metro').click(),
-  pad: (pitch, on, velocity) => input.play(pitch, on, velocity), colour: (t) => trackColour(history.current.tracks[t]),
+  toggleArm: (t) => app.toggleArm(t), toggleMute: (t) => app.toggleMute(t),
+  addTrack: () => { const n = history.current.tracks.length; app.addTrack(); if (history.current.tracks.length > n) app.arm(n); },
+  get latency() { return engine?.outputLatency ?? 0; },
+  activity: (t) => (playing && !history.current.tracks[t]?.mute ? trackActivity(history.current, t, app.heard(), (a, i) => app.sounds(a, i), app.arpLevel) : 0),
+  canSound: (t) => canSound(history.current, t, app.solo, app.soloLanes),
+  jumpTo: (beat) => { if (!rec) { app.seek(beat); showPlayhead(); } },
+  colour: (t) => trackColour(history.current.tracks[t]),
   say: (text) => setStatus(text), now: () => performance.now(),
 });
 let launchkeyPorts = '';
@@ -234,8 +245,21 @@ input.onPorts = async (access) => {
     if (ids !== launchkeyPorts) return;   // (unplugged meanwhile)
     inp.onmidimessage = (m) => launchkey.message(...m.data);
     launchkey.connect((bytes) => out.send(bytes));
+    launchkeySysex(out.name, ids);
   } catch { launchkeyPorts = ''; setStatus('Launchkey: its ports cannot be opened. Close other music programs (also the Loopcake desktop app) and reload.', true); }
 };
+// Sysex (full-colour pads, the knobs' texts on the keyboard's screen) is a permission of its own, asked for only when a
+// Launchkey is there. Refused: everything else keeps working.
+let sysexAccess = null;
+async function launchkeySysex(name, ids) {
+  try {
+    const access = await (sysexAccess ??= navigator.requestMIDIAccess({ sysex: true }));
+    const out = [...access.outputs.values()].find((p) => p.name === name && p.state !== 'disconnected');
+    if (!out) { sysexAccess = null; return; }
+    await out.open();
+    if (ids === launchkeyPorts) launchkey.enableSysex((bytes) => out.send(bytes));
+  } catch { /* refused */ }
+}
 setInterval(() => launchkey.update(), 60);
 window.addEventListener('pagehide', () => { launchkey.disconnect(); launchkeyPorts = ''; });
 window.addEventListener('pageshow', (e) => { if (e.persisted) input.rehook?.(); });

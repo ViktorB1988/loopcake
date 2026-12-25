@@ -58,6 +58,8 @@ public:
         }
         return trackSounds(t);
     }
+    // How strongly track `t` is sounding right now (0..1): for the pads of a controller.
+    float trackActivity(int t);
     bool trackSounds(int t) const
     {
         return !anySolo() || soloed[t] || soloedLanes[t] != 0;
@@ -253,6 +255,7 @@ private:
     void paintScrollBar(juce::Graphics&);
     void tickPlayhead();
     double playheadBeat();
+    float noteLevel(int track, int clip, int pitch, double start, double length, double head) const;
     SteadyBeat steady;
 public:
     std::function<double()> latencySeconds;   // audio output delay: the position line waits for the sound

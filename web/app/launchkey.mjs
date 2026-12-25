@@ -1,17 +1,20 @@
-// Novation Launchkey MK4 (Mini 37) in DAW mode, over Web MIDI: pads as drum pads or step sequencer (lit), knobs for the
+// Novation Launchkey MK4 (Mini 37) in DAW mode, over Web MIDI: pads as track selectors or step sequencer (lit), knobs for the
 // selected track's sound, transport and track buttons. Port of engine/Launchkey.h and Source/MainLaunchkey.cpp. No DOM:
 // everything it does to the app goes through `host`, so web/test_launchkey.mjs runs it without a keyboard.
 import * as M from '../model.mjs';
 import * as S from './steps-model.mjs';
 import { defaultEnv, hasEnvelope } from './env-model.mjs';
 import { newEffect } from './sound-model.mjs';
+import { ledColour } from './palette.mjs';
 
 export const PADS = 16, KNOBS = 8, FIRST_KNOB = 21;   // pads 0..7 = top row, 8..15 = bottom row
 export const BUTTON = { shift: 63, play: 115, record: 117, padUp: 106, padDown: 107, pageRight: 104, func: 105, trackLeft: 103, trackRight: 102 };
 export const LAYOUT = { drum: 1, daw: 2 };
 export const stepPadNote = (i) => (i < 8 ? 96 + i : 112 + i - 8);   // DAW layout, channel 1
 export const drumPadNote = (i) => [40, 41, 42, 43, 48, 49, 50, 51, 36, 37, 38, 39, 44, 45, 46, 47][i];   // Drum layout, channel 10
-const WHITE = 3, OFF = 0, GREEN = 21, RED = 5;
+export const WHITE = 3, OFF = 0, FAINT = 1, RED = 5;
+const GREEN = 21;
+const SYSEX = [0xf0, 0x00, 0x20, 0x29, 0x02, 0x13];   // (needs sysex access: full-colour pads and the knobs' screen texts)
 const KNOB_NAMES = ['cutoff / tone', 'resonance / decay', 'attack', 'release', 'reverb', 'delay', 'pan', 'volume'];
 const DELAY = 1, REVERB = 2;   // EffectType
 const f = Math.fround, clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -49,6 +52,17 @@ export function paletteColour(hex) {
   return best;
 }
 
+export const dimmed = (colour) => (colour === OFF ? OFF : colour + 2);   // (the palette's darker shade of a bright colour)
+// A step pad: its palette colour and whether it pulses. The playhead's step is white, pulsing red while recording; else
+// the track's colour where there is a beat. Every fourth step (1, 5, 9, 13) marks the way: full colour with a beat and a
+// faint glow without one; beats on the steps between are dimmer.
+export function stepLight(step, count, playhead, recording, hasNote, tint) {
+  if (playhead) return recording ? { colour: RED, pulse: true } : { colour: WHITE, pulse: false };
+  if (step >= count) return { colour: OFF, pulse: false };
+  const marked = step % 4 === 0;
+  return { colour: hasNote ? (marked ? tint : dimmed(tint)) : marked ? FAINT : OFF, pulse: false };
+}
+
 // The step sequencer's sound is a drum pad (drums) or semitones above middle C. Stays if the clip has beats of it (or
 // none at all), else the lowest sound that has one, so beats on screen do not leave all pads dark.
 export function soundToShow(notes, sound, drums, clipBeats) {
@@ -62,67 +76,96 @@ export function soundToShow(notes, sound, drums, clipBeats) {
   return lowest < Infinity ? lowest : drums && (sound < 0 || sound >= S.DRUM_PADS) ? 0 : sound;
 }
 
+const scaled = (hex, k) => '#' + [1, 3, 5].map((a) => Math.round(parseInt(hex.slice(a, a + 2), 16) * k).toString(16).padStart(2, '0')).join('');
+
 export class Launchkey {
-  // host: song, armed, arm(t), locked, stepsOpen, openSteps, closeSteps, stepsClip ({ t, i } or null), unit, commit(song, key),
-  //   rowUses and usedPitch (the row last clicked or edited in the Steps view), showRow(pitch) (highlights it there),
-  //   selectClip(t, i), position, playing, recording, togglePlay, stopAndRewind, record, undo, toggleLoop, toggleMetronome,
-  //   pad(pitch, on, velocity), colour(t) ('#rrggbb'), say(text), now()
+  // host: song, armed (-1: no track highlighted), arm(t), toggleArm(t), toggleMute(t), addTrack() (and arms it), locked,
+  //   stepsOpen, openSteps, closeSteps, stepsClip ({ t, i } or null), unit, commit(song, key), rowUses and usedPitch (the
+  //   row last clicked or edited in the Steps view), showRow(pitch) (highlights it there), selectClip(t, i), position,
+  //   latency (audio output delay in seconds), activity(t) (0..1: how strongly a track sounds),
+  //   canSound(t) (not muted or soloed away, and has notes), playing, recording,
+  //   togglePlay, stopAndRewind, jumpTo(beat), record, undo, toggleLoop, toggleMetronome, colour(t) ('#rrggbb'), say(text), now()
   constructor(host) {
-    this.host = host; this.send = null;
+    this.host = host; this.send = null; this.sysex = null;
     this.shift = false; this.stepsShown = false; this.sound = 0; this.page = 0;
-    this.held = new Set(); this.turned = [];
+    this.turned = []; this.last = 0; this.layoutSent = -1e9;
     this.soundFor = ''; this.rowUses = 0;
     this.forget();
   }
-  forget() { this.padShown = Array(PADS).fill(-1); this.knobShown = Array(KNOBS).fill(-1); this.playShown = this.recordShown = -1; }
+  forget() {
+    this.padShown = Array(PADS).fill(-1); this.padRgbShown = Array(PADS).fill(-1); this.knobShown = Array(KNOBS).fill(-1);
+    this.screenShown = Array(KNOBS).fill('');   // the three lines each knob's pop-up on the keyboard's screen holds
+    this.playShown = this.recordShown = -1;
+  }
 
   connect(send) {
-    this.send = send; this.shift = false; this.forget();
+    this.send = send; this.sysex = null; this.shift = false; this.forget();
     send([0x9f, 0x0c, 0x7f]);   // DAW mode
-    send([0xb6, 0x54, 1]);      // the drum pads report to us too, and we colour them
+    send([0xb6, 0x54, 1]);      // picking the drum layout on the keyboard is reported to us
     this.stepsShown = this.host.stepsOpen; this.sendLayout(); this.update();
+  }
+  // Sysex came later (the browser asks separately, and may refuse): until then palette colours only, and no screen texts.
+  enableSysex(send) {
+    if (!this.send) return;
+    this.sysex = send;
+    // The pop-up of every knob: three lines, shown by the keyboard itself when the knob is turned.
+    for (let k = 0; k < KNOBS; ++k) send([...SYSEX, 0x04, FIRST_KNOB + k, 0x62, 0xf7]);
+    this.forget(); this.update();
   }
   disconnect(leave = true) {
     if (!this.send) return;
-    for (const i of this.held) this.host.pad(drumPadNote(i), false, 0);
-    this.held.clear();
     if (leave) try { this.send([0xb6, 0x54, 0]); this.send([0x9f, 0x0c, 0]); } catch { /* unplugged */ }
-    this.send = null;
+    this.send = this.sysex = null;
   }
-  sendLayout() { this.send([0xb6, 0x1d, this.stepsShown ? LAYOUT.daw : LAYOUT.drum]); this.forget(); }
+  // Always the DAW layout: in the drum layout the keyboard lights a pressed pad green by itself.
+  sendLayout() { this.send([0xb6, 0x1d, LAYOUT.daw]); this.layoutSent = this.host.now(); this.forget(); }
 
   message(status, d1, d2) {
     const e = parse(status, d1, d2);
     if (!e || !this.send) return;
-    if (e.kind === 'drumPad') { this.held.add(e.index); this.host.pad(drumPadNote(e.index), true, e.value); }
-    else if (e.kind === 'drumPadUp') { this.held.delete(e.index); this.host.pad(drumPadNote(e.index), false, 0); }
-    else if (e.kind === 'stepPad') this.toggleStep(e.index);
+    if (e.kind === 'stepPad') this.host.stepsOpen ? this.toggleStep(e.index) : this.selectTrack(this.firstPadTrack() + e.index);
     else if (e.kind === 'knob') {
       this.turned[e.index] = this.host.now(); this.turn(e.index, e.value / 127);
       // Not sent back to the knob being turned: pan's dead centre would pull it back again and again.
       this.knobShown[e.index] = this.knobPosition(e.index);
     }
     else if (e.kind === 'button') this.press(e.index, e.value > 0);
-    else if (e.kind === 'padLayout') {   // switched on the keyboard: the app follows
-      if (e.index === LAYOUT.daw && !this.host.stepsOpen) { this.stepsShown = true; this.host.openSteps(); this.forget(); }
-      else if (e.index === LAYOUT.drum && this.host.stepsOpen) { this.stepsShown = false; this.host.closeSteps(); this.forget(); }
+    // "Drum" picked on the keyboard switches between the step sequencer and the track pads.
+    else if (e.kind === 'padLayout' && e.index === LAYOUT.drum && this.host.now() - this.layoutSent > 500) {
+      this.host.stepsOpen ? this.host.closeSteps() : this.host.openSteps();
+      this.stepsShown = this.host.stepsOpen; this.page = 0; this.sendLayout();
     }
     this.update();
   }
 
-  track() { return this.host.song.tracks[this.host.armed]; }
+  // The track the knobs and steps work on: the highlighted one, else (none is highlighted) the one that was last.
+  index() { return this.host.armed >= 0 ? this.host.armed : Math.min(this.last, this.host.song.tracks.length - 1); }
+  // With the Steps view closed every pad stands for a track (16 at a time: the block with the selected one).
+  firstPadTrack() { return Math.floor(Math.max(0, this.index()) / PADS) * PADS; }
+  // A press on a track pad: mutes / unmutes while the song plays; else selects the track, or deselects the selected one.
+  // A dark pad adds a track.
+  selectTrack(t) {
+    const h = this.host;
+    if (t >= h.song.tracks.length) { if (!h.locked) h.addTrack(); }
+    else if (h.playing) h.toggleMute(t);
+    else if (t === h.armed) h.toggleArm(t);   // no track is highlighted any more
+    else h.arm(t);
+    this.page = 0; this.forget();
+  }
+
+  track() { return this.host.song.tracks[this.index()]; }
   stepPitch() { return S.isDrums(this.track()) ? S.DRUM_FIRST + S.drumIndex(S.DRUM_FIRST + this.sound) : clamp(60 + this.sound, 0, 127); }
   row() { return { pitch: this.stepPitch(), drum: S.isDrums(this.track()) }; }
   // The clip the step sequencer shows (null = none).
   clip() {
     const at = this.host.stepsOpen ? this.host.stepsClip : null;
-    return at && at.t === this.host.armed ? this.host.song.tracks[at.t]?.clips[at.i] ?? null : null;
+    return at && at.t === this.index() ? this.host.song.tracks[at.t]?.clips[at.i] ?? null : null;
   }
   steps() { const c = this.clip(); return c ? S.stepCount(this.host.song, c, this.host.unit) : PADS; }
 
   changeTrack(by) {
     const n = this.host.song.tracks.length;
-    if (n > 0) this.host.arm(clamp(this.host.armed + by, 0, n - 1));
+    if (n > 0) this.host.arm(clamp(this.index() + by, 0, n - 1));
     this.page = 0; this.forget();
   }
   changeSound(by) {
@@ -139,8 +182,9 @@ export class Launchkey {
     if (button === BUTTON.play) this.shift ? h.stopAndRewind() : h.togglePlay();
     else if (button === BUTTON.record) this.shift ? h.undo() : h.record();
     else if (button === BUTTON.func) this.shift ? h.toggleMetronome() : h.toggleLoop();
-    else if (button === BUTTON.padUp) h.stepsOpen && !this.shift ? this.changeSound(1) : this.changeTrack(-1);
-    else if (button === BUTTON.padDown) h.stepsOpen && !this.shift ? this.changeSound(-1) : this.changeTrack(1);
+    // Up / down jump to the very start / end; with Shift they step through the sounds (Steps view) or the tracks.
+    else if (button === BUTTON.padUp) !this.shift ? h.jumpTo(0) : h.stepsOpen ? this.changeSound(1) : this.changeTrack(-1);
+    else if (button === BUTTON.padDown) !this.shift ? h.jumpTo(this.songEnd()) : h.stepsOpen ? this.changeSound(-1) : this.changeTrack(1);
     else if (button === BUTTON.trackLeft) this.changeTrack(-1);
     else if (button === BUTTON.trackRight) this.changeTrack(1);
     else if (button === BUTTON.pageRight && h.stepsOpen) {
@@ -149,8 +193,11 @@ export class Launchkey {
     }
   }
 
+  // The end of the last clip of the song.
+  songEnd() { return Math.max(0, ...this.host.song.tracks.flatMap((t) => t.clips.map((c) => c.start + c.length))); }
+
   toggleStep(pad) {
-    const h = this.host, t = h.armed;
+    const h = this.host, t = this.index();
     if (!h.stepsOpen || h.locked || !this.track()) return;
     const song = structuredClone(h.song), clips = song.tracks[t].clips, step = this.page * PADS + pad;
     let i = this.clip() ? h.stepsClip.i : -1, made = false;
@@ -168,7 +215,7 @@ export class Launchkey {
 
   // Knobs: cutoff, resonance, attack, release, reverb, delay, pan, volume of the selected track.
   turn(knob, v) {
-    const h = this.host, t = h.armed, tr = this.track();
+    const h = this.host, t = this.index(), tr = this.track();
     if (!tr || h.locked) return;
     if ((knob === 2 || knob === 3) && !hasEnvelope(tr.instrument)) return h.say('Launchkey: this instrument has no attack or release');
     const type = knob === 4 ? REVERB : DELAY;
@@ -202,15 +249,36 @@ export class Launchkey {
     return clamp(Math.round(v * 127), 0, 127);
   }
 
+  // What a knob changes and where it stands now.
+  knobValueText(knob) {
+    const tr = this.track();
+    if ((knob === 2 || knob === 3) && !hasEnvelope(tr.instrument)) return 'not available';
+    if (knob === 6) { const pan = Math.round(tr.pan * 100); return pan === 0 ? 'centre' : (pan < 0 ? 'left ' : 'right ') + Math.abs(pan) + ' %'; }
+    return Math.round(this.knobPosition(knob) * 100 / 127) + ' %';
+  }
+  // The knobs' pop-ups: track name, parameter, value (the screen knows plain ASCII only, 16 characters a line).
+  updateScreen() {
+    const tr = this.track();
+    if (!this.sysex || !tr) return;
+    KNOB_NAMES.forEach((name, k) => {
+      const lines = [tr.name, name[0].toUpperCase() + name.slice(1), this.knobValueText(k)], all = lines.join('\n');
+      if (all === this.screenShown[k]) return;
+      this.screenShown[k] = all;
+      lines.forEach((text, line) => this.sysex([...SYSEX, 0x06, FIRST_KNOB + k, line,
+        ...Array.from(text).slice(0, 16).map((c) => { const n = c.codePointAt(0); return n >= 32 && n <= 126 ? n : 63; }), 0xf7]));
+    });
+  }
+
   // Called on a timer and after every message: follow the view, and send whatever changed (pad colours, knobs, buttons).
   update() {
     const h = this.host, send = this.send;
     if (!send) return;
+    if (h.armed >= 0) this.last = h.armed;
     if (this.stepsShown !== h.stepsOpen) { this.stepsShown = h.stepsOpen; this.page = 0; this.sendLayout(); }   // switched in the app
 
-    const tint = this.track() ? paletteColour(h.colour(h.armed)) : OFF, clip = this.clip(), count = this.steps();
+    const t = this.index(), tint = this.track() ? paletteColour(h.colour(t)) : OFF, clip = this.clip(), count = this.steps();
     // Another track, instrument or clip: if the pads' sound has no beat there, move to one that has.
-    const key = clip ? `${h.armed}:${h.stepsClip.i}:${this.track().instrument}` : this.soundFor;
+    const key = clip ? `${t}:${h.stepsClip.i}:${this.track().instrument}` : this.soundFor;
     if (key !== this.soundFor) {
       this.soundFor = key;
       this.sound = soundToShow(clip.notes, this.sound, S.isDrums(this.track()), S.contentBeats(h.song, clip));
@@ -222,24 +290,52 @@ export class Launchkey {
     }
     if (this.stepsShown && this.track()) h.showRow(this.stepPitch());
     this.page = clamp(this.page, 0, Math.floor((count - 1) / PADS));
+    // The playhead's step: while playing, and while recording (step recording stands still on the next step).
+    const rolling = h.playing, armed = h.recording;
+    // Like the position line, the pads wait for the sound to reach the speakers.
+    const delay = rolling ? clamp(h.latency || 0, 0, 0.3) : 0, now = h.position - delay * h.song.bpm / 60;
     let playStep = -1;
-    if (clip && h.playing) {
-      const pos = h.position - clip.start;
-      if (pos >= 0 && pos < clip.length) playStep = Math.floor((pos % S.contentBeats(h.song, clip)) / h.unit);
-    }
+    if (clip && (rolling || armed)) {
+      const pos = now - clip.start;
+      if (pos >= -1e-9 && pos < clip.length) playStep = Math.floor((Math.max(pos, 0) % S.contentBeats(h.song, clip)) / h.unit + 1e-6);
+    } else if (!clip && armed && now >= 0) playStep = Math.floor((now % M.barBeats(h.song)) / h.unit + 1e-6);   // no clip yet: the position in the bar
+    // A slow, even swell from 0 to 1 and back every two seconds, whatever the tempo (in steps, to send less).
+    const breath = Math.round((0.5 - 0.5 * Math.cos(2 * Math.PI * h.now() / 2000)) * 8) / 8;
+
     for (let i = 0; i < PADS; ++i) {
-      const step = this.page * PADS + i;
-      const colour = !this.stepsShown ? (this.held.has(i) ? WHITE : tint)
-        : step === playStep ? WHITE : clip && step < count && S.findNote(clip, this.row(), step, h.unit) >= 0 ? tint : OFF;
-      if (colour === this.padShown[i]) continue;
-      this.padShown[i] = colour;
-      send(this.stepsShown ? [0x90, stepPadNote(i), colour] : [0x99, drumPadNote(i), colour]);
+      let light = { colour: OFF, pulse: false }, full = null;   // full: the exact colour of a track pad
+      const step = this.page * PADS + i, k = this.firstPadTrack() + i, tr = h.song.tracks[k];
+      if (this.stepsShown) light = stepLight(step, count, step === playStep, armed, !!clip && step < count && S.findNote(clip, this.row(), step, h.unit) >= 0, tint);
+      else if (tr) {
+        // One pad per track in its colour: the selected one bright, the others faint, muted ones grey.
+        // While playing, every track that can be heard breathes slowly and evenly, and pulses more with its notes.
+        const selected = h.armed === k, activity = Math.round(h.activity(k) * 6) / 6;
+        const own = paletteColour(h.colour(k));
+        light.colour = tr.mute ? FAINT : selected ? own : dimmed(own);
+        if (tr.mute) full = selected ? '#787878' : '#161616';
+        else {
+          let bright = selected ? 1 : 0.05;
+          if (rolling && h.canSound(k)) bright = selected ? 0.45 + 0.15 * breath + 0.4 * activity : 0.04 + 0.07 * breath + 0.22 * activity;
+          full = scaled(ledColour(Math.max(0, tr.colour)), bright);
+        }
+      }
+      const look = light.colour + (light.pulse ? 256 : 0);
+      if (look !== this.padShown[i]) {
+        this.padShown[i] = look; this.padRgbShown[i] = -1;
+        send([light.pulse ? 0x92 : 0x90, stepPadNote(i), light.colour]);   // (the channel: 1 steady, 3 pulsing)
+      }
+      // Full-colour LED (7 bits each), sent after the palette colour, which stays on a keyboard that does not take this message.
+      if (full && this.sysex && full !== this.padRgbShown[i]) {
+        this.padRgbShown[i] = full;
+        this.sysex([...SYSEX, 0x01, 0x43, stepPadNote(i), ...[1, 3, 5].map((a) => parseInt(full.slice(a, a + 2), 16) >> 1), 0xf7]);
+      }
     }
     for (let k = 0; k < KNOBS; ++k) {
       if (h.now() - (this.turned[k] ?? -1e9) < 500) continue;   // not while it is being turned
       const v = this.knobPosition(k);
       if (v >= 0 && v !== this.knobShown[k]) { this.knobShown[k] = v; send([0xbf, FIRST_KNOB + k, v]); }
     }
+    this.updateScreen();
     const playing = h.playing ? GREEN : OFF, recording = h.recording ? RED : OFF;
     if (playing !== this.playShown) send([0xb0, BUTTON.play, (this.playShown = playing)]);
     if (recording !== this.recordShown) send([0xb0, BUTTON.record, (this.recordShown = recording)]);

@@ -438,11 +438,20 @@ void MainComponent::setTrackVst(int t, const juce::PluginDescription& d)
         return;
     }
     auto& tr = song.tracks[(size_t) t];
+    const auto id = PluginHost::identifierOf(d).toStdString();
+    const bool same = tr.vstId == id;
+    // The plugin the track is playing was picked again: keep it as it is (preset and all) and just show its window.
+    if (same && tr.instrument == Instrument::vst && sequencer.getInstrumentPlugin(t) != nullptr)
+    {
+        openInstrumentPluginWindow(t);
+        return;
+    }
     tr.instrument = Instrument::vst;
-    tr.vstId = PluginHost::identifierOf(d).toStdString();
+    tr.vstId = id;
     tr.vstName = d.name.toStdString();
-    tr.vstState.clear();
-    loadedInstrId[t].clear();   // always start a fresh instance
+    if (! same)
+        tr.vstState.clear();   // back to the plugin the track had before: its settings come back
+    loadedInstrId[t].clear();   // start a new instance
     syncEngines();
     recordEdit();
     openInstrumentPluginWindow(t);

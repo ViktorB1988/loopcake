@@ -95,6 +95,21 @@ export function clampClipExtent(clips, index, start, end) {
   return [Math.max(start, prevEnd), Math.min(end, nextStart)];
 }
 
+// The engine slot a clip plays through (Song.h): slots 0..15 are the take lanes, 16..31 clips with sound of their own.
+const LANE_SLOTS = 16, MAX_SLOTS = 32;
+// Are the notes of this clip played through an arpeggiator (the clip's own switch, its lane's settings or the track's)?
+export function arpAffects(track, i) {
+  const c = track?.clips[i];
+  if (!c) return false;
+  if (c.arp) return true;
+  if (INSTRUMENTS[track.instrument] === 'vst') return !!track.arp.on;   // (lane arpeggiators don't reach a hosted plugin)
+  // (a clip beyond the last slot plays with its lane's settings)
+  const own = clipOverrides(c) && track.clips.slice(0, i).filter(clipOverrides).length < MAX_SLOTS - LANE_SLOTS;
+  const lane = track.laneSet[Math.min(c.lane, LANE_SLOTS - 1)];
+  if (own && c.over.ownArp) return !!c.over.arp.on;
+  return lane?.ownArp ? !!lane.arp.on : !!track.arp.on;
+}
+
 // Calls fn(absoluteStart, length, note) for every note the clip plays, repeats of a looped clip included.
 export function forEachClipNote(c, fn) {
   if (c.loop <= 0) {
@@ -254,8 +269,8 @@ export function parseProject(root) {
       if (seen.size === 16 && Math.min(...seen) === 0 && Math.max(...seen) === 15) tr.drumOrder = o;
     }
     tr.minLanes = clamp(toInt(tvv.lanes, 1), 1, 16);
-    tr.colour = clamp(toInt(tvv.colour, -1), -1, 7);
-    tr.autoSlot = clamp(toInt(tvv.autoSlot, -1), -1, 7);
+    tr.colour = clamp(toInt(tvv.colour, -1), -1, 15);
+    tr.autoSlot = clamp(toInt(tvv.autoSlot, -1), -1, 15);
     if (isObj(tvv.arp)) tr.arp = readArpObj(tvv.arp);
     if (isObj(tvv.env)) tr.env = readEnvObj(tvv.env);
     for (const ev of Array.isArray(tvv.envStash) ? tvv.envStash : []) {

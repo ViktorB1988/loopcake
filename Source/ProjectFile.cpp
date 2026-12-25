@@ -407,8 +407,8 @@ namespace ProjectFile
                         track.drumOrder = o;
                 }
                 track.minLanes = juce::jlimit(1, 16, (int) tv.getProperty("lanes", 1));
-                track.colour = juce::jlimit(-1, 7, (int) tv.getProperty("colour", -1));
-                track.autoSlot = juce::jlimit(-1, 7, (int) tv.getProperty("autoSlot", -1));
+                track.colour = juce::jlimit(-1, 15, (int) tv.getProperty("colour", -1));
+                track.autoSlot = juce::jlimit(-1, 15, (int) tv.getProperty("autoSlot", -1));
                 {
                     const auto av = tv.getProperty("arp", {});
                     if (av.isObject())

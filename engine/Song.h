@@ -464,6 +464,19 @@ inline bool arpClipActive(const Track& t, double a0, double a1, unsigned slotMas
     return false;
 }
 
+// Are the notes of this clip played through an arpeggiator (the clip's own switch, its lane's settings or the track's)?
+inline bool arpAffects(const Track& t, int clip)
+{
+    if (clip < 0 || clip >= (int) t.clips.size())
+        return false;
+    if (t.clips[(size_t) clip].arp)
+        return true;
+    if (t.instrument == Instrument::vst)   // (lane arpeggiators don't reach a hosted plugin)
+        return t.arp.on;
+    const auto cfg = slotCfg(t, clipSlot(t, clip));
+    return cfg.ownArp ? cfg.arp.on : t.arp.on;
+}
+
 // ---- Takes: clips of one track that overlap in time sit on separate lanes.
 inline bool clipsOverlap(const Clip& a, const Clip& b)
 {

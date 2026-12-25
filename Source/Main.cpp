@@ -1,6 +1,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "MainComponent.h"
 #include "Palette.h"
+#include "PluginSafety.h"
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -15,6 +16,13 @@ public:
 
     void initialise(const juce::String&) override
     {
+        if (PluginSafety::runScanHelper(getCommandLineParameterArray()))
+        {
+            quit();
+            return;
+        }
+        PluginSafety::installCrashGuard();
+
         {
             // the saved theme must be active before any component is created
             const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("CustomDAW/settings.xml");

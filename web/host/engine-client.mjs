@@ -4,7 +4,8 @@
 //   { type: 'snapshot', id, data: Float64Array }  (transfer)   { type: 'ready', sampleRate }
 //   { type: 'set', playing?, recording?, metronome?,           { type: 'snapshotLoaded', id, tracks }   (tracks = -1: rejected)
 //        clickStep?, countInEnd?, master?, armed?,             { type: 'status', beats, peaks[17] }     (~30 per second; peaks: tracks 0-15, master)
-//        soloTrack?, midiLatency? }                            { type: 'recorded', events }             (4 doubles per event: samplePos, status, d1, d2)
+//        soloTrack?, midiLatency?, arpDelay? }                 (status also carries arp: [[track * 128 + pitch, level], ...])
+//                                                             { type: 'recorded', events }             (4 doubles per event: samplePos, status, d1, d2)
 //   { type: 'position', beats }
 //   { type: 'solo', clips: [[track, clip], ...] }
 //   { type: 'midi', at, status, d1, d2 }   (at = audio-clock seconds)
@@ -32,13 +33,19 @@ export class EngineClient {
   onStatus = null; onRecorded = null; onError = null;
   beats = 0;
   loopPasses = 0;                                             // of the recording that was stopped last
+  #arp = new Map(); #arpDelay = 0;
 
   constructor(ctx, node) {
     this.ctx = ctx; this.node = node;
     node.port.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === 'ready') this.#onReady?.();
-      else if (m.type === 'status') { this.beats = m.beats; this.onStatus?.(m); }
+      else if (m.type === 'status') {
+        this.beats = m.beats; this.#arp = new Map(m.arp);
+        const delay = Math.min(0.3, Math.max(0, this.outputLatency || 0));
+        if (delay !== this.#arpDelay) this.#send({ type: 'set', arpDelay: (this.#arpDelay = delay) });
+        this.onStatus?.(m);
+      }
       else if (m.type === 'passes') this.loopPasses = m.passes;
       else if (m.type === 'recorded') this.onRecorded?.(m.events);
       else if (m.type === 'snapshotLoaded') { this.#pending.get(m.id)?.(m.tracks); this.#pending.delete(m.id); }
@@ -77,6 +84,9 @@ export class EngineClient {
 
   // What the player hears lags what the worklet renders by this much (seconds). Chrome reports it; elsewhere the base latency is the best guess.
   get outputLatency() { return this.ctx.outputLatency > 0 ? this.ctx.outputLatency : (this.ctx.baseLatency || 0); }
+
+  // How brightly to light the held note `pitch` of a track: 1 while its arpeggiator plays it (as heard now), then fading.
+  arpLevel(track, pitch) { return this.#arp.get(track * 128 + pitch) ?? 0; }
 
   // Live note events. `timeStamp` is the DOMHighResTimeStamp of the input event (performance.now() scale); default: now.
   // `at` is on the clock the worklet renders on, which runs ahead of `getOutputTimestamp().contextTime` (the heard clock) by the output

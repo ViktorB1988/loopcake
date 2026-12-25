@@ -99,6 +99,19 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     addAndMakeVisible(hScroll);
 }
 
+double PianoRollComponent::outputDelay() const
+{
+    return latencySeconds ? juce::jlimit(0.0, 0.3, latencySeconds()) : 0.0;
+}
+
+// The position as heard now: the engine renders ahead of the speakers by the output delay.
+double PianoRollComponent::heardBeat() const
+{
+    if (!sequencer.isPlaying())
+        return sequencer.getPositionBeats();
+    return sequencer.getSmoothPositionBeats() - outputDelay() * song.bpm / 60.0;
+}
+
 void PianoRollComponent::updateContextButton()
 {
     static const char* names[] = { "Show others: off", "Show other clips", "Show clips + tracks" };
@@ -998,8 +1011,12 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 continue;
             const auto r = noteRect(note);
             const bool sel = selection.count(i) > 0;
-            const double head = sequencer.getPositionBeats() - c->start;
-            const bool sounding = sequencer.isPlaying() && head >= note.start && head < note.start + note.length;
+            const double head = heardBeat() - c->start;
+            const bool arp = trackIndex >= 0 && trackIndex < (int) song.tracks.size() && arpAffects(song.tracks[(size_t) trackIndex], clipIndex);
+            const double fadeBeats = arp ? engine::Core::arpFadeSeconds * song.bpm / 60.0 : 0.0;
+            float level = sequencer.isPlaying() && head >= note.start && head < note.start + note.length + fadeBeats ? 1.0f : 0.0f;
+            if (arp && level > 0.0f)
+                level = sequencer.arpLevel(trackIndex, note.pitch, outputDelay());   // lit when the arpeggiator plays it, then fading
             const auto sprinkle = Palette::pitchColour(note.pitch);
             if (trackIndex >= 0 && trackIndex < (int) song.tracks.size() && clipIndex >= 0)
             {
@@ -1028,7 +1045,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             }
             else
             {
-                g.setColour(sounding ? play : sel ? sprinkle : sprinkle.withAlpha(0.55f + 0.45f * note.velocity));
+                g.setColour((sel ? sprinkle : sprinkle.withAlpha(0.55f + 0.45f * note.velocity)).interpolatedWith(play, level));
                 g.fillRoundedRectangle(r, corner);
                 g.setColour(sel ? juce::Colours::white : sprinkle.brighter(0.3f));
                 g.drawRoundedRectangle(r, corner, sel ? 2.0f : 1.0f);
@@ -1058,7 +1075,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         }
 
         // Playhead
-        const double head = sequencer.getPositionBeats() - c->start;
+        const double head = heardBeat() - c->start;
         if (xOf(head) >= (float) keyW() && xOf(head) <= (float) w)   // also over the dimmed neighbours
         {
             g.setColour(play);
@@ -1108,7 +1125,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
     // Position line continues through the ruler, with a small handle.
     {
-        const double head = sequencer.getPositionBeats() - c->start;
+        const double head = heardBeat() - c->start;
         if (head >= 0.0 && head <= c->length)
         {
             const float px = xOf(head);
@@ -1400,7 +1417,7 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
     dirty = false;
     if (e.x >= keyW() && !sequencer.isRecording())
     {
-        const bool nearLine = std::abs((float) e.x - xOf(sequencer.getPositionBeats() - c->start)) <= 5.0f;
+        const bool nearLine = std::abs((float) e.x - xOf(heardBeat() - c->start)) <= 5.0f;
         if (e.y < rulerH || (nearLine && hitNote((float) e.x, (float) e.y) < 0))
         {
             drag = Drag::playhead;

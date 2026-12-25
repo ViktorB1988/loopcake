@@ -3,7 +3,8 @@
 import { uiScale, local, pointIn, viewWidth, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './steps-model.mjs';
-import { C, pitchColour, alpha } from './palette.mjs';
+import { C, pitchColour, alpha, blend } from './palette.mjs';
+import { noteLevel } from './highlight.mjs';
 
 const LABEL_W = 92, RULER_H = 18, HOLD_MS = 350;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -63,14 +64,24 @@ export class Steps {
   headStep() {   // the column of the playhead (-1 = outside the pattern)
     if (!this.ref) return -1;
     const c = this.clip();
-    let rel = this.app.position() - this.clipStart();
+    let rel = (this.app.heard?.() ?? this.app.position()) - this.clipStart();
     if (c?.loop > 0 && rel >= 0 && rel < c.length) rel %= c.loop;
     return rel >= -1e-9 && rel < S.contentBeats(this.song(), c) - 1e-9 ? Math.floor(Math.max(0, rel) / this.unit + 1e-6) : -1;
   }
   tick() {   // the position or the transport changed: redraw only when what is shown differs
     if (!this.isOpen) return;
-    const h = this.headStep(), shown = `${h}:${this.app.isPlaying()}:${this.clipStart()}`;
+    const h = this.headStep();
+    // With an arpeggiator a note lights up when the arpeggiator plays it, which can change between two steps.
+    let lit = '';
+    if (this.app.isPlaying() && this.ref?.i >= 0 && M.arpAffects(this.track(), this.ref.i))
+      for (const [k, n] of (this.clip()?.notes ?? []).entries()) { const level = this.noteLevel(n, h); if (level > 0) lit += ` ${k}:${Math.round(level * 8)}`; }
+    const shown = `${h}:${this.app.isPlaying()}:${this.clipStart()}:${lit}`;
     if (shown !== this.shown) { this.shown = shown; this.head = h; this.redraw(); }
+  }
+  // How brightly a note is lit (0..1) with the playhead in column `head`.
+  noteLevel(n, head) {
+    if (!this.app.isPlaying() || head < 0 || !this.clip()) return 0;
+    return noteLevel(this.song(), this.ref.t, this.ref.i, n.pitch, n.start, n.length, head * this.unit, this.app.arpLevel);
   }
 
   // ---- the selected row: the last one clicked or edited; the Launchkey's pads follow it, and move it -------------------
@@ -138,13 +149,13 @@ export class Steps {
     }
     if (this.head >= 0) { ctx.fillStyle = this.recording ? alpha(C.recording, 0.35) : alpha(C.accent, this.app.isPlaying() ? 0.2 : 0.12); ctx.fillRect(this.stepX(this.head), RULER_H, this.cellW, H - RULER_H); }
 
-    const sounding = this.app.isPlaying() && this.head >= 0 ? this.head * unit : -1, end = S.contentBeats(song, c);
+    const end = S.contentBeats(song, c);
     for (const n of c?.notes ?? []) {
       if (n.start < -1e-9 || n.start >= end - 1e-9) continue;
       const r = rows.findIndex((row) => S.onRow(row, n.pitch)); if (r < 0) continue;
       const x = this.stepX(n.start / unit), y = rowY(r), w = Math.max(this.cellW - 4, (n.length / unit) * this.cellW - 4);
       const inset = 2 + (1 - n.velocity) * 3;   // quieter steps are slimmer
-      ctx.fillStyle = sounding >= n.start && sounding < n.start + n.length ? C.text : alpha(pitchColour(n.pitch), n.muted ? 0.3 : 0.35 + 0.65 * n.velocity);
+      ctx.fillStyle = blend(pitchColour(n.pitch), n.muted ? 0.3 : 0.35 + 0.65 * n.velocity, C.text, this.noteLevel(n, this.head));
       ctx.beginPath(); ctx.roundRect(x + 2, y + inset, w, this.rowH - 2 * inset, 4); ctx.fill();
       if (this.isSelected(n)) { ctx.strokeStyle = C.text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x + 1, y + 1, w + 2, this.rowH - 2, 4); ctx.stroke(); }
     }

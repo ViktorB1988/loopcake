@@ -50,6 +50,7 @@ public:
     bool takeOwnEdit() { const bool b = ownEdit; ownEdit = false; return b; }
     int getClip() const { return clipIndex; }
     int getTrack() const { return trackIndex; }
+    std::function<double()> latencySeconds;   // audio output delay (notes lit by the arpeggiator wait for the sound)
     int getSnapIndex() const { return snapIndex; }
     bool getCloseGap() const { return closeGapToggle.getToggleState(); }
     bool getAskedAboutGap() const { return askedAboutGap; }
@@ -89,6 +90,8 @@ private:
 
     static constexpr int toolH = 22, rulerH = 44, sbH = 12, velH = 56;   // velH: velocity lane at the bottom   // keyW(): slim label gutter (no keyboard drawing)
 
+    double outputDelay() const;
+    double heardBeat() const;
     Clip* clip();
     const Clip* clip() const;
     double ppb() const;

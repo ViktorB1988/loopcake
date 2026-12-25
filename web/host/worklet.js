@@ -4,6 +4,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
     super();
     const { module } = options.processorOptions;
     this.blocks = 0;
+    this.arpDelay = 0;   // audio output delay in seconds: the arpeggiator's lights wait for the sound
     this.statusEvery = Math.max(1, Math.round(sampleRate / 128 / 30));   // ~30 status messages per second
     const self = this;
     this.e = new WebAssembly.Instance(module, {
@@ -44,6 +45,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
         if ('armed' in m) e.host_set_armed(m.armed);
         if ('soloTrack' in m) e.host_set_solo_track(m.soloTrack);
         if ('midiLatency' in m) e.host_set_midi_latency(m.midiLatency);
+        if ('arpDelay' in m) this.arpDelay = m.arpDelay;
         break;
       case 'position': e.host_set_position(m.beats); break;
       case 'solo':
@@ -70,7 +72,12 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
       const peaks = new Float32Array(17);   // tracks 0-15, master
       for (let t = 0; t < 16; ++t) peaks[t] = e.host_track_peak(t);
       peaks[16] = e.host_master_peak();
-      this.port.postMessage({ type: 'status', beats: e.host_position(), peaks });
+      const arp = [];   // [track * 128 + pitch, level] of the notes an arpeggiator plays right now
+      if (e.host_arp_levels) {
+        const ptr = e.host_arp_levels(this.arpDelay), levels = new Float32Array(e.memory.buffer, ptr, 16 * 128);
+        for (let k = 0; k < levels.length; ++k) if (levels[k] > 0) arp.push([k, levels[k]]);
+      }
+      this.port.postMessage({ type: 'status', beats: e.host_position(), peaks, arp });
       const count = e.host_take_recorded(this.recPtr, 256);
       if (count > 0) this.port.postMessage({ type: 'recorded', events: new Float64Array(e.memory.buffer, this.recPtr, count * 4).slice() });
     }

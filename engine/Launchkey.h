@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include "DrumKit.h"
@@ -82,7 +83,26 @@ namespace Launchkey
         }
         return best;
     }
-    constexpr int white = 3, off = 0;
+    constexpr int white = 3, off = 0, faint = 1, red = 5;
+
+    // A step pad: its palette colour and whether it pulses. The playhead's step is white, pulsing red while recording;
+    // else the track's colour where there is a beat. Every fourth step (1, 5, 9, 13) marks the way: full colour with a
+    // beat and a faint glow without one; beats on the steps between are dimmer.
+    struct Light
+    {
+        int colour = off;
+        bool pulse = false;
+    };
+    inline int dimmed(int colour) { return colour == off ? off : colour + 2; }   // (the palette's darker shade of a bright colour)
+    inline Light stepLight(int step, int count, bool playhead, bool recording, bool hasNote, int tint)
+    {
+        if (playhead)
+            return recording ? Light { red, true } : Light { white, false };
+        if (step >= count)
+            return {};
+        const bool marked = step % 4 == 0;
+        return { hasNote ? (marked ? tint : dimmed(tint)) : (marked ? faint : off), false };
+    }
 
     // The step sequencer's sound is a drum pad (drums) or semitones above middle C. Stays if the clip has beats of it
     // (or none at all), else the lowest sound that has one, so beats on screen do not leave all pads dark.

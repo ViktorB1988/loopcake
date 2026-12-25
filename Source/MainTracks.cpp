@@ -225,6 +225,9 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
             break;
         }
 
+    if (tr.instrument == Instrument::vst)
+        captureVstStates();   // keep the plugin's preset, in case it is picked again
+
     tr.instrument = instrument;
     // Sensible starting values for the new instrument.
     switch (instrument)

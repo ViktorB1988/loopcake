@@ -209,6 +209,24 @@ double Core::getSmoothPositionBeats() const
     return ((double) p + elapsedMs * 0.001 * sampleRate.load()) / samplesPerBeat();
 }
 
+float Core::arpLevel(int track, int pitch, double secondsAgo) const
+{
+    if (track < 0 || track >= maxTracks)
+        return 0.0f;
+    const double elapsedMs = std::clamp(nowMs() - blockStampMs.load(), 0.0, 60.0);
+    const auto frame = blockFrames.load() + (std::int64_t) ((elapsedMs * 0.001 - secondsAgo) * sampleRate.load());
+    return arpLog[track].level(pitch, frame, (std::int64_t) (arpFadeSeconds * sampleRate.load()));
+}
+
+void Core::arpLevels(int track, double secondsAgo, float* out) const
+{
+    if (track < 0 || track >= maxTracks)
+        return;
+    const double elapsedMs = std::clamp(nowMs() - blockStampMs.load(), 0.0, 60.0);
+    const auto frame = blockFrames.load() + (std::int64_t) ((elapsedMs * 0.001 - secondsAgo) * sampleRate.load());
+    arpLog[track].levels(frame, (std::int64_t) (arpFadeSeconds * sampleRate.load()), out);
+}
+
 void Core::setPositionBeats(double beats)
 {
     position = (std::int64_t) std::llround(beats * samplesPerBeat());
@@ -285,14 +303,15 @@ namespace
     // Runs the notes of `ev` through the arpeggiator `ar`: all of them while `cfg.on`; otherwise only the notes of clips with ARP
     // (channel 2) while such a clip is playing (`clipArp`); the arpeggiator lets go once it is off again.
     void routeArp(std::vector<MidiEvent>& ev, Arpeggiator& ar, const Arp& cfg, bool clipArp, std::vector<MidiEvent>& tmpIn,
-                  std::vector<MidiEvent>& tmpRest, std::vector<MidiEvent>& tmpOut, int n, double clock, double samplesPerBeat, bool reset)
+                  std::vector<MidiEvent>& tmpRest, std::vector<MidiEvent>& tmpOut, int n, double clock, double samplesPerBeat, bool reset,
+                  ArpLog& log, std::int64_t frame)
     {
         if (!cfg.on && !clipArp && !ar.wasOn)
             return;
         const double stepLen = samplesPerBeat * arpStepBeats(cfg.rate);
         if (cfg.on || !clipArp)
         {
-            ar.process(ev, tmpOut, n, cfg, clock, stepLen, reset);
+            ar.process(ev, tmpOut, n, cfg, clock, stepLen, reset, &log, frame);
             ev.swap(tmpOut);
             sortByPosition(ev);
             return;
@@ -303,7 +322,7 @@ namespace
             ((e.isNoteOn() || e.isNoteOff()) && (e.status & 0x0F) == 1 ? tmpIn : tmpRest).push_back(e);
         Arp forced = cfg;
         forced.on = true;
-        ar.process(tmpIn, tmpOut, n, forced, clock, stepLen, reset);
+        ar.process(tmpIn, tmpOut, n, forced, clock, stepLen, reset, &log, frame);
         ev = tmpRest;
         ev.insert(ev.end(), tmpOut.begin(), tmpOut.end());
         sortByPosition(ev);
@@ -500,7 +519,7 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             const auto& cfg = s->tracks[(size_t) t].arp;
             const double a0 = (double) position.load() / spbArp, a1 = ((double) position.load() + n) / spbArp;
             const bool clipArp = isPlaying && arpClipActive(s->tracks[(size_t) t], a0, a1, ~laneMask[t]);   // clips with ARP are playing
-            routeArp(trackEvents[t], arp[t], cfg, clipArp, arpIn, arpRest, eventsOut, n, clock, spbArp, silence || vstOff);   // a stop also lets go of the arpeggiator's held notes
+            routeArp(trackEvents[t], arp[t], cfg, clipArp, arpIn, arpRest, eventsOut, n, clock, spbArp, silence || vstOff, arpLog[t], frames);   // a stop also lets go of the arpeggiator's held notes
         }
         if (!isPlaying)
             freeClock += n;
@@ -579,7 +598,7 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 lc.on = cfg.ownArp && cfg.arp.on;
                 const double sbA = 60.0 / s->bpm * sr, p0 = (double) position.load();
                 const bool clipArp = isPlaying && t < numTracks && arpClipActive(s->tracks[(size_t) t], p0 / sbA, (p0 + n) / sbA, 1u << l);
-                routeArp(ls->events, ls->arp, lc, clipArp, arpIn, arpRest, laneArpOut, n, isPlaying ? p0 : freeClock, sbA, silence || vstOff);
+                routeArp(ls->events, ls->arp, lc, clipArp, arpIn, arpRest, laneArpOut, n, isPlaying ? p0 : freeClock, sbA, silence || vstOff, arpLog[t], frames);
             }
             const auto& lev = ls->events;
             ls->synth.render(lv, chosen == Instrument::synth ? lev : noEvents, 0, n);
@@ -717,6 +736,9 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             }
         }
     }
+
+    blockFrames = frames;
+    frames += n;
 
     if (isPlaying)
     {

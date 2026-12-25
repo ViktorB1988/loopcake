@@ -321,6 +321,22 @@ double StepSequencer::currentStep()
     return -1.0;
 }
 
+bool StepSequencer::arpPlaysClip() const
+{
+    return trackIndex >= 0 && trackIndex < (int) song.tracks.size() && arpAffects(song.tracks[(size_t) trackIndex], clipIndex);
+}
+
+// How brightly this note is lit (0..1). `rel`: the shown step's position in the clip (not used with an arpeggiator).
+float StepSequencer::noteLevel(const Note& n, double rel) const
+{
+    if (!arpPlaysClip())
+        return rel >= 0.0 && rel >= n.start && rel < n.start + n.length ? 1.0f : 0.0f;
+    const double fadeBeats = engine::Core::arpFadeSeconds * song.bpm / 60.0;   // (the fade may outlast the note)
+    if (!sequencer.isPlaying() || arpBeat < n.start || arpBeat >= n.start + n.length + fadeBeats)
+        return 0.0f;
+    return sequencer.arpLevel(trackIndex, n.pitch, latencySeconds ? latencySeconds() : 0.0);
+}
+
 // Only the old and the new column are repainted, and only when the step changes: cheap and exactly on time.
 void StepSequencer::tick()
 {
@@ -329,9 +345,21 @@ void StepSequencer::tick()
     const double hs = currentStep();
     const int step = hs >= 0.0 ? (int) std::floor(hs + 1.0e-6) : -1;
     const bool playing = sequencer.isPlaying();
+    const auto grid = gridArea();
+    // With an arpeggiator a note lights up when the arpeggiator plays it, which can change between two steps.
+    arpBeat = hs * unit();
+    juce::uint64 lit = 0;
+    if (const auto* c = clip(); c != nullptr && playing && arpPlaysClip())
+        for (size_t i = 0; i < c->notes.size(); ++i)
+            if (const float level = noteLevel(c->notes[i], -1.0); level > 0.0f)
+                lit = lit * 31 + i * 16 + (juce::uint64) (level * 8.0f) + 1;
+    if (lit != shownArpNotes)
+    {
+        shownArpNotes = lit;
+        repaint(grid);
+    }
     if (step == shownStep && playing == shownPlaying)
         return;
-    const auto grid = gridArea();
     auto column = [&](int st) { return juce::Rectangle<int>((int) stepX(st) - 1, grid.getY(), cellW + 2, grid.getHeight()); };
     // A note longer than one column lights up as a whole while it sounds, so it is repainted completely (not only the column).
     auto repaintSoundingNotes = [&](int st)
@@ -591,9 +619,9 @@ void StepSequencer::paint(juce::Graphics& g)
                     continue;
                 const float x0 = stepX(n.start / unit());
                 const float w = juce::jmax((float) cellW - 4.0f, (float) (n.length / unit() * cellW) - 4.0f);
-                const bool sounding = rel >= 0.0 && rel >= n.start && rel < n.start + n.length;
+                const float level = noteLevel(n, rel);
                 const auto col = Palette::pitchColour(n.pitch);
-                g.setColour(sounding ? Palette::soundingNote : col.withAlpha(0.35f + 0.65f * n.velocity));
+                g.setColour(col.withAlpha(0.35f + 0.65f * n.velocity).interpolatedWith(Palette::soundingNote, level));
                 const float inset = 2.0f + (1.0f - n.velocity) * 3.0f;   // quieter steps are slimmer
                 g.fillRoundedRectangle(x0 + 2.0f, y + inset, w, (float) rowH - 2.0f * inset, 4.0f);
                 if (hasSel && n.pitch == selPitch && std::abs(n.start - selStart) < 1.0e-6)

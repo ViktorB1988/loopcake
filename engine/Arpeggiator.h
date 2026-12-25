@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ArpLog.h"
 #include "MidiEvent.h"
 #include "Rng.h"
 #include "Song.h"
@@ -18,7 +19,8 @@ namespace engine
 
         // `in` holds the events of this block (sorted by position); `out` receives the result (sorted, stable).
         // clock = position of the block start in samples, stepLen = samples per arp step.
-        void process(const std::vector<MidiEvent>& in, std::vector<MidiEvent>& out, int n, const Arp& cfg, double clock, double stepLen, bool reset)
+        void process(const std::vector<MidiEvent>& in, std::vector<MidiEvent>& out, int n, const Arp& cfg, double clock, double stepLen, bool reset,
+                     ArpLog* log = nullptr, std::int64_t frame = 0)   // log: reports the notes played; frame: stream time of the block start
         {
             out.clear();
 
@@ -28,12 +30,14 @@ namespace engine
                     out.push_back(MidiEvent::noteOff(1, p, at));
                 sounding.clear();
                 gateOffAt = -1.0;
+                closeLogged(log, frame + at);
             };
 
             if (reset)
             {
                 held.clear();
                 sounding.clear();
+                closeLogged(log, frame);
                 stepIndex = 0;
                 gateOffAt = -1.0;
             }
@@ -110,12 +114,17 @@ namespace engine
                             out.push_back(MidiEvent::noteOn(1, p, held.front().second, sp));
                             sounding.push_back(p);
                         }
+                        if (log != nullptr)
+                            for (int p : pitches) logged.push_back(log->start(p, frame + sp));
                     }
                     else
                     {
-                        const int note = seq[(size_t) arpPick(cfg.pattern, stepIndex, size, rng)];
+                        const int pick = arpPick(cfg.pattern, stepIndex, size, rng);
+                        const int note = seq[(size_t) pick];
                         out.push_back(MidiEvent::noteOn(1, note, held.front().second, sp));
                         sounding.push_back(note);
+                        if (log != nullptr)   // (seq runs octave by octave over the held notes, so this is the note it came from)
+                            logged.push_back(log->start(pitches[(size_t) pick % pitches.size()], frame + sp));
                     }
                     ++stepIndex;
                     gateOffAt = k * stepLen + stepLen * cfg.gate;
@@ -128,6 +137,13 @@ namespace engine
         }
 
     private:
+        void closeLogged(ArpLog* log, std::int64_t at)
+        {
+            if (log != nullptr)
+                for (int i : logged) log->stop(i, at);
+            logged.clear();
+        }
+
         // A MidiBuffer keeps its events in time order (new events go after existing ones at the same time).
         static void sortStable(std::vector<MidiEvent>& v)
         {
@@ -137,6 +153,7 @@ namespace engine
         std::vector<std::pair<int, int>> held;   // notes held down (pitch, velocity), in the order they came
         int stepIndex = 0;
         std::vector<int> sounding;               // notes currently held on by the arp (several in chord mode)
+        std::vector<int> logged;                 // their entries in the ArpLog
         double gateOffAt = -1.0;                 // absolute sample position where the sounding note ends
         Rng rng;
     };

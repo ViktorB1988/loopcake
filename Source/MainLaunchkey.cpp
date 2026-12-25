@@ -1,4 +1,4 @@
-// Novation Launchkey MK4 in DAW mode: pads as drum pads or step sequencer (lit), knobs for the track's sound,
+// Novation Launchkey MK4 in DAW mode: pads as track selectors or step sequencer (lit), knobs for the track's sound,
 // transport and track buttons. The messages themselves are in engine/Launchkey.h.
 #include "MainComponent.h"
 #include "Palette.h"
@@ -16,6 +16,7 @@ namespace
                                                         || name.containsIgnoreCase("DAW"));
     }
     juce::MidiMessage raw(int status, int d1, int d2) { return juce::MidiMessage(status, d1, d2); }
+    const char* const knobNames[Launchkey::knobs] = { "cutoff / tone", "resonance / decay", "attack", "release", "reverb", "delay", "pan", "volume" };
 }
 
 struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
@@ -27,13 +28,15 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
 
     bool shiftDown = false;
     bool stepsShown = false;
+    juce::uint32 layoutSentMs = 0;   // when we last set up the pads (the keyboard may report that back)
     int sound = 0;        // step sequencer: which drum sound, or (other instruments) semitones above middle C
     int page = 0;         // step sequencer: which 16 steps
     int soundFor = -1;    // the track, instrument and clip that sound was last checked against
     int rowUses = 0;      // how often a row had been used in the Steps view when the pads last followed it
-    bool held[Launchkey::pads] {};
     int padShown[Launchkey::pads];
+    int padRgbShown[Launchkey::pads];
     int knobShown[Launchkey::knobs];
+    juce::String screenShown[Launchkey::knobs];   // the three lines each knob's pop-up on the keyboard's screen holds
     int playShown = -1, recordShown = -1;
 
     explicit LaunchkeyDevice(MainComponent& o) : owner(o) { forget(); }
@@ -42,9 +45,6 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     {
         if (in != nullptr)
             in->stop();
-        for (int i = 0; i < Launchkey::pads; ++i)   // unplugged with a pad down: its note would hang
-            if (held[i])
-                owner.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, Launchkey::drumPadNote(i)));
         if (out != nullptr)
         {
             out->sendMessageNow(raw(0xb6, 0x54, 0));    // drum pads back to the keyboard itself
@@ -65,7 +65,13 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         inId = input.identifier;
         in->start();
         out->sendMessageNow(raw(0x9f, 0x0c, 0x7f));   // DAW mode
-        out->sendMessageNow(raw(0xb6, 0x54, 1));      // the drum pads report to us too, and we colour them
+        out->sendMessageNow(raw(0xb6, 0x54, 1));      // picking the drum layout on the keyboard is reported to us
+        // The pop-up of every knob: three lines, shown by the keyboard itself when the knob is turned.
+        for (int k = 0; k < Launchkey::knobs; ++k)
+        {
+            const juce::uint8 config[] = { 0x00, 0x20, 0x29, 0x02, 0x13, 0x04, (juce::uint8) (Launchkey::firstKnobCc + k), 0x62 };
+            out->sendMessageNow(juce::MidiMessage::createSysExMessage(config, (int) sizeof(config)));
+        }
         stepsShown = owner.stepsOpen;
         sendLayout();
         return true;
@@ -74,17 +80,21 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     void forget()
     {
         std::fill(std::begin(padShown), std::end(padShown), -1);
+        std::fill(std::begin(padRgbShown), std::end(padRgbShown), -1);
         std::fill(std::begin(knobShown), std::end(knobShown), -1);
+        std::fill(std::begin(screenShown), std::end(screenShown), juce::String());
         playShown = recordShown = -1;
     }
 
     void sendLayout()
     {
-        out->sendMessageNow(raw(0xb6, 0x1d, stepsShown ? Launchkey::dawLayout : Launchkey::drumLayout));
+        // Always the DAW layout: in the drum layout the keyboard lights a pressed pad green by itself.
+        out->sendMessageNow(raw(0xb6, 0x1d, Launchkey::dawLayout));
+        layoutSentMs = juce::Time::getMillisecondCounter();
         forget();
     }
 
-    // MIDI thread. Drum pads play at once; everything else is handled on the message thread.
+    // MIDI thread. Everything is handled on the message thread.
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m) override
     {
         if (m.getRawDataSize() != 3)
@@ -93,10 +103,6 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         const auto e = Launchkey::parse(d[0], d[1], d[2]);
         if (e.kind == Launchkey::Kind::none)
             return;
-        if (e.kind == Launchkey::Kind::drumPad)
-            owner.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOn(1, Launchkey::drumPadNote(e.index), (juce::uint8) e.value));
-        else if (e.kind == Launchkey::Kind::drumPadUp)
-            owner.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, Launchkey::drumPadNote(e.index)));
         juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(&owner), e]
         {
             if (safe != nullptr && safe->launchkey != nullptr)
@@ -106,22 +112,32 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
 
     void handle(const Launchkey::Event& e)
     {
-        // While a song is exported the export drives the engine: only let go of what is held.
-        if (owner.exporting && e.kind != Launchkey::Kind::drumPadUp && !(e.kind == Launchkey::Kind::button && e.index == Launchkey::shift))
+        // While a song is exported the export drives the engine: only Shift is still followed.
+        if (owner.exporting && !(e.kind == Launchkey::Kind::button && e.index == Launchkey::shift))
             return;
         switch (e.kind)
         {
-            case Launchkey::Kind::drumPad:   held[e.index] = true;  break;
-            case Launchkey::Kind::drumPadUp: held[e.index] = false; break;
-            case Launchkey::Kind::stepPad:   toggleStep(e.index);   break;
+            case Launchkey::Kind::drumPad:
+            case Launchkey::Kind::drumPadUp: break;
+            case Launchkey::Kind::stepPad:
+                if (owner.stepsOpen) toggleStep(e.index);
+                else                 selectTrack(firstPadTrack() + e.index);
+                break;
             case Launchkey::Kind::knob:      turn(e.index, (float) e.value / 127.0f);
                 // Not sent back to the knob being turned: pan's dead centre would pull it back again and again.
                 knobShown[e.index] = knobPosition(e.index);
                 break;
             case Launchkey::Kind::button:    press(e.index, e.value > 0); break;
-            case Launchkey::Kind::padLayout:   // switched on the keyboard: the app follows
-                if (e.index == Launchkey::dawLayout && !owner.stepsOpen)       { stepsShown = true;  owner.openSteps();  forget(); }
-                else if (e.index == Launchkey::drumLayout && owner.stepsOpen)  { stepsShown = false; owner.closeSteps(); forget(); }
+            case Launchkey::Kind::padLayout:
+                // "Drum" picked on the keyboard switches between the step sequencer and the track pads.
+                if (e.index == Launchkey::drumLayout && juce::Time::getMillisecondCounter() - layoutSentMs > 500)
+                {
+                    if (owner.stepsOpen) owner.closeSteps();
+                    else                 owner.openSteps();
+                    stepsShown = owner.stepsOpen;
+                    page = 0;
+                    sendLayout();
+                }
                 break;
             case Launchkey::Kind::none: break;
         }
@@ -142,6 +158,47 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     }
     int stepPitch() const { return isDrumTrack() ? drumFirstNote + (((sound % drumPads) + drumPads) % drumPads) : juce::jlimit(0, 127, 60 + sound); }
 
+    // With the Steps view closed every pad stands for a track (16 at a time: the block with the selected one).
+    int firstPadTrack() const { return juce::jmax(0, owner.armedTrack) / Launchkey::pads * Launchkey::pads; }
+
+    // A press on a track pad: mutes / unmutes while the song plays; else selects the track, or deselects the selected one.
+    // A dark pad adds a track.
+    void selectTrack(int t)
+    {
+        if (t < 0)
+            return;
+        if (t >= (int) owner.song.tracks.size())
+        {
+            const auto before = owner.song.tracks.size();
+            owner.addTrack();
+            if (owner.song.tracks.size() > before)
+            {
+                owner.trackActive = true;
+                owner.syncEngines();
+            }
+        }
+        else if (owner.sequencer.isPlaying())
+        {
+            if (owner.timeline.onSetMute)
+                owner.timeline.onSetMute(t, !owner.song.tracks[(size_t) t].mute);
+        }
+        else if (owner.trackActive && t == owner.armedTrack)
+        {
+            if (owner.timeline.onToggleTrack)
+                owner.timeline.onToggleTrack(t);   // no track is highlighted any more
+        }
+        else if (t != owner.armedTrack)
+            owner.setArmedTrack(t);
+        else
+        {
+            owner.trackActive = true;
+            owner.syncEngines();
+        }
+        owner.timeline.repaint();
+        page = 0;
+        forget();
+    }
+
     void changeTrack(int by)
     {
         const int n = (int) owner.song.tracks.size();
@@ -156,6 +213,21 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         sound = isDrumTrack() ? (sound + by + drumPads) % drumPads : juce::jlimit(-48, 48, sound + by);
         const int pitch = stepPitch();
         say("steps of " + (isDrumTrack() ? juce::String(drumName(drumIndex(pitch))) : juce::MidiMessage::getMidiNoteName(pitch, true, true, 4)));
+    }
+
+    // The end of the last clip of the song.
+    double songEnd() const
+    {
+        double end = 0.0;
+        for (const auto& tr : owner.song.tracks)
+            for (const auto& c : tr.clips)
+                end = juce::jmax(end, c.start + c.length);
+        return end;
+    }
+    void jumpTo(double beat)
+    {
+        owner.seek(beat);   // (not while recording)
+        owner.timeline.scrollToPlayhead();
     }
 
     void press(int button, bool down)
@@ -179,8 +251,17 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
                 if (shiftDown) owner.sequencer.setMetronome(!owner.sequencer.isMetronomeOn());
                 else owner.toggleLoop();
                 break;
-            case padUp:      if (owner.stepsOpen && !shiftDown) changeSound(1);  else changeTrack(-1); break;
-            case padDown:    if (owner.stepsOpen && !shiftDown) changeSound(-1); else changeTrack(1);  break;
+            // Up / down jump to the very start / end; with Shift they step through the sounds (Steps view) or the tracks.
+            case padUp:
+                if (!shiftDown) jumpTo(0.0);
+                else if (owner.stepsOpen) changeSound(1);
+                else changeTrack(-1);
+                break;
+            case padDown:
+                if (!shiftDown) jumpTo(songEnd());
+                else if (owner.stepsOpen) changeSound(-1);
+                else changeTrack(1);
+                break;
             case trackLeft:  changeTrack(-1); break;
             case trackRight: changeTrack(1);  break;
             case pageRight:
@@ -278,7 +359,6 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         if (t < 0 || t >= (int) owner.song.tracks.size())
             return;
         auto& tr = owner.song.tracks[(size_t) t];
-        static const char* names[] = { "cutoff / tone", "resonance / decay", "attack", "release", "reverb", "delay", "pan", "volume" };
         switch (knob)
         {
             case 0: owner.applyContinuous(MidiLearn::cutoff, v);    break;
@@ -319,7 +399,7 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
                 break;
             }
         }
-        say(juce::String(names[knob]) + "  " + juce::String(juce::roundToInt(v * 100.0f)) + " %");
+        say(juce::String(knobNames[knob]) + "  " + juce::String(juce::roundToInt(v * 100.0f)) + " %");
     }
 
     // Makes a turned knob heard, as one undo step per turn (the notes that sound carry on).
@@ -359,6 +439,74 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         return juce::jlimit(0, 127, juce::roundToInt(v * 127.0f));
     }
 
+    // The pad palette's colour closest to a track's.
+    int trackTint(int t) const
+    {
+        return Launchkey::paletteColour(Palette::trackColour(effectiveColour(owner.song.tracks[(size_t) t])).getARGB() & 0xffffff);
+    }
+
+    // Full-colour LED (0..127 each): more steps of brightness than the palette has. Sent after the palette colour, which
+    // stays on a keyboard that does not take this message.
+    void sendPadRgb(int padId, juce::Colour c)
+    {
+        const juce::uint8 data[] = { 0x00, 0x20, 0x29, 0x02, 0x13, 0x01, 0x43, (juce::uint8) padId,
+                                     (juce::uint8) (c.getRed() / 2), (juce::uint8) (c.getGreen() / 2), (juce::uint8) (c.getBlue() / 2) };
+        out->sendMessageNow(juce::MidiMessage::createSysExMessage(data, (int) sizeof(data)));
+    }
+
+    // One line of a knob's pop-up (the screen knows plain ASCII only).
+    void sendScreenText(int knob, int line, const juce::String& text)
+    {
+        std::vector<juce::uint8> data { 0x00, 0x20, 0x29, 0x02, 0x13, 0x06, (juce::uint8) (Launchkey::firstKnobCc + knob), (juce::uint8) line };
+        for (int i = 0; i < juce::jmin(16, text.length()); ++i)
+            data.push_back((juce::uint8) (text[i] >= 32 && text[i] <= 126 ? text[i] : '?'));
+        out->sendMessageNow(juce::MidiMessage::createSysExMessage(data.data(), (int) data.size()));
+    }
+
+    // What a knob changes and where it stands now.
+    juce::String knobValueText(int knob) const
+    {
+        const auto& tr = owner.song.tracks[(size_t) owner.armedTrack];
+        if ((knob == 2 || knob == 3) && !instrumentHasEnvelope(tr.instrument))
+            return "not available";
+        if (knob == 6)
+        {
+            const int pan = juce::roundToInt(tr.pan * 100.0f);
+            return pan == 0 ? juce::String("centre") : (pan < 0 ? "left " : "right ") + juce::String(std::abs(pan)) + " %";
+        }
+        return juce::String(juce::roundToInt((float) knobPosition(knob) * 100.0f / 127.0f)) + " %";
+    }
+
+    void updateScreen()
+    {
+        const int t = owner.armedTrack;
+        if (t < 0 || t >= (int) owner.song.tracks.size())
+            return;
+        const juce::String title(owner.song.tracks[(size_t) t].name);
+        for (int k = 0; k < Launchkey::knobs; ++k)
+        {
+            const juce::String name(knobNames[k]), value = knobValueText(k), all = title + "\n" + name + "\n" + value;
+            if (all == screenShown[k])
+                continue;
+            screenShown[k] = all;
+            sendScreenText(k, 0, title);
+            sendScreenText(k, 1, name.substring(0, 1).toUpperCase() + name.substring(1));
+            sendScreenText(k, 2, value);
+        }
+    }
+
+    // Would this track be heard when its turn comes: not muted or silenced by a solo, and with notes to play.
+    bool canSound(int t) const
+    {
+        const auto& tr = owner.song.tracks[(size_t) t];
+        if (tr.mute || !owner.timeline.trackSounds(t))
+            return false;
+        for (const auto& c : tr.clips)
+            if (!c.muted && std::any_of(c.notes.begin(), c.notes.end(), [](const Note& n) { return !n.muted; }))
+                return true;
+        return false;
+    }
+
     // Called on every timer tick: follow the view, and send whatever changed (pad colours, knob positions, buttons).
     void update()
     {
@@ -371,8 +519,7 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
 
         const int t = owner.armedTrack;
         const bool haveTrack = t >= 0 && t < (int) owner.song.tracks.size();
-        const int tint = haveTrack ? Launchkey::paletteColour(Palette::trackColour(effectiveColour(owner.song.tracks[(size_t) t])).getARGB() & 0xffffff)
-                                   : Launchkey::off;
+        const int tint = haveTrack ? trackTint(t) : Launchkey::off;
         const Clip* clip = stepClip();
         // Another track, instrument or clip: if the pads' sound has no beat there, move to one that has.
         if (clip != nullptr)
@@ -394,29 +541,66 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
             owner.stepSeq.showRow(stepPitch());   // the Steps view highlights the row the pads show
         const int count = steps();
         page = juce::jlimit(0, (count - 1) / Launchkey::pads, page);
+        // The playhead's step: while playing, and while recording (step recording stands still on the next step).
+        const bool rolling = owner.sequencer.isPlaying(), armed = owner.sequencer.isRecording() || owner.stepRecording.load();
+        // Like the position line, the pads wait for the sound to reach the speakers.
+        const double delay = rolling && owner.timeline.latencySeconds ? juce::jlimit(0.0, 0.3, owner.timeline.latencySeconds()) : 0.0;
+        const double now = owner.sequencer.getPositionBeats() - delay * owner.song.bpm / 60.0;
         int playStep = -1;
-        if (clip != nullptr && owner.sequencer.isPlaying())
+        if (clip != nullptr && (rolling || armed))
         {
-            double pos = owner.sequencer.getPositionBeats() - clip->start;
-            if (pos >= 0.0 && pos < clip->length)
-                playStep = (int) std::floor(std::fmod(pos, contentBeats(*clip)) / owner.stepSeq.gridBeats());
+            const double pos = now - clip->start;
+            if (pos >= -1.0e-9 && pos < clip->length)
+                playStep = (int) std::floor(std::fmod(std::max(pos, 0.0), contentBeats(*clip)) / owner.stepSeq.gridBeats() + 1.0e-6);
         }
+        else if (clip == nullptr && armed && now >= 0.0)   // no clip to write into yet: the position in the bar
+            playStep = (int) std::floor(std::fmod(now, owner.song.barBeats()) / owner.stepSeq.gridBeats() + 1.0e-6);
+
+        // A slow, even swell from 0 to 1 and back every two seconds, whatever the tempo (in steps, to send less).
+        const double phase = juce::Time::getMillisecondCounterHiRes() / 2000.0;
+        const float breath = std::round((float) (0.5 - 0.5 * std::cos(juce::MathConstants<double>::twoPi * phase)) * 8.0f) / 8.0f;
 
         for (int i = 0; i < Launchkey::pads; ++i)
         {
-            int colour;
+            Launchkey::Light light;
+            juce::Colour full;   // track pads: the exact colour
             if (stepsShown)
             {
                 const int step = page * Launchkey::pads + i;
-                colour = step == playStep ? Launchkey::white
-                         : clip != nullptr && step < count && noteAt(*clip, step) >= 0 ? tint : Launchkey::off;
+                light = Launchkey::stepLight(step, count, step == playStep, armed,
+                                             clip != nullptr && step < count && noteAt(*clip, step) >= 0, tint);
             }
-            else
-                colour = held[i] ? Launchkey::white : tint;
-            if (colour != padShown[i])
+            else if (const int k = firstPadTrack() + i; k < (int) owner.song.tracks.size())
             {
-                padShown[i] = colour;
-                out->sendMessageNow(stepsShown ? raw(0x90, Launchkey::stepPadNote(i), colour) : raw(0x99, Launchkey::drumPadNote(i), colour));
+                // One pad per track in its colour: the selected one bright, the others faint, muted ones grey.
+                // While playing, every track that can be heard breathes slowly and evenly, and pulses more with its notes.
+                const bool selected = owner.trackActive && k == t, muted = owner.song.tracks[(size_t) k].mute;
+                const float activity = std::round(owner.timeline.trackActivity(k) * 6.0f) / 6.0f;
+                const int swatch = juce::jmax(0, effectiveColour(owner.song.tracks[(size_t) k]));
+                light.colour = muted ? Launchkey::faint : selected ? trackTint(k) : Launchkey::dimmed(trackTint(k));
+                if (muted)
+                    full = juce::Colour(selected ? 0xff787878 : 0xff161616);
+                else
+                {
+                    float brightness = selected ? 1.0f : 0.05f;
+                    if (rolling && canSound(k))
+                        brightness = selected ? 0.45f + 0.15f * breath + 0.4f * activity
+                                              : 0.04f + 0.07f * breath + 0.22f * activity;
+                    full = Palette::ledColour(swatch).withMultipliedBrightness(brightness);
+                }
+            }
+            const int look = light.colour + (light.pulse ? 256 : 0);
+            if (look != padShown[i])
+            {
+                padShown[i] = look;
+                padRgbShown[i] = -1;
+                // (the channel says how a step pad shows its colour: 1 steady, 3 pulsing)
+                out->sendMessageNow(raw(light.pulse ? 0x92 : 0x90, Launchkey::stepPadNote(i), light.colour));
+            }
+            if (const int rgb = full.isOpaque() ? (int) (full.getARGB() & 0xffffff) : -1; rgb >= 0 && rgb != padRgbShown[i])
+            {
+                padRgbShown[i] = rgb;
+                sendPadRgb(Launchkey::stepPadNote(i), full);
             }
         }
 
@@ -426,6 +610,8 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
                 knobShown[k] = v;
                 out->sendMessageNow(raw(0xbf, Launchkey::firstKnobCc + k, v));
             }
+
+        updateScreen();
 
         const int playing = owner.sequencer.isPlaying() ? 21 : 0, recording = owner.sequencer.isRecording() || owner.stepRecording.load() ? 5 : 0;
         if (playing != playShown)     out->sendMessageNow(raw(0xb0, Launchkey::play, playShown = playing));

@@ -19,23 +19,54 @@ const host = {
   song, armed: 0, locked: false, stepsOpen: false, stepsClip: null, unit: 0.25, position: 0, playing: false, recording: false,
   arm(t) { this.armed = t; }, openSteps() { this.stepsOpen = true; }, closeSteps() { this.stepsOpen = false; },
   commit(s) { this.song = s; }, selectClip(t, i) { this.stepsClip = { t, i }; },
+  toggleArm(t) { this.armed = this.armed === t ? -1 : t; }, toggleMute(t) { this.song = M.changeTrack(this.song, t, (x) => { x.mute = !x.mute; }).song; },
+  addTrack() { this.song = M.addTrack(this.song).song; this.armed = this.song.tracks.length - 1; },
+  latency: 0, level: 0, activity() { return this.level; }, canSound(t) { return !this.song.tracks[t].mute && this.audible; }, audible: false, jumpTo: (b) => log.push('jump ' + b),
   togglePlay: () => log.push('play'), stopAndRewind: () => log.push('stop'), record: () => log.push('record'), undo: () => log.push('undo'),
-  toggleLoop: () => log.push('loop'), toggleMetronome: () => log.push('metro'), pad: (p, on) => log.push(`pad ${p} ${on}`),
+  toggleLoop: () => log.push('loop'), toggleMetronome: () => log.push('metro'),
   colour: () => '#f2799f', say() {}, now: () => time,
   rowUses: 0, usedPitch: -1, showRow(p) { this.usedPitch = p; },
 };
 const k = new L.Launchkey(host);
 k.connect((bytes) => sent.push(bytes.join(' ')));
-assert.ok(sent.includes('159 12 127') && sent.includes('182 29 1') && sent.some((m) => m.startsWith('153 36 ')));
+// always the DAW layout, one pad per track (selected bright), the others dark; no sysex before it is allowed
+assert.ok(sent.includes('159 12 127') && sent.includes('182 29 2') && !sent.some((m) => m.startsWith('240 ')));
+const tint = L.paletteColour('#f2799f');
+assert.ok(sent.includes(`144 96 ${tint}`) && sent.includes('144 97 0'));
+const rgb = [], text = () => rgb.filter((m) => m[6] === 6);
+k.enableSysex((bytes) => rgb.push(bytes));
+assert.ok(rgb.filter((m) => m[6] === 4).length === 8);
+assert.deepEqual(rgb.find((m) => m[6] === 1), [240, 0, 32, 41, 2, 19, 1, 67, 96, 127, 0, 30, 247]);
+assert.equal(text().length, 24);
+assert.equal(String.fromCharCode(...text()[2].slice(9, -1)), `${Math.round(k.knobPosition(0) * 100 / 127)} %`);
 
-// drum pads play, buttons and their shifted meanings
+// drum pads are silent now; buttons and their shifted meanings; up / down jump to start / end
 k.message(0x99, 36, 90); k.message(0x89, 36, 0);
 k.message(0xb0, 115, 127); k.message(0xb0, 63, 127); k.message(0xb0, 115, 127); k.message(0xb0, 117, 127); k.message(0xb0, 63, 0); k.message(0xb0, 105, 127);
-assert.deepEqual(log, ['pad 36 true', 'pad 36 false', 'play', 'stop', 'undo', 'loop']);
+k.message(0xb0, 106, 127); k.message(0xb0, 107, 127);
+assert.deepEqual(log, ['play', 'stop', 'undo', 'loop', 'jump 0', 'jump 0']);
 
-// the keyboard switches to its DAW layout: the steps open; a pad makes a clip with the note, again removes it
-k.message(0xb6, 29, 2);
-assert.ok(host.stepsOpen);
+// track pads: press selects, again deselects, dark pad adds, during playback mutes
+k.message(0x90, 96, 100); assert.equal(host.armed, -1);
+k.message(0xb0, 63, 127); k.message(0xb0, 63, 0);
+k.message(0x90, 96, 100); assert.equal(host.armed, 0);
+k.message(0x90, 97, 100); assert.ok(host.song.tracks.length === 2 && host.armed === 1);
+host.playing = true; k.message(0x90, 96, 100); assert.ok(host.song.tracks[0].mute && host.armed === 1);
+assert.ok(sent.includes('144 96 1'));
+k.message(0x90, 96, 100); assert.ok(!host.song.tracks[0].mute);
+rgb.length = 0; host.level = 1; host.audible = true; k.update(); assert.ok(rgb.some((m) => m[6] === 1 && m[8] === 96));   // a sounding track's pad pulses
+// every audible track breathes over two seconds, whatever the position (selected: 0.45 up to 0.6); others stay steady
+host.audible = true; host.level = 0;
+const red = () => rgb.filter((m) => m[6] === 1 && m[8] === 96).at(-1)?.[9];
+host.armed = 0; rgb.length = 0; time = 1000; k.update(); assert.equal(red(), Math.round(255 * 0.6) >> 1);
+host.position = 2.75; k.update(); assert.equal(red(), Math.round(255 * 0.6) >> 1);
+time = 2000; k.update(); assert.equal(red(), Math.round(255 * 0.45) >> 1);
+host.audible = false; k.update(); assert.equal(red(), 127);
+host.playing = false; host.level = 0; host.armed = 0; host.position = 0; time = 0;
+
+// "Drum" picked on the keyboard toggles the Steps view (not right after our own layout message)
+k.message(0xb6, 29, 15); assert.ok(!host.stepsOpen);
+time = 600; k.message(0xb6, 29, 15); assert.ok(host.stepsOpen);
 sent.length = 0;
 k.message(0x90, 100, 100);
 assert.equal(host.song.tracks[0].clips.length, 1);
@@ -43,8 +74,14 @@ assert.deepEqual(host.song.tracks[0].clips[0].notes.map((n) => [n.start, n.pitch
 assert.ok(sent.some((m) => m.startsWith('144 100 ')));
 k.message(0x90, 100, 100);
 assert.equal(host.song.tracks[0].clips[0].notes.length, 0);
+assert.deepEqual(L.stepLight(3, 16, true, true, false, 9), { colour: L.RED, pulse: true });
+assert.deepEqual([L.stepLight(4, 16, false, false, false, 9).colour, L.stepLight(5, 16, false, false, true, 9).colour, L.stepLight(8, 16, false, false, true, 9).colour], [L.FAINT, 11, 9]);
+// recording: the playhead's step pulses red; while playing the pads wait for the output latency
+sent.length = 0; host.playing = host.recording = true; host.position = 1; host.latency = 0.25; k.update();
+assert.ok(sent.includes(`146 98 ${L.RED}`), sent.join(','));
+host.playing = host.recording = false; host.position = 0; host.latency = 0;
 host.closeSteps(); sent.length = 0; k.update();
-assert.ok(sent.includes('182 29 1'));
+assert.ok(sent.includes('182 29 2'));
 
 // knobs: volume, pan, reverb; no attack on drums, but on a synth
 k.message(0xbf, 28, 127); assert.equal(host.song.tracks[0].volume, 1);
@@ -55,7 +92,7 @@ host.song = M.setTrackInstrument(host.song, 0, 0).song;
 k.message(0xbf, 23, 127); assert.ok(host.song.tracks[0].env.custom && Math.abs(host.song.tracks[0].env.attack - 5.001) < 1e-3);
 
 // a turned knob is not sent back (pan's dead centre would pull it back), but a change made in the app is
-time = 1000; sent.length = 0; k.update(); assert.ok(!sent.some((m) => m.startsWith('191 27 ')));
+time = 2000; sent.length = 0; k.update(); assert.ok(!sent.some((m) => m.startsWith('191 27 ')));
 host.song = M.changeTrack(host.song, 0, (t) => { t.pan = 1; }).song;
 k.update(); assert.ok(sent.includes('191 27 127'));
 
@@ -69,7 +106,7 @@ host.song = M.setTrackInstrument(host.song, 0, M.INSTRUMENTS.indexOf('drums')).s
 host.openSteps(); k.update();
 host.usedPitch = 43; ++host.rowUses; k.update();
 assert.equal(k.sound, 7);
-k.message(0xb0, 107, 127);   // pad down: the sound below, highlighted on screen
+k.message(0xb0, 63, 127); k.message(0xb0, 107, 127); k.message(0xb0, 63, 0);   // Shift + pad down: the sound below, highlighted on screen
 assert.equal(host.usedPitch, k.stepPitch());
 
 k.disconnect();

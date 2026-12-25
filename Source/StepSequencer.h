@@ -101,6 +101,10 @@ private:
     Song& song;
     Sequencer& sequencer;
     int trackIndex = -1, clipIndex = -1;
+    double arpBeat = -1.0;              // position in the clip as heard now (see tick)
+    juce::uint64 shownArpNotes = 0;     // which notes are lit by the arpeggiator
+    bool arpPlaysClip() const;
+    float noteLevel(const Note& n, double rel) const;
     std::vector<Row> rows;
     double scrollStep = 0.0;
     float scrollY = 0.0f;
