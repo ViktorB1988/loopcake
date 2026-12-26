@@ -98,6 +98,8 @@ public:
     std::function<void(float volume)> onSetMaster;
     std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
     std::function<void(int track)> onDeleteTrack;
+    std::function<void(int track, int lane)> onCopySound, onPasteSound;   // lane -1: the whole track
+    bool canPasteSound = false;
     std::function<void(int track, int semitones)> onTransposeTrack;   // move all notes of the track (adjust key)
     std::function<void()> onAddTrack;
     std::function<void(double beat, int what)> onLoopMark;  // right-click on the ruler: 0 = the loop starts here, 1 = ends here, 2 = clear

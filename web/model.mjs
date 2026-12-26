@@ -639,7 +639,72 @@ function appendTrack(s) {
   while (s.tracks.some((o) => o.name === 'Track ' + n)) ++n;
   return s.tracks.push(newTrack('Track ' + n)) - 1;
 }
-export const addTrack = (song) => song.tracks.length >= MAX_TRACKS ? null : edit(song, (s) => done(s, appendTrack(s)));
+// `from`: the track that was active; the new one takes over its instrument (-1: the default instrument).
+export const addTrack = (song, from = -1) => song.tracks.length >= MAX_TRACKS ? null : edit(song, (s) => {
+  const t = appendTrack(s);
+  copyInstrument(s, from, t);
+  return done(s, t);
+});
+
+// ---- instrument and sound of a track, taken over by another one (SongEdit::copyInstrument, copySound, pasteSound) ----
+
+// (the web app plays no plugins, but it keeps those of a desktop project: Novation Play must not end up on two tracks)
+const isNovationPlay = (vstId) => vstId.startsWith('VST3-Play-') && vstId.endsWith('-102d974f');
+const playTrack = (s) => s.tracks.findIndex((t) => t.instrument === INSTRUMENT_VST && isNovationPlay(t.vstId));
+const INSTRUMENT_FIELDS = ['instrument', 'vstId', 'vstName', 'vstState', 'drumOrder', 'envStash'];
+const TONE_FIELDS = ['cutoff', 'resonance', 'env'];
+const take = (to, from, keys) => { for (const k of keys) to[k] = structuredClone(from[k]); };
+
+// Gives track `to` of `s` (in place) the instrument of track `from`, with its sound settings (not level, effects, arpeggiator
+// or clips). Novation Play can only be loaded once, so a second track keeps the default instrument.
+export function copyInstrument(s, from, to) {
+  if (!validTrack(s, from) || !validTrack(s, to) || from === to) return;
+  const a = s.tracks[from];
+  if (a.instrument === INSTRUMENT_VST && isNovationPlay(a.vstId)) return;
+  take(s.tracks[to], a, [...INSTRUMENT_FIELDS, ...TONE_FIELDS]);
+}
+
+// "Copy sound": everything that shapes how a track (lane -1) or one of its lanes sounds. Result (or null):
+// { track (only the sound fields matter; a lane's own settings are applied), fromLane, lanePanOwn, lanePan }.
+export function copySound(song, t, lane = -1) {
+  if (!validTrack(song, t)) return null;
+  const tr = structuredClone({ ...song.tracks[t], clips: [], volumeAuto: [], laneAuto: [], laneSet: [] });
+  const c = { track: tr, fromLane: lane >= 0, lanePanOwn: false, lanePan: 0 };
+  const l = lane >= 0 ? song.tracks[t].laneSet[lane] : null;
+  if (!l) return c;
+  if (l.ownSound) take(tr, l, TONE_FIELDS);
+  if (l.ownFx) take(tr, l, ['effects']);
+  if (l.ownArp) take(tr, l, ['arp']);
+  c.lanePanOwn = l.ownPan; c.lanePan = l.pan;
+  return c;
+}
+
+// "Paste sound" onto a track (lane -1) or onto one lane of it. A lane cannot have an instrument of its own, so it takes the
+// rest. Result: { song, instrumentTaken } or null; instrumentTaken is false when the instrument could not be taken over
+// (another one on a lane, or a second Novation Play).
+export function pasteSound(song, copy, t, lane = -1) {
+  if (!copy || !validTrack(song, t)) return null;
+  const s = structuredClone(song), b = s.tracks[t], a = copy.track;
+  if (lane >= 0) {
+    while (b.laneSet.length <= lane) b.laneSet.push(newLane());
+    const l = b.laneSet[lane];
+    take(l, a, [...TONE_FIELDS, 'arp']);
+    l.ownSound = l.ownArp = true;
+    l.ownPan = copy.lanePanOwn; l.pan = copy.lanePan;
+    if (b.instrument !== INSTRUMENT_VST) {   // (lanes of a plugin track have no effects of their own)
+      l.ownFx = true;
+      l.effects = structuredClone(a.effects.filter((e) => e.type !== EFFECT_VST).slice(0, MAX_EFFECTS));
+    }
+    return { song: s, instrumentTaken: a.instrument === b.instrument && (a.instrument !== INSTRUMENT_VST || a.vstId === b.vstId) };
+  }
+  const play = playTrack(s);
+  const instrumentTaken = !(a.instrument === INSTRUMENT_VST && isNovationPlay(a.vstId) && play >= 0 && play !== t);
+  if (instrumentTaken) take(b, a, INSTRUMENT_FIELDS);
+  take(b, a, [...TONE_FIELDS, 'effects', 'arp']);
+  b.volume = a.volume;
+  b.pan = copy.fromLane && copy.lanePanOwn ? copy.lanePan : a.pan;
+  return { song: s, instrumentTaken };
+}
 
 // Removes a track (the last one stays). Sections lose the track (and vanish when it was their only one); those below move up.
 export const removeTrack = (song, t) => song.tracks.length <= 1 || !validTrack(song, t) ? null : edit(song, (s) => {

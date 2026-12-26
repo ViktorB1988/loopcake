@@ -99,9 +99,13 @@ void MainComponent::resetHistory()
     committed = song;
 }
 
-// Applies an undo/redo snapshot. Mixer settings (name, instrument, level, mute, filter) stay as they are now.
+// Applies an undo/redo snapshot: the whole song, mixer settings (name, instrument, level, mute, filter) included.
+// Loaded plugins stay as they are, except on the track of a "Paste sound" that is being undone or redone.
 void MainComponent::restoreSnapshot(Song s)
 {
+    if (s.pasteSerial != song.pasteSerial)
+        releaseTrackPlugins(s.pasteSerial > song.pasteSerial ? s.pasteTrack : song.pasteTrack);
+
     song = std::move(s);
 
     // Keep the selection and the open piano roll if their clip still exists after the undo.
@@ -140,6 +144,8 @@ void MainComponent::undo()
 {
     if (tracksLocked() || undoStack.empty())
         return;
+    if (undoStack.back().pasteSerial != song.pasteSerial)
+        captureVstStates();   // across a "Paste sound": keep the presets as they are now, for the way back
     redoStack.push_back(song);
     auto previous = std::move(undoStack.back());
     undoStack.pop_back();
@@ -150,6 +156,8 @@ void MainComponent::redo()
 {
     if (tracksLocked() || redoStack.empty())
         return;
+    if (redoStack.back().pasteSerial != song.pasteSerial)
+        captureVstStates();   // across a "Paste sound": keep the presets as they are now, for the way back
     undoStack.push_back(song);
     auto next = std::move(redoStack.back());
     redoStack.pop_back();

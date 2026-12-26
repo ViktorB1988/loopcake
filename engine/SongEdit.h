@@ -498,6 +498,110 @@ namespace SongEdit
         return (int) s.tracks.size() - 1;
     }
 
+    inline bool isNovationPlay(const std::string& vstId);
+    inline int playTrack(const Song& s);
+
+    // Gives track `to` the instrument of track `from`, with its sound settings (not level, effects, arpeggiator or clips).
+    // Novation Play can only be loaded once, so a second track keeps the default instrument.
+    inline void copyInstrument(Song& s, int from, int to)
+    {
+        if (!validTrack(s, from) || !validTrack(s, to) || from == to)
+            return;
+        const Track& a = s.tracks[(size_t) from];
+        if (a.instrument == Instrument::vst && isNovationPlay(a.vstId))
+            return;
+        Track& b = s.tracks[(size_t) to];
+        b.instrument = a.instrument;
+        b.cutoff = a.cutoff;
+        b.resonance = a.resonance;
+        b.env = a.env;
+        b.envStash = a.envStash;
+        b.vstId = a.vstId;
+        b.vstName = a.vstName;
+        b.vstState = a.vstState;
+        b.drumOrder = a.drumOrder;
+    }
+
+    // "Copy sound" / "Paste sound": everything that shapes how a track (lane -1) or one of its lanes sounds.
+    struct SoundCopy
+    {
+        Track track;             // only the sound fields are used; a lane's own settings are already applied
+        bool fromLane = false;
+        bool lanePanOwn = false; // the lane had a balance of its own
+        float lanePan = 0.0f;
+    };
+
+    inline SoundCopy copySound(const Song& s, int t, int lane)
+    {
+        SoundCopy c;
+        if (!validTrack(s, t))
+            return c;
+        c.track = s.tracks[(size_t) t];
+        c.track.clips.clear();
+        c.track.volumeAuto.clear();
+        c.track.laneAuto.clear();
+        c.track.laneSet.clear();
+        if (lane >= 0)
+        {
+            const LaneSettings& l = laneSettingsOf(s.tracks[(size_t) t], lane);
+            c.fromLane = true;
+            if (l.ownSound) { c.track.cutoff = l.cutoff; c.track.resonance = l.resonance; c.track.env = l.env; }
+            if (l.ownFx)    c.track.effects = l.effects;
+            if (l.ownArp)   c.track.arp = l.arp;
+            c.lanePanOwn = l.ownPan;
+            c.lanePan = l.pan;
+        }
+        return c;
+    }
+
+    // Onto a track (lane -1) or onto one lane of it. A lane cannot have an instrument of its own, so it takes the rest.
+    // False when the instrument could not be taken over (another one on a lane, or a second Novation Play).
+    inline bool pasteSound(Song& s, const SoundCopy& c, int t, int lane)
+    {
+        if (!validTrack(s, t))
+            return false;
+        Track& b = s.tracks[(size_t) t];
+        const Track& a = c.track;
+        const bool sameInstrument = a.instrument == b.instrument && (a.instrument != Instrument::vst || a.vstId == b.vstId);
+        if (lane >= 0)
+        {
+            LaneSettings& l = laneSettingsFor(b, lane);
+            l.ownSound = true; l.cutoff = a.cutoff; l.resonance = a.resonance; l.env = a.env;
+            l.ownArp = true; l.arp = a.arp;
+            l.ownPan = c.lanePanOwn; l.pan = c.lanePan;
+            if (b.instrument != Instrument::vst)   // (lanes of a plugin track have no effects of their own)
+            {
+                l.ownFx = true;
+                l.effects.clear();
+                for (const auto& e : a.effects)
+                    if (e.type != EffectType::vst && (int) l.effects.size() < maxEffects)
+                        l.effects.push_back(e);
+            }
+            return sameInstrument;
+        }
+        bool instrumentTaken = true;
+        const int play = playTrack(s);
+        if (a.instrument == Instrument::vst && isNovationPlay(a.vstId) && play >= 0 && play != t)
+            instrumentTaken = false;
+        else
+        {
+            b.instrument = a.instrument;
+            b.vstId = a.vstId;
+            b.vstName = a.vstName;
+            b.vstState = a.vstState;
+            b.drumOrder = a.drumOrder;
+            b.envStash = a.envStash;
+        }
+        b.cutoff = a.cutoff;
+        b.resonance = a.resonance;
+        b.env = a.env;
+        b.effects = a.effects;
+        b.arp = a.arp;
+        b.volume = a.volume;
+        b.pan = c.fromLane && c.lanePanOwn ? c.lanePan : a.pan;
+        return instrumentTaken;
+    }
+
     // Removes a track (the last one cannot be removed).
     inline bool removeTrack(Song& s, int t)
     {

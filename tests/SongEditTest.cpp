@@ -866,6 +866,38 @@ int main()
         CHECK(SongEdit::playTrack(s) == 1);
     }
 
+    // A new track takes over the instrument and sound, not the level or effects; Novation Play is not doubled
+    {
+        Song s;
+        s.tracks.resize(2);
+        s.tracks[0].instrument = Instrument::drums;
+        s.tracks[0].cutoff = 0.3f;
+        s.tracks[0].volume = 0.2f;
+        SongEdit::copyInstrument(s, 0, 1);
+        CHECK(s.tracks[1].instrument == Instrument::drums && s.tracks[1].cutoff == 0.3f && s.tracks[1].volume == 0.8f);
+        s.tracks[0].instrument = Instrument::vst;
+        s.tracks[0].vstId = "VST3-Play-8e17d52a-102d974f";
+        SongEdit::copyInstrument(s, 0, 1);
+        CHECK(s.tracks[1].instrument == Instrument::drums && s.tracks[1].vstId.empty());
+    }
+
+    // Copy / paste sound: a whole track takes everything, a lane everything but the instrument; clips and names stay
+    {
+        Song s;
+        s.tracks.resize(2);
+        s.tracks[0].instrument = Instrument::drums;
+        s.tracks[0].volume = 0.4f;
+        s.tracks[0].pan = -0.5f;
+        s.tracks[1].name = "Keep";
+        s.tracks[1].clips.resize(1);
+        const auto sound = SongEdit::copySound(s, 0, -1);
+        CHECK(!SongEdit::pasteSound(s, sound, 1, 0));   // a lane keeps its track's instrument
+        CHECK(s.tracks[1].instrument == Instrument::synth && laneSettingsOf(s.tracks[1], 0).ownSound);
+        CHECK(SongEdit::pasteSound(s, sound, 1, -1));
+        CHECK(s.tracks[1].instrument == Instrument::drums && s.tracks[1].volume == 0.4f && s.tracks[1].pan == -0.5f);
+        CHECK(s.tracks[1].name == "Keep" && s.tracks[1].clips.size() == 1);
+    }
+
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);
     return failures == 0 ? 0 : 1;
 }

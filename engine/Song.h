@@ -610,6 +610,10 @@ constexpr int maxSections = 64;
 
 struct Song
 {
+    // Not saved. The last "Paste sound" onto a whole track: undo / redo across it loads that track's plugins again.
+    int pasteSerial = 0;   // rises with every such paste (0 = none)
+    int pasteTrack = -1;
+
     double bpm = 120.0;
     int timeSigNum = 4, timeSigDen = 4;   // time signature (e.g. 3/4, 6/8); bar lines, snapping and clip lengths follow it
     // Length of one bar in beats (quarter notes): 4/4 = 4, 3/4 = 3, 6/8 = 3, 7/8 = 3.5.

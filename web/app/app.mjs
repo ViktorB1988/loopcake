@@ -122,7 +122,7 @@ const app = {
     this.arm(t);
     engine?.midi(0x90, pitch, 90); setTimeout(() => engine?.midi(0x80, pitch, 0), 170);
   },
-  addTrack() { if (rec) return; const r = M.addTrack(history.current); if (r) this.commit(r.song, 'Add track'); },
+  addTrack() { if (rec) return; const r = M.addTrack(history.current, this.armed); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); mixer.refresh(); },
   selectionChanged() { followRoll(); steps.follow(true); },
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
@@ -149,6 +149,23 @@ const app = {
     this.commit(r.song, 'Paste', true); timeline.setSelection(r.placed); timeline.reveal(...r.placed[0]); this.selectionChanged();
     if (!at) setStatus(pastedText(r.song, r.placed));
     return true;
+  },
+  // ---- "Copy sound" / "Paste sound" of a track or lane (lane -1: the track); outlives tab changes like the clipboard
+  soundClip: null,
+  canPasteSound() { return !!this.soundClip; },
+  copySound(t, lane = -1) {
+    const copy = M.copySound(history.current, t, lane);
+    if (!copy) return;
+    this.soundClip = copy;
+    setStatus(`Sound copied from ${history.current.tracks[t].name}${lane >= 0 ? ', lane ' + (lane + 1) : ''}.`);
+  },
+  pasteSound(t, lane = -1) {
+    if (rec) return;
+    const r = M.pasteSound(history.current, this.soundClip, t, lane);
+    if (!r) return;
+    this.commit(r.song, 'Paste sound', true);
+    setStatus(r.instrumentTaken ? 'Sound pasted.' : lane >= 0 ? "Sound settings pasted. A lane plays its track's instrument."
+      : 'Settings pasted, but Novation Play can only run on one track.');
   },
   // ---- effects and lane / clip sound
   openSound(at) { if (rec) return; arpPanel.close(); tonePanel.close(); envPanel.close(); soundPanel.open(at); },

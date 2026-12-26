@@ -76,6 +76,8 @@ export class ContextMenus {
     const lanes = M.laneCountOf(tr), notes = tr.clips.flatMap((c) => c.notes), melodic = M.INSTRUMENTS[tr.instrument] !== 'drums' && notes.length > 0;
     popupMenu(x, y, [
       ['Change instrument...', () => app.pickInstrument(t, y), { shortcut: 'I' }],
+      ['Copy sound (instrument and settings)', () => app.copySound(t)],
+      ['Paste sound', () => app.pasteSound(t), { enabled: app.canPasteSound() }],
       ['Rename...', () => popupText(x, y, 'Track name', tr.name, (n) => { if (n) change((o) => { o.name = n; }, 'Rename track'); })],
       ['Colour', { sub: [['Default', () => change((o) => { o.colour = -1; }, 'Colour'), { checked: tr.colour < 0 }],
         ...SWATCH_NAMES.map((name, k) => [name, () => change((o) => { o.colour = k; }, 'Colour'), { checked: tr.colour === k }])] }],
@@ -86,6 +88,11 @@ export class ContextMenus {
       ['Move track down', () => app.moveTrack(t, t + 1), { enabled: t < this.song.tracks.length - 1 }],
       null,
       ['Add lane', () => change((o) => { o.minLanes = lanes + 1; o.collapsed = false; }, 'Add lane'), { enabled: lanes < M.MAX_LANES }],
+      ['Lane sound', { sub: Array.from({ length: lanes }, (_, l) => l).flatMap((l) => [
+        ...(l ? [null] : []),
+        [`Copy sound of lane ${l + 1}`, () => app.copySound(t, l)],
+        [`Paste sound to lane ${l + 1}`, () => app.pasteSound(t, l), { enabled: app.canPasteSound() }],
+      ]) }, { enabled: !this.tl.view.isCollapsed(t) }],
       ['Delete lane', { sub: Array.from({ length: lanes }, (_, l) => {
         const n = tr.clips.filter((c) => c.lane === l).length;
         return [`Lane ${l + 1}  (${n ? n + (n === 1 ? ' clip' : ' clips') + ' deleted too' : 'empty'})`, () => this.renumber(M.deleteLane(this.song, t, l), 'Delete lane')];

@@ -19,6 +19,8 @@
 #include "PluginHost.h"
 #include <map>
 #include <set>
+#include <optional>
+#include "../engine/SongEdit.h"
 #include "PianoRollComponent.h"
 #include "StepSequencer.h"
 #include "ProjectFile.h"
@@ -262,6 +264,12 @@ private:
     static void writeCloudLink(const juce::File&, const Cloud::Link&);
     static Cloud::Link cloudLinkOf(const juce::File&);
     void cloudOpen();
+    // "Copy sound" / "Paste sound" of a track or lane (also from one open project to another).
+    void copySoundOf(int track, int lane);
+    void pasteSoundTo(int track, int lane);
+    std::optional<SongEdit::SoundCopy> soundClip;
+    int lastPasteSerial = 0;
+    void releaseTrackPlugins(int track);
     // Auto-save of projects that are stored in the cloud: does what Ctrl+S does, in the background.
     void autoSaveToCloud();
     void afterAutoSave(std::function<void()> then);   // runs `then` now, or once the running auto-save is done

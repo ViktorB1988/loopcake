@@ -389,6 +389,60 @@ void MainComponent::openInstrumentPicker(int t)
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
 }
 
+void MainComponent::copySoundOf(int t, int lane)
+{
+    if (!SongEdit::validTrack(song, t))
+        return;
+    captureVstStates();   // the plugins' settings as they are now
+    soundClip = SongEdit::copySound(song, t, lane);
+    timeline.canPasteSound = true;
+    sayStatus("Sound copied from " + juce::String(song.tracks[(size_t) t].name) + (lane >= 0 ? ", lane " + juce::String(lane + 1) : juce::String()) + ".");
+}
+
+void MainComponent::pasteSoundTo(int t, int lane)
+{
+    if (tracksLocked() || !soundClip || !SongEdit::validTrack(song, t))
+        return;
+    captureVstStates();
+    committed = song;   // undoing the paste brings back the presets as they are now
+    const bool all = SongEdit::pasteSound(song, *soundClip, t, lane);
+    if (lane < 0)
+    {
+        // The pasted plugin effects are new instances (assigned here, so that the undo history knows them).
+        for (auto& e : song.tracks[(size_t) t].effects)
+            if (e.type == EffectType::vst)
+                e.key = nextFxKey++;
+        song.pasteSerial = ++lastPasteSerial;
+        song.pasteTrack = t;
+        releaseTrackPlugins(t);
+    }
+    publishSong();
+    syncEngines();
+    fxPanel.repaint();
+    timeline.repaint();
+    sayStatus(all ? juce::String("Sound pasted.")
+                  : lane >= 0 ? juce::String("Sound settings pasted. A lane plays its track's instrument.")
+                              : juce::String("Settings pasted, but Novation Play can only run on one track."));
+}
+
+// Lets go of the plugins of a track, so that the next sync loads them again with the settings in the song
+// (the same plugin would otherwise keep its old ones).
+void MainComponent::releaseTrackPlugins(int t)
+{
+    if (t < 0 || t >= maxTracks)
+        return;
+    closePluginWindows();
+    sequencer.setInstrumentPlugin(t, nullptr);
+    loadedInstrId[t].clear();
+    for (int i = 0; i < maxEffects; ++i)
+    {
+        if (sequencer.getEffectPlugin(t, i) != nullptr)
+            sequencer.setPluginEffect(t, i, nullptr, false);
+        loadedFxKey[t][i] = 0;
+        failedFxKey[t][i] = 0;
+    }
+}
+
 void MainComponent::cycleArmedTrack()
 {
     setArmedTrack((armedTrack + 1) % (int) song.tracks.size());
@@ -398,9 +452,12 @@ void MainComponent::addTrack()
 {
     if (tracksLocked())
         return;
+    const int from = armedTrack;
     const int t = SongEdit::addTrack(song);
     if (t < 0)
         return;
+    captureVstStates();   // so that a plugin's preset is copied as it is now
+    SongEdit::copyInstrument(song, from, t);
     armedTrack = t;
     publishSong();
     syncEngines();

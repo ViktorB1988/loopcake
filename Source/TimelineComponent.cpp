@@ -1814,6 +1814,8 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         {
             juce::PopupMenu menu;
             menu.addItem(2, "Change instrument...");
+            menu.addItem(10, "Copy sound (instrument and settings)");
+            menu.addItem(11, "Paste sound", canPasteSound);
             menu.addItem(3, "Rename");
             {
                 juce::PopupMenu colours;
@@ -1876,6 +1878,9 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                     m.addItem(600 + l * 10 + 5, "Arpeggiator...", true, ls.ownArp);
                     m.addSeparator();
                     m.addItem(600 + l * 10 + 4, "Follow the track again", ls.any());
+                    m.addSeparator();
+                    m.addItem(600 + l * 10 + 6, "Copy sound");
+                    m.addItem(600 + l * 10 + 7, "Paste sound", canPasteSound);
                     lanesMenu.addSubMenu("Lane " + juce::String(l + 1) + (ls.any() ? "  (own settings)" : ""), m);
                 }
                 menu.addSubMenu("Lane sound...", lanesMenu, !isCollapsed(t));
@@ -1902,8 +1907,11 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 }
                 if (result >= 600 && result < 760)
                 {
-                    if (onLaneSetting)
-                        onLaneSetting(t, (result - 600) / 10, (result - 600) % 10);
+                    const int lane = (result - 600) / 10, what = (result - 600) % 10;
+                    if (what == 6)      { if (onCopySound) onCopySound(t, lane); }
+                    else if (what == 7) { if (onPasteSound) onPasteSound(t, lane); }
+                    else if (onLaneSetting)
+                        onLaneSetting(t, lane, what);
                     return;
                 }
                 if (result >= 300 && result < 301 + Palette::numSwatches)
@@ -1933,6 +1941,8 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 if (result == 1 && onDeleteTrack)         onDeleteTrack(t);
                 else if (result == 2 && onPickInstrument) onPickInstrument(t);
                 else if (result == 3)                     beginRename(t);
+                else if (result == 10)                    { if (onCopySound) onCopySound(t, -1); }
+                else if (result == 11)                    { if (onPasteSound) onPasteSound(t, -1); }
                 else if (result == 4 && onAddLane)        onAddLane(t);
             });
             return;
