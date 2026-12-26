@@ -85,6 +85,15 @@ public:
             UnhookWindowsHookEx(spaceHook);
         spaceHook = nullptr;
        #endif
+        if (window != nullptr)
+        {
+            window->vanish();
+            // Without a native window before the content goes: the content resets the look and feel on its way out,
+            // and JUCE answers that by building the window anew, which then stands there blank and white.
+            window->saveWindowState();   // (asks the native window whether it is maximised)
+            window->stateSaved = true;
+            window->removeFromDesktop();
+        }
         window.reset();
     }
 
@@ -106,6 +115,7 @@ private:
             setUsingNativeTitleBar(true);
             auto* content = new MainComponent();
             setContentOwned(content, true);
+            content->onClosing = [this] { vanish(); };
             content->onThemeChanged = [this] { setBackgroundColour(Palette::bg); applyDarkTitleBar(); };
             setResizable(true, true);
             centreWithSize(getWidth(), getHeight());
@@ -147,7 +157,27 @@ private:
            #endif
         }
 
-        ~MainWindow() override { saveWindowState(); }
+        bool stateSaved = false;
+        ~MainWindow() override
+        {
+            if (! stateSaved)
+                saveWindowState();
+        }
+
+        // Gone at once, with the last picture still in it: "cloaking" takes the window off the screen without hiding it,
+        // so Windows neither fades it out nor finds it blank while the program saves and unloads.
+        void vanish()
+        {
+           #if JUCE_WINDOWS
+            if (auto* peer = getPeer())
+            {
+                const BOOL on = TRUE;
+                if (SUCCEEDED(DwmSetWindowAttribute((HWND) peer->getNativeHandle(), 13 /* DWMWA_CLOAK */, &on, sizeof(on))))
+                    return;
+            }
+           #endif
+            setVisible(false);
+        }
 
         void closeButtonPressed() override { requestQuit(); }
 

@@ -106,6 +106,11 @@ struct LoadingSpinner::Impl
 
 void LoadingSpinner::show(juce::Component& over)
 {
+    if (muted)
+    {
+        ++impl->users;   // (balanced by hide)
+        return;
+    }
     {
         const std::lock_guard<std::mutex> guard(impl->lock);
         RECT r {};

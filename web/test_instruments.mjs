@@ -18,10 +18,11 @@ const song = M.newSong(), at = (n) => M.INSTRUMENTS.indexOf(n);
 
 // the picker's types: favourites first, then alphabetical; within a type the list's own order
 const types = [...new Set([...favouriteItems([{ name: 'Mine' }]), ...ITEMS].map((it) => it.category))];
-check(types.join() === 'Favourites,Acid,Ambient,Bass,Classic,Cyberpunk,Dystopian,Keys,Leads and winds,Noise,Pads and strings,Plucked and mallets,Synth brass,Wood and brass,Wooden percussion', 'types in alphabetical order: ' + types.join());
+check(types.join() === 'Favourites,Acid,Ambient,Bass,Classic,Cyberpunk,Dystopian,Eerie,Keys,Leads and winds,Noise,Pads and strings,Plucked and mallets,Synth brass,Wood and brass,Wooden percussion', 'types in alphabetical order: ' + types.join());
 const of = (c) => ITEMS.filter((it) => it.category === c).map((it) => it.label).join();
 check(of('Classic') === 'Synth,Piano,Drum machine' && of('Synth brass') === 'Analog brass,Brass stab,Braam,Soft brass,Laser brass', 'order within a type');
-check(search('cyberpunk').length === 5 && search('dystopian').length === 5 && search('synth brass').some((it) => it.label === 'Braam'), 'the new sounds are found');
+check(of('Eerie') === 'Theremin,Ghost choir,Haunted music box,Whispers,Glass harmonica', 'the eerie sounds in their order');
+check(search('cyberpunk').length === 5 && search('dystopian').length === 5 && search('synth brass').some((it) => it.label === 'Braam') && search('eerie').length === 5, 'the new sounds are found');
 
 // against the C++ sources: names and their order, the picker's texts and types, the default envelopes
 const source = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -56,7 +57,7 @@ else {
     check(body.some((b) => b !== 0), it.label + ' can be heard');
     sounds.add(Buffer.from(body).toString('base64'));
   }
-  check(sounds.size === 15, 'fifteen different sounds');
+  check(sounds.size === 20, 'twenty different sounds');
 }
 const bass = M.setTrackInstrument(song, 0, at('bass')).song;
 check(bass.tracks[0].instrument === at('bass') && bass.tracks[0].cutoff === Math.fround(0.45), 'instrument and its starting sound');

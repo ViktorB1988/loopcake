@@ -724,7 +724,7 @@ MainComponent::MainComponent()
     menuBar.setWantsKeyboardFocus(false);
     addAndMakeVisible(menuBar);
 
-    projectTabs.onSelect = [this](int i) { switchProject(i); grabKeyboardFocus(); };
+    projectTabs.onSelect = [this](int i) { loadingSpinner.muted = false; switchProject(i); grabKeyboardFocus(); };
     projectTabs.onClose = [this](int i) { closeProject(i); };
     projectTabs.onNew = [this] { newProject(); };
     projectTabs.onRename = [this](int i, const juce::String& n) { renameProject(i, n); grabKeyboardFocus(); };
@@ -743,6 +743,7 @@ MainComponent::MainComponent()
             for (auto& k : row)
                 k = 0;
         syncEngines();
+        loadingSpinner.muted = false;   // the start is over: later loads show their popup
 
         if (manualScan)
         {

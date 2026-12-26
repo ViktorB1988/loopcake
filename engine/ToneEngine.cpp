@@ -115,6 +115,11 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::braam:      return env(0.12f, 1.0f, 0.8f, 1.0f + 2.0f * decay);
         case Instrument::softBrass:  return env(0.18f, 0.3f, 0.85f, 0.4f + 0.8f * decay);
         case Instrument::laserBrass: return env(0.02f, 0.25f, 0.8f, 0.2f + 0.4f * decay);
+        case Instrument::theremin:   return env(0.25f, 0.2f, 0.95f, 0.5f + 0.8f * decay);
+        case Instrument::ghostChoir: return env(1.5f, 0.4f, 0.9f, 3.0f + 3.0f * decay);
+        case Instrument::hauntedBox: return env(0.002f, 1.5f + 2.0f * decay, 0.0f, 1.2f);
+        case Instrument::whispers:   return env(0.4f, 0.2f, 0.9f, 0.8f + 1.2f * decay);
+        case Instrument::glassHarmonica: return env(0.7f, 0.5f, 0.8f, 2.0f + 2.0f * decay);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -582,6 +587,74 @@ float ToneVoice::nextSample(float tone)
                 ph[5] = wrap(ph[5] + inc * pitch * 0.251);
             }
             return (float) s;
+        }
+        case Instrument::theremin:
+        {
+            // A nearly pure tone that slides up into the note and then quavers widely.
+            const double slide = std::pow(2.0, -3.0 * std::exp(-age * 9.0) / 12.0);
+            const double vib = 1.0 + 0.016 * std::sin(twoPi * 5.6 * age) * std::clamp(age * 1.6, 0.0, 1.0);
+            const double i = inc * slide * vib;
+            const double s = std::sin(twoPi * ph[0]) + 0.18 * std::sin(twoPi * ph[1]) + 0.06 * std::sin(twoPi * ph[2]);
+            ph[0] = wrap(ph[0] + i);
+            ph[1] = wrap(ph[1] + i * 2.0);
+            ph[2] = wrap(ph[2] + i * 3.0);
+            return (float) (s * 0.55);
+        }
+        case Instrument::ghostChoir:
+        {
+            // Four faint voices that each drift out of tune at their own pace, one of them a tritone away, and some breath.
+            static const double ratio[4] = { 1.0, 1.003, 2.0, 1.4142 };
+            static const double amp[4]   = { 0.8, 0.7, 0.3, 0.22 };
+            static const double speed[4] = { 0.13, 0.19, 0.11, 0.07 };
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k)
+            {
+                const double i = inc * ratio[k] * (1.0 + 0.009 * std::sin(twoPi * speed[k] * age + 2.1 * k));
+                s += amp[k] * (0.7 * std::sin(twoPi * ph[k]) + 0.3 * sawOf(ph[k], i));
+                ph[k] = wrap(ph[k] + i);
+            }
+            return (float) (s * 0.3 + (rng.nextFloat() * 2.0f - 1.0f) * 0.035);
+        }
+        case Instrument::hauntedBox:
+        {
+            // A music box gone wrong: a sour second tine, and the pitch sags and wavers like a tired spring.
+            const double sag = 1.0 - 0.012 * (1.0 - std::exp(-age * 0.9)) + 0.006 * std::sin(twoPi * 3.1 * age);
+            const double a = std::sin(twoPi * ph[0] + 1.4 * std::exp(-age * 5.0) * std::sin(twoPi * ph[1]));
+            const double b = std::sin(twoPi * ph[2]) * std::exp(-age * 1.5);
+            ph[0] = wrap(ph[0] + inc * 2.0 * sag);
+            ph[1] = wrap(ph[1] + inc * 6.0 * sag);
+            ph[2] = wrap(ph[2] + inc * 2.0 * 1.0595 * sag);   // a semitone off
+            return (float) (0.55 * a + 0.25 * b);
+        }
+        case Instrument::whispers:
+        {
+            // Breath shaped like speech: a narrow band of noise whose "vowel" and loudness change every few syllables.
+            if (gustLeft <= 0)
+            {
+                gustFrom = gustTo;
+                held = (float) (600.0 + 2200.0 * rng.nextFloat());   // the next vowel
+                gustTo = rng.nextFloat() < 0.2f ? 0.1f : 0.45f + 0.55f * rng.nextFloat();
+                gustPos = gustLeft = (int) (getSampleRate() * (0.08 + 0.2 * rng.nextFloat()));
+                band.setCutoffFrequency((float) (std::min(held * (0.6 + 0.8 * tone), 0.45 * sr) * 44100.0 / sr));   // (this filter counts in 44.1 kHz; past Nyquist it would blow up)
+                band.setResonance(5.0f);
+            }
+            const float at = 1.0f - (float) gustLeft / (float) std::max(1, gustPos);
+            --gustLeft;
+            gust = gustFrom + (gustTo - gustFrom) * at;
+            const double hum = std::sin(twoPi * ph[0]) * 0.07;   // the key is only faintly there
+            ph[0] = wrap(ph[0] + inc);
+            return (float) (band.processSample(rng.nextFloat() * 2.0f - 1.0f) * gust * 0.55 + hum);
+        }
+        case Instrument::glassHarmonica:
+        {
+            // Rubbed glass: pure, singing partials that shiver against each other.
+            const double s = std::sin(twoPi * ph[0]) + std::sin(twoPi * ph[1]) * 0.8
+                           + 0.3 * std::sin(twoPi * ph[2]) + 0.12 * std::sin(twoPi * ph[3]);
+            ph[0] = wrap(ph[0] + inc * 2.0);
+            ph[1] = wrap(ph[1] + inc * 2.0 + 3.0 / getSampleRate());   // 3 Hz apart: a slow shiver
+            ph[2] = wrap(ph[2] + inc * 4.64);
+            ph[3] = wrap(ph[3] + inc * 8.5);
+            return (float) (s * 0.3);
         }
         case Instrument::bloom:
         {

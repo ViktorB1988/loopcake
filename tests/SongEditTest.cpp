@@ -651,7 +651,8 @@ int main()
                              Instrument::xylophone, Instrument::woodBlock, Instrument::templeBlock, Instrument::logDrum, Instrument::claves,
                              Instrument::neonBrass, Instrument::syncLead, Instrument::chromeBass, Instrument::hologram, Instrument::megacity,
                              Instrument::airRaid, Instrument::brokenRadio, Instrument::doomBell, Instrument::ironClang, Instrument::reactorHum,
-                             Instrument::analogBrass, Instrument::brassStab, Instrument::braam, Instrument::softBrass, Instrument::laserBrass })
+                             Instrument::analogBrass, Instrument::brassStab, Instrument::braam, Instrument::softBrass, Instrument::laserBrass,
+                             Instrument::theremin, Instrument::ghostChoir, Instrument::hauntedBox, Instrument::whispers, Instrument::glassHarmonica })
     {
         engine::Core core;
         core.prepare(44100.0);
@@ -677,10 +678,11 @@ int main()
         CHECK(finite && peak > 0.02f && peak < 2.0f);
     }
     // No instrument blows up at a low sample rate, at the ends of the keyboard and with the tone fully open.
-    for (int id = (int) Instrument::bass; id <= (int) lastInstrument; ++id)
+    for (double rate : { 22050.0, 8000.0 })
+    for (int id = (int) (rate < 22050.0 ? Instrument::theremin : Instrument::bass); id <= (int) lastInstrument; ++id)   // (8 kHz: the eerie sounds)
     {
         engine::SynthParams p; p.cutoff = 1.0f; p.resonance = 1.0f;
-        engine::ToneEngine tone; tone.setKind((Instrument) id); tone.setParams(&p); tone.prepare(22050.0);
+        engine::ToneEngine tone; tone.setKind((Instrument) id); tone.setParams(&p); tone.prepare(rate);
         std::vector<float> l(11025, 0.0f), r(11025, 0.0f);
         engine::AudioView v; v.numChannels = 2; v.numSamples = 11025; v.channel[0] = l.data(); v.channel[1] = r.data();
         tone.render(v, { engine::MidiEvent::noteOn(1, 0, 100, 0), engine::MidiEvent::noteOn(1, 127, 100, 0) }, 0, 11025);

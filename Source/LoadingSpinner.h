@@ -10,6 +10,8 @@ public:
     LoadingSpinner();
     ~LoadingSpinner();
 
+    bool muted = true;   // nothing is shown while the program starts; set to false after that
+
     // Shown while one of these exists (and a moment longer, so that several loads in a row do not flicker).
     struct Scope
     {

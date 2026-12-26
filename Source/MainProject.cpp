@@ -625,6 +625,11 @@ void MainComponent::quitStep(int from)
         afterAutoSave([this, from] { quitStep(from); });
         return;
     }
+    bool anythingToAsk = dirty;
+    for (int k = 0; k < (int) projects.size(); ++k)
+        anythingToAsk = anythingToAsk || (k != activeProject && projects[(size_t) k].dirty);
+    if (! anythingToAsk && onClosing)
+        onClosing();   // at once: storing the project already takes a moment with plugins
     storeActiveProject();
     for (int k = from; k < (int) projects.size(); ++k)
         if (projects[(size_t) k].dirty)
@@ -642,6 +647,8 @@ void MainComponent::quitStep(int from)
             });
             return;
         }
+    if (onClosing)
+        onClosing();   // (after a question about unsaved changes)
     saveSession(true);   // everything is saved or discarded by now: the open projects are remembered, the backups go
     juce::JUCEApplication::quit();
 }

@@ -58,6 +58,11 @@ Synth brass|Brass stab|Short, punchy brass hit|brass stab synth hit short punchy
 Synth brass|Braam|Huge, snarling trailer horn|braam brass synth trailer cinematic huge dark inception
 Synth brass|Soft brass|Mellow brass that swells in|soft brass synth mellow swell warm horn
 Synth brass|Laser brass|Resonant brass that swoops onto the note|laser brass synth neon swoop resonant synthwave
+Eerie|Theremin|Wavering tone that slides into each note|theremin eerie scifi horror wavering vibrato ghost
+Eerie|Ghost choir|Faint voices drifting out of tune|ghost choir eerie voices horror haunted spooky
+Eerie|Haunted music box|Sour, sagging music box|haunted music box eerie horror creepy toy detuned
+Eerie|Whispers|Breathy murmurs that seem to talk|whispers eerie voices breath horror spooky murmur
+Eerie|Glass harmonica|Thin, singing rubbed glass|glass harmonica eerie crystal singing rubbed ethereal
 Ambient|Bloom|Soft pad that swells and slowly opens up|bloom pad ambient swell open evolving soft flower
 Ambient|Drone|Deep, slowly breathing low drone|drone ambient dark low sustain atmosphere
 Ambient|Glass pad|Pure, glassy pad with slow shimmer|glass pad ambient pure crystal atmosphere
