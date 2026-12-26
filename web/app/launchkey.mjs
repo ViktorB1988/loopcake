@@ -98,19 +98,25 @@ export class Launchkey {
     this.playShown = this.recordShown = -1;
   }
 
-  connect(send) {
-    this.send = send; this.sysex = null; this.shift = false; this.forget();
-    send([0x9f, 0x0c, 0x7f]);   // DAW mode
-    send([0xb6, 0x54, 1]);      // picking the drum layout on the keyboard is reported to us
+  connect(send) { this.send = send; this.sysex = null; this.enterDawMode(); }
+  // Also called again later: another program that closes (the desktop app, another tab) takes the keyboard out of DAW mode.
+  enterDawMode() {
+    if (!this.send) return;
+    this.shift = false;   // (its release may have gone unheard)
+    this.send([0x9f, 0x0c, 0x7f]);   // DAW mode
+    this.send([0xb6, 0x54, 1]);      // picking the drum layout on the keyboard is reported to us
+    this.sendPopups();
     this.stepsShown = this.host.stepsOpen; this.sendLayout(); this.update();
+  }
+  // The pop-up of every knob: three lines, shown by the keyboard itself when the knob is turned.
+  sendPopups() {
+    if (this.sysex) for (let k = 0; k < KNOBS; ++k) this.sysex([...SYSEX, 0x04, FIRST_KNOB + k, 0x62, 0xf7]);
   }
   // Sysex came later (the browser asks separately, and may refuse): until then palette colours only, and no screen texts.
   enableSysex(send) {
     if (!this.send) return;
     this.sysex = send;
-    // The pop-up of every knob: three lines, shown by the keyboard itself when the knob is turned.
-    for (let k = 0; k < KNOBS; ++k) send([...SYSEX, 0x04, FIRST_KNOB + k, 0x62, 0xf7]);
-    this.forget(); this.update();
+    this.sendPopups(); this.forget(); this.update();
   }
   disconnect(leave = true) {
     if (!this.send) return;

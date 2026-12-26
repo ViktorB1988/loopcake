@@ -109,6 +109,14 @@ assert.equal(k.sound, 7);
 k.message(0xb0, 63, 127); k.message(0xb0, 107, 127); k.message(0xb0, 63, 0);   // Shift + pad down: the sound below, highlighted on screen
 assert.equal(host.usedPitch, k.stepPitch());
 
+// back in front after another program left DAW mode: DAW mode, layout, pop-ups, pads, knobs and screen texts all again
+k.update(); sent.length = rgb.length = 0;
+k.enterDawMode();
+assert.ok(['159 12 127', '182 84 1', '182 29 2'].every((m) => sent.includes(m)));
+assert.ok(sent.some((m) => m.startsWith('144 96 ')) && sent.some((m) => m.startsWith('191 21 ')));
+assert.ok(rgb.filter((m) => m[6] === 4).length === 8 && text().length === 24);
+
 k.disconnect();
 assert.equal(sent.at(-1), '159 12 0');
+sent.length = 0; k.enterDawMode(); assert.equal(sent.length, 0);   // nothing connected
 console.log('launchkey ok');

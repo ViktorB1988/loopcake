@@ -101,6 +101,8 @@ private:
     static bool isLaunchkeyDawPort(const juce::String& name);
     void rescanLaunchkey();
     void updateLaunchkey();
+    bool wasForeground = true;   // (to notice the app coming back to the front)
+    juce::uint32 launchkeyRetakeMs = 0;   // when to take the keyboard a second time (0 = not due)
     void closeLaunchkey();
 
     void publishSong(const juce::String& coalesceKey = {}, bool keepVoices = false);

@@ -382,6 +382,10 @@ async function launchkeySysex(name, ids) {
 setInterval(() => launchkey.update(), 60);
 window.addEventListener('pagehide', () => { launchkey.disconnect(); launchkeyPorts = ''; });
 window.addEventListener('pageshow', (e) => { if (e.persisted) input.rehook?.(); });
+// Back in front: take the keyboard back (another program that closed meanwhile took it out of DAW mode).
+window.addEventListener('focus', () => launchkey.enterDawMode());
+// (not merely visible: an uncovered window must not repaint the pads while another program is being used)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && document.hasFocus()) launchkey.enterDawMode(); });
 const picker = new Picker($('picker'));
 const dock = new Picker($('dock'), true);
 const soundPanel = new SoundPanel($('sound'), app);

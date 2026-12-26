@@ -64,6 +64,13 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         }
         inId = input.identifier;
         in->start();
+        enterDawMode();
+        return true;
+    }
+
+    // Also called again later: another program that closes (the web app, for one) takes the keyboard out of DAW mode.
+    void enterDawMode()
+    {
         out->sendMessageNow(raw(0x9f, 0x0c, 0x7f));   // DAW mode
         out->sendMessageNow(raw(0xb6, 0x54, 1));      // picking the drum layout on the keyboard is reported to us
         // The pop-up of every knob: three lines, shown by the keyboard itself when the knob is turned.
@@ -74,7 +81,6 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         }
         stepsShown = owner.stepsOpen;
         sendLayout();
-        return true;
     }
 
     void forget()
@@ -644,6 +650,24 @@ void MainComponent::rescanLaunchkey()
 
 void MainComponent::updateLaunchkey()
 {
+    // Coming back to the front: take the keyboard back (the pads and knobs are sent again with it). Once more a little
+    // later: a browser that is closing may only send its "leave DAW mode" after its window has gone.
+    const bool foreground = juce::Process::isForegroundProcess();
+    const auto now = juce::Time::getMillisecondCounter();
+    if (foreground && ! wasForeground && launchkey != nullptr)
+    {
+        launchkey->shiftDown = false;   // (its release may have gone unheard)
+        launchkey->enterDawMode();
+        launchkeyRetakeMs = now + 1500;
+    }
+    else if (launchkeyRetakeMs != 0 && (juce::int32) (now - launchkeyRetakeMs) >= 0)
+    {
+        launchkeyRetakeMs = 0;
+        if (foreground && launchkey != nullptr)
+            launchkey->enterDawMode();
+    }
+    wasForeground = foreground;
+
     if (launchkey != nullptr)
         launchkey->update();
 }
