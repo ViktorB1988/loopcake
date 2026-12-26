@@ -54,7 +54,7 @@ export class Roll {
     if (!c) return this.close();
     this.sel = this.sel.filter((k) => k < c.notes.length);
     const v = this.view; v.clipStart = c.start; v.clipLength = c.length;
-    if (fit) { v.viewStart = -0.25; v.ppb = Math.max(20, Math.min(120, (v.width - KEY_W - 20) / Math.max(1, c.loop > 0 ? c.loop : c.length))); const main = this.group?.findIndex(([a, b]) => a === this.ref.t && b === this.ref.i); v.ensureVisible(this.group ? c.notes.filter((n) => n.src === main) : c.notes); }
+    if (fit) { v.viewStart = -0.25; v.ppb = v.userPpb ?? Math.max(20, Math.min(120, (v.width - KEY_W - 20) / Math.max(1, c.loop > 0 ? c.loop : c.length))); const main = this.group?.findIndex(([a, b]) => a === this.ref.t && b === this.ref.i); v.ensureVisible(this.group ? c.notes.filter((n) => n.src === main) : c.notes); }
     this.redraw();
   }
   resize() {

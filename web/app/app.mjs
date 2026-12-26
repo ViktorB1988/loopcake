@@ -14,6 +14,7 @@ import { ArpPanel } from './arp-panel.mjs';
 import { SoundView } from './sound-view.mjs';
 import { menuBar } from './menu.mjs';
 import { Projects } from './projects.mjs';
+import { Views, captureView, applyView } from './views.mjs';
 import { Chords, chordKey, scaleMask, keyName } from './chords.mjs';
 import { midiFile, songEndBeat } from './export.mjs';
 import { initMobile, PHONE } from './mobile.mjs';
@@ -49,9 +50,18 @@ const stored = () => { try { return localStorage.getItem(STORE); } catch { retur
 const projects = Projects.restore(stored()) ?? new Projects(M.parseProject(demoProject()), 'Demo song');
 let history = projects.current.history, saveTimer = 0;
 let lastSaved = null;   // what this window wrote last: an idle second window must not overwrite the other one's work
+// Each project's own view (views.mjs): with its tab, and by cloud project and file for when it is opened again.
+const views = new Views();
+const screen = () => ({ timeline: timeline.view, roll: roll.view, steps });
+const keepView = () => { projects.current.view = captureView({ ...screen(), armed: app.armed, trackPct: settings.trackPct }); };
+function showView() {
+  const { trackPct, armed } = applyView(projects.current.view, screen());
+  if (TRACK_PERCENTS.includes(trackPct)) { set('trackPct', trackPct); setTrackHeight(trackPct); }
+  app.armed = Math.max(-1, Math.min(armed ?? Math.max(0, app.armed), history.current.tracks.length - 1));
+}
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = 0;
-  if (timeline) { const v = timeline.view; projects.current.view = { ppb: v.ppb, viewStart: v.viewStart, scrollY: v.scrollY }; }
+  if (timeline) { keepView(); views.remember(projects.current); }
   try { const text = projects.serialize(); if (text !== lastSaved) { localStorage.setItem(STORE, text); lastSaved = text; } }
   catch { setStatus('Autosave failed (the browser storage is full or blocked): use File > Save.', true); }
 }
@@ -537,10 +547,8 @@ function afterEdit(keepPopup = false) { if (!keepPopup) closePopup(); pruneSolo(
 // ---- project tabs
 function showTab(label) {
   history = projects.current.history;
-  const v = projects.current.view;
   roll.close(); closeSteps(); soundPanel.close(); soundView.dismiss(); envPanel.close(); timeline.autoModes = []; app.solo = -1; engine?.setSoloTrack(-1);
-  timeline.sel = []; app.soloLanes.clear(); app.armed = Math.max(0, Math.min(app.armed, history.current.tracks.length - 1)); engine?.setArmed(app.armed);
-  Object.assign(timeline.view, { ppb: v?.ppb ?? 40, viewStart: v?.viewStart ?? 0, scrollY: v?.scrollY ?? 0 });
+  timeline.sel = []; app.soloLanes.clear(); showView(); engine?.setArmed(app.armed);
   lastBeats = 0; if (engine) { engine.beats = 0; engine.setPosition(0); }
   renderTabs(); afterEdit(); if (label) setStatus(label);
 }
@@ -550,7 +558,9 @@ function switchTab(change, label) {
   stopTransport(); saveNow();
   if (change() !== false) showTab(label);
 }
-const openSong = (song, name, label) => switchTab(() => { projects.add(song, name); }, label);
+// `from`: where the song comes from ({ cloud } or { fileId } or { fileName }), so that it is shown as it was left.
+const openSong = (song, name, label, from = {}) => switchTab(() => { const tab = Object.assign(projects.add(song, name), from); tab.view = views.recall(tab); }, label);
+const closeSong = (i) => switchTab(() => { if (projects.tabs[i]) views.remember(projects.tabs[i]); return projects.close(i); }, 'Project closed');
 let closing = null, dragTab = -1;
 function renderTabs() {
   const strip = $('songtabs'); strip.textContent = '';
@@ -563,7 +573,7 @@ function renderTabs() {
       e.stopPropagation();
       if (e.detail > 1) return;
       if (closing !== tab) { closing = tab; renderTabs(); setTimeout(() => { if (closing === tab) { closing = null; renderTabs(); } }, 4000); return; }
-      closing = null; switchTab(() => projects.close(i), 'Project closed');
+      closing = null; closeSong(i);
     };
     el.onclick = () => { if (i !== projects.active) switchTab(() => projects.select(i)); };
     el.ondblclick = (e) => popupText(e.clientX, e.clientY, 'Project name', tab.name, (n) => { if (projects.rename(i, n)) { renderTabs(); saveSoon(); } });
@@ -719,10 +729,10 @@ $('demo').onclick = () => openSong(M.parseProject(demoProject()), 'Demo song', '
 // ---- files. A tab remembers its file: Save writes into it, and into the cloud when the song is stored there too.
 const handles = new Map();   // fileId -> handle
 const fileHandle = async (tab) => (tab.fileId ? handles.get(tab.fileId) ?? (await files.recall(tab.fileId))?.handle ?? null : null);
-function openText(text, fileNameOf) {
+function openText(text, fileNameOf, from = { fileName: fileNameOf }) {
   const song = M.loadProject(text);
   if (!song) { setStatus(fileNameOf + ' is not a Loopcake project', true); return false; }
-  openSong(song, fileNameOf.replace(/\.(dawproj|json)$/i, ''), 'Opened ' + fileNameOf);
+  openSong(song, fileNameOf.replace(/\.(dawproj|json)$/i, ''), 'Opened ' + fileNameOf, from);
   return !rec;
 }
 async function openFile() {
@@ -733,10 +743,10 @@ async function openFile() {
     if (!handle) return;
     const known = await files.find(handle), at = known ? projects.tabs.findIndex((t) => t.fileId === known.id) : -1;
     if (at >= 0) return switchTab(() => projects.select(at), handle.name + ' is open already');
-    if (!openText(await (await handle.getFile()).text(), handle.name)) return;
-    const id = known?.id ?? crypto.randomUUID();
-    handles.set(id, handle); projects.current.fileId = id; projects.current.cloud = known?.link ?? null;
-    await files.remember(id, handle, projects.current.cloud); saveSoon();
+    const id = known?.id ?? crypto.randomUUID(), link = known?.link ?? null;
+    if (!openText(await (await handle.getFile()).text(), handle.name, { fileId: id, cloud: link })) return;
+    handles.set(id, handle);
+    await files.remember(id, handle, link); saveSoon();
   } catch (e) { setStatus('The file could not be opened: ' + e.message, true); }
 }
 $('file').onchange = async (e) => {
@@ -759,6 +769,7 @@ async function saveTab(tab, as) {
         song = tab.history.current;
         download(M.serializeProject(song), '.dawproj', 'application/json');
         where = 'your downloads';
+        tab.fileName = files.fileName(name);
       } else {
         handle = await files.pickSave(name);
         if (!handle) return;
@@ -997,8 +1008,8 @@ const cloud = new CloudPanel($('cloud'), cloudApi, {
     if (rec) return false;
     const song = M.loadProject(project.data);
     if (!song) return false;
-    openSong(song, project.name, `Opened "${project.name}" from the cloud.${link.old ? ' It is an earlier version: auto-save is off until you save it.' : ''}`);
-    projects.current.cloud = link; saveSoon();
+    openSong(song, project.name, `Opened "${project.name}" from the cloud.${link.old ? ' It is an earlier version: auto-save is off until you save it.' : ''}`, { cloud: link });
+    saveSoon();
     return true;
   },
   status: (text, err) => setStatus(text, err),
@@ -1074,11 +1085,11 @@ function colourItems() {
   const colour = (k) => { if (!rec) app.edit(M.changeTrack(history.current, t, (o) => { o.colour = k; }), 'Colour'); };
   return [['Default', () => colour(-1), { checked: now < 0 }], ...SWATCH_NAMES.map((name, k) => [name, () => colour(k), { checked: now === k }])];
 }
-function applyTrackHeight(pct) {
+function setTrackHeight(pct) {
   const v = timeline.view; v.baseH = Math.round(80 * pct / 100);
   if (!v.rail) v.trackH = v.baseH;
-  v.clampScroll(); timeline.redraw();
 }
+function applyTrackHeight(pct) { setTrackHeight(pct); timeline.view.clampScroll(); timeline.redraw(); }
 function repaint() { timeline.resize(); if (roll.isOpen) roll.redraw(); steps.redraw(); envPanel.refresh(); }
 applyTrackHeight(settings.trackPct);
 timeline.resize(); buttons(); showPos(); showSong(); renderTabs();
@@ -1094,17 +1105,19 @@ const mobile = initMobile({
     select: (i) => { if (i !== projects.active) switchTab(() => projects.select(i)); },
     add: () => openSong(M.newSong(), 'Untitled', 'New song'),
     rename: (i, n) => { if (projects.rename(i, n)) { renderTabs(); saveSoon(); } },
-    close: (i) => switchTab(() => projects.close(i), 'Project closed'),
+    close: closeSong,
   },
 });
 app.drawn = () => mobile.sync();
+// The tabs of the last visit, the one in front as it was left.
+projects.tabs.forEach((tab) => views.seen(tab));
+if (projects.current.view) { showView(); timeline.view.clampScroll(); timeline.redraw(); }
 soundView.docked = settings.soundPinned;
 if (settings.soundPinned && settings.soundOpen && !matchMedia(PHONE).matches) soundView.open(app.armed);
 refreshDock();
 new ResizeObserver(() => placeDock()).observe($('tl'));
 matchMedia(PHONE).addEventListener('change', () => { if (matchMedia(PHONE).matches) soundView.close(); refreshDock(); });
-{ const v = projects.current.view; if (v) { Object.assign(timeline.view, v); timeline.redraw(); } }
-{ const v = timeline.view; projects.current.view = { ppb: v.ppb, viewStart: v.viewStart, scrollY: v.scrollY }; lastSaved = projects.serialize(); }
+keepView(); lastSaved = projects.serialize();
 window.addEventListener('pagehide', saveNow);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 

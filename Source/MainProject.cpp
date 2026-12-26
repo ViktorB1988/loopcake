@@ -92,6 +92,7 @@ bool MainComponent::doSave(const juce::File& f)
     dirty = false;
     rememberProject(f);
     storeCloudLink();
+    rememberView();   // under its (perhaps new) name
     return true;
 }
 
@@ -206,6 +207,70 @@ int MainComponent::activeProjectKey()
     return p.key;
 }
 
+juce::var MainComponent::captureView() const
+{
+    auto* v = new juce::DynamicObject();
+    v->setProperty("trackHeight", timeline.trackHeight);
+    v->setProperty("zoom", timeline.getPpb());
+    v->setProperty("scroll", timeline.getViewStart());
+    v->setProperty("scrollY", timeline.getScrollY());
+    v->setProperty("rollZoomX", pianoRoll.getZoomX());
+    v->setProperty("rollRowH", pianoRoll.getRowZoom());
+    v->setProperty("stepCellW", stepSeq.getCellW());
+    v->setProperty("stepRowH", stepSeq.getRowH());
+    v->setProperty("track", armedTrack);
+    return juce::var(v);
+}
+
+void MainComponent::applyView(const juce::var& v)
+{
+    if (! v.isObject())
+        return;   // never looked at: the zoom and height stay as they are
+    timeline.setTrackHeight((int) v.getProperty("trackHeight", timeline.trackHeight));
+    timeline.setPpb((double) v.getProperty("zoom", timeline.getPpb()));
+    pianoRoll.setZoom((double) v.getProperty("rollZoomX", pianoRoll.getZoomX()), (int) v.getProperty("rollRowH", pianoRoll.getRowZoom()));
+    stepSeq.setZoom((int) v.getProperty("stepCellW", stepSeq.getCellW()), (int) v.getProperty("stepRowH", stepSeq.getRowH()));
+    if (! song.tracks.empty())
+        setArmedTrack(juce::jlimit(0, (int) song.tracks.size() - 1, (int) v.getProperty("track", 0)));
+    timeline.setScroll((double) v.getProperty("scroll", 0.0), (int) v.getProperty("scrollY", 0));   // (after the track: selecting one may scroll to it)
+}
+
+// What a project is recognised by when it is opened again: its file, else its cloud project (a new song has neither).
+static juce::String viewKey(const juce::File& file, const Cloud::Link& link)
+{
+    if (file != juce::File())
+        return juce::String::toHexString(file.getFullPathName().hashCode64());
+    return link.id.isNotEmpty() ? "cloud-" + link.id : juce::String();
+}
+
+juce::var MainComponent::rememberedView(const juce::File& file, const Cloud::Link& link)
+{
+    if (! views.isObject())
+    {
+        views = juce::JSON::parse(dataDir().getChildFile("views.json").loadFileAsString());
+        if (! views.isObject())
+            views = juce::var(new juce::DynamicObject());
+    }
+    const auto key = viewKey(file, link);
+    return key.isEmpty() ? juce::var() : views.getProperty(juce::Identifier(key), {});
+}
+
+void MainComponent::rememberView(const juce::File& file, const Cloud::Link& link, const juce::var& view)
+{
+    const auto key = viewKey(file, link);
+    if (key.isEmpty() || ! view.isObject() || juce::JSON::toString(rememberedView(file, link)) == juce::JSON::toString(view))
+        return;
+    views.getDynamicObject()->setProperty(juce::Identifier(key), view);
+    dataDir().createDirectory();
+    dataDir().getChildFile("views.json").replaceWithText(juce::JSON::toString(views));
+}
+
+void MainComponent::rememberView()
+{
+    if (! switchingProject)
+        rememberView(currentFile, cloudLink, captureView());
+}
+
 void MainComponent::storeActiveProject(bool leaving)
 {
     captureVstStates();
@@ -229,10 +294,13 @@ void MainComponent::storeActiveProject(bool leaving)
     p.position = sequencer.getPositionBeats();
     p.cloud = cloudLink;
     p.sync = cloudSync;
+    p.view = captureView();
+    rememberView();
 }
 
 void MainComponent::loadProjectState(int index)
 {
+    const juce::ScopedValueSetter<bool> switching(switchingProject, true);
     activeProject = index;
     applyProject(projects[(size_t) index].song);
     auto& p = projects[(size_t) index];   // (only now: a plugin that loads may run messages meanwhile)
@@ -246,6 +314,7 @@ void MainComponent::loadProjectState(int index)
     cloudSync = p.sync;
     if (p.position > 0.0)
         sequencer.setPositionBeats(p.position);
+    applyView(p.view.isObject() ? p.view : rememberedView(p.file, p.cloud));
     autosaveFile().deleteFile();   // the backup belonged to the project that was on screen before
     refreshProjectTabs();
 }
@@ -278,13 +347,16 @@ void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool f
         projects.emplace_back();
         activeProject = (int) projects.size() - 1;
     }
+    const juce::ScopedValueSetter<bool> switching(switchingProject, true);
     projects[(size_t) activeProject].key = 0;   // a reused empty tab now holds another project
+    projects[(size_t) activeProject].view = juce::var();
     applyProject(std::move(s));
     currentFile = f;
     projectName = {};
     cloudLink = f == juce::File() ? Cloud::Link() : cloudLinkOf(f);
     cloudSync = {};
     dirty = isDirty;
+    applyView(rememberedView(f, cloudLink));
     autosaveFile().deleteFile();
     refreshProjectTabs();
 }
@@ -302,6 +374,7 @@ void MainComponent::closeProject(int index)
         switchProject(index);   // what is closed is shown first (and can be saved)
     confirmDiscard([this, index]
     {
+        rememberView();   // for when it is opened again
         projects.erase(projects.begin() + index);
         if (projects.empty())
             projects.emplace_back();   // there is always one project: an empty one
@@ -380,6 +453,7 @@ void MainComponent::renameProject(int index, const juce::String& newName)
         writeCloudLink(target, live ? cloudLink : projects[(size_t) index].cloud);
         file = target;
         rememberProject(target);
+        rememberView(target, live ? cloudLink : projects[(size_t) index].cloud, live ? captureView() : projects[(size_t) index].view);
     }
     else
         (live ? projectName : projects[(size_t) index].name) = name;
@@ -481,6 +555,7 @@ void MainComponent::saveSettingsIfChanged()
     if (now == lastSettings)
         return;
     lastSettings = now;
+    rememberView();
 
     juce::XmlElement xml("Settings");
     xml.setAttribute("metronome", sequencer.isMetronomeOn());
@@ -563,7 +638,7 @@ void MainComponent::quitStep(int from)
             });
             return;
         }
-    saveSession();   // everything is saved or discarded by now: the open projects are remembered, the backups go
+    saveSession(true);   // everything is saved or discarded by now: the open projects are remembered, the backups go
     juce::JUCEApplication::quit();
 }
 
@@ -583,6 +658,7 @@ void MainComponent::saveSession(bool force)
         entry->setProperty("file", file.getFullPathName());
         entry->setProperty("unsaved", isDirty);
         entry->setProperty("name", live ? projectName : projects[(size_t) i].name);
+        entry->setProperty("view", live && ! switchingProject ? captureView() : projects[(size_t) i].view);   // (mid-switch the screen is not its view yet)
         const auto& link = live ? cloudLink : projects[(size_t) i].cloud;
         if (link.id.isNotEmpty())
         {
@@ -657,6 +733,7 @@ void MainComponent::restoreLastSession()
                 else
                     continue;                       // gone and nothing to restore
                 p.name = entry.getProperty("name", "").toString();
+                p.view = entry.getProperty("view", {});
                 p.cloud = { entry.getProperty("cloudId", "").toString(), (int) entry.getProperty("cloudRev", 0), entry.getProperty("cloudUser", "").toString(),
                             entry.getProperty("cloudServer", cloudLegacyServer()).toString(), (bool) entry.getProperty("cloudOld", false) };
                 p.file = file;

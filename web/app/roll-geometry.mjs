@@ -9,6 +9,7 @@ export const pitchName = (p) => NAMES[((p % 12) + 12) % 12] + (Math.floor(p / 12
 export class RollView {
   constructor() {
     this.ppb = 60; this.viewStart = 0; this.topPitch = 84; this.rowH = 14;
+    this.userPpb = null;   // the zoom once one was chosen: it then stays across clips (null: each clip is fitted)
     this.width = 800; this.height = 300; this.snapIndex = 2;
     this.clipStart = 0; this.clipLength = 4;
   }
@@ -33,6 +34,7 @@ export class RollView {
     const anchor = this.xToBeat(x);
     this.ppb = Math.min(400, Math.max(8, this.ppb * factor));
     this.viewStart = anchor - (x - KEY_W) / this.ppb;
+    this.userPpb = this.ppb;
   }
   noteRect(n) {
     const x = this.beatToX(n.start), y = this.pitchToY(n.pitch);

@@ -69,7 +69,17 @@ public:
         Cloud::Link cloud;
         CloudSync sync;
         int key = 0;         // tells the tabs apart for the clipboard (0 = not asked yet)
+        juce::var view;      // how it was looked at (see captureView)
     };
+    // Every project keeps its own view: track height, zoom, scroll position and selected track. It is not part of the
+    // project file (looking around does not make it unsaved): it is kept in session.json and, by file or cloud project, in views.json.
+    juce::var captureView() const;
+    void applyView(const juce::var& view);
+    juce::var rememberedView(const juce::File& file, const Cloud::Link& link);
+    void rememberView();                // of the project on screen
+    void rememberView(const juce::File& file, const Cloud::Link& link, const juce::var& view);
+    juce::var views;                    // views.json, once read
+    bool switchingProject = false;      // the view is being replaced: nothing to remember
     int activeProjectKey();
     void sayStatus(const juce::String& text);                 // a short message in the status line
     void showPasted(const std::vector<std::pair<int, int>>& placed);   // brings pasted clips into view and says where they are

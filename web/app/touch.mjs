@@ -209,6 +209,7 @@ export class RollTouch extends Fingers {
   doPinch(p, a, b) {
     const r = this.owner, v = r.view, s = spread(a, b);
     v.ppb = Math.min(400, Math.max(8, p.ppb * s.d / p.d));
+    if (v.ppb !== p.ppb) v.userPpb = v.ppb;
     v.viewStart = p.beat - (s.x - KEY_W) / v.ppb; v.topPitch = p.pitch + Math.round((s.y - p.y) / v.rowH);
     v.clamp(); r.redraw();
   }

@@ -743,6 +743,9 @@ MainComponent::MainComponent()
     syncEngines();
     restoreLastSession();
     loadSettings();
+    // settings.xml holds what was on screen last and also opens the panels; the view of the project in front goes over it
+    // (it may be another one than then, and only now is the track area as tall as it will be).
+    applyView(rememberedView(currentFile, cloudLink));
     rescanInputs();
     startTimerHz(30);
 }

@@ -524,6 +524,7 @@ void MainComponent::cloudLoad(const juce::String& server, const juce::String& id
         addProject(std::move(s), juce::File(), false);
         projectName = juce::File::createLegalFileName(r.body.getProperty("name", "Untitled").toString()).trim();
         cloudLink = { id, latest, Cloud::load(cloudFile(), server).user, server, rev != latest };
+        applyView(rememberedView(currentFile, cloudLink));   // as it was left the last time
         refreshProjectTabs();
         saveSession(true);
         if (cloudLink.old)
