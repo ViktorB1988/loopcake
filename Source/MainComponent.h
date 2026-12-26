@@ -97,6 +97,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
+    bool spaceBar(bool repeat);   // Space in any Loopcake window; false: it belongs to what is being typed into
     bool keyStateChanged(bool isKeyDown) override;
     void parentHierarchyChanged() override { grabKeyboardFocus(); }
     void mouseDown(const juce::MouseEvent&) override;

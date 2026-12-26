@@ -2,6 +2,7 @@
 // selected track's sound, transport and track buttons. Port of engine/Launchkey.h and Source/MainLaunchkey.cpp. No DOM:
 // everything it does to the app goes through `host`, so web/test_launchkey.mjs runs it without a keyboard.
 import * as M from '../model.mjs';
+import { dbText } from './mixer.mjs';
 import * as S from './steps-model.mjs';
 import { defaultEnv, hasEnvelope } from './env-model.mjs';
 import { newEffect } from './sound-model.mjs';
@@ -230,7 +231,7 @@ export class Launchkey {
       if (knob === 0) x.cutoff = f(v);
       else if (knob === 1) x.resonance = f(v);
       else if (knob === 6) x.pan = Math.abs(v - 0.5) < 0.03 ? 0 : f(v * 2 - 1);
-      else if (knob === 7) x.volume = f(v);
+      else if (knob === 7) x.volume = f(M.faderToGain(v));
       else if (knob === 2 || knob === 3) {
         x.env = x.env.custom ? { ...x.env } : { ...defaultEnv(x.instrument, x.resonance), custom: true };
         if (knob === 2) x.env.attack = f(0.001 + 5 * v * v); else x.env.release = f(0.005 + 8 * v * v);
@@ -241,7 +242,8 @@ export class Launchkey {
       }
     });
     if (r) h.commit(r.song, `launchkey-${t}-${knob}`);
-    h.say(`Launchkey: ${KNOB_NAMES[knob]}  ${Math.round(v * 100)} %`);
+    const value = knob === 7 ? dbText(M.faderToGain(v)) : `${Math.round(v * 100)} %`;   // the volume knob reads in decibels
+    h.say(`Launchkey: ${KNOB_NAMES[knob]}  ${value}`);
   }
 
   // Where a knob stands for the selected track, so that turning it does not jump (-1 = leave it).
@@ -251,7 +253,7 @@ export class Launchkey {
     const env = tr.env.custom ? tr.env : defaultEnv(tr.instrument, tr.resonance);
     const mix = (type) => tr.effects.find((e) => e.type === type && !e.bypass)?.p[2] ?? 0;
     const v = [() => tr.cutoff, () => tr.resonance, () => Math.sqrt(Math.max(0, env.attack - 0.001) / 5), () => Math.sqrt(Math.max(0, env.release - 0.005) / 8),
-      () => mix(REVERB), () => mix(DELAY), () => (tr.pan + 1) / 2, () => tr.volume][knob]();
+      () => mix(REVERB), () => mix(DELAY), () => (tr.pan + 1) / 2, () => M.gainToFader(tr.volume)][knob]();
     return clamp(Math.round(v * 127), 0, 127);
   }
 
@@ -259,6 +261,7 @@ export class Launchkey {
   knobValueText(knob) {
     const tr = this.track();
     if ((knob === 2 || knob === 3) && !hasEnvelope(tr.instrument)) return 'not available';
+    if (knob === 7) return dbText(tr.volume);
     if (knob === 6) { const pan = Math.round(tr.pan * 100); return pan === 0 ? 'centre' : (pan < 0 ? 'left ' : 'right ') + Math.abs(pan) + ' %'; }
     return Math.round(this.knobPosition(knob) * 100 / 127) + ' %';
   }

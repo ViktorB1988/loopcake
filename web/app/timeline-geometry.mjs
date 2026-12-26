@@ -93,6 +93,11 @@ export class View {
     }
     return y >= top && y < top + 30 ? -2 : -1;
   }
+  // How many lanes a dragged clip (on lane `lane`; `group`: with others) moves when dropped on track `t` at y. A folded
+  // track has no lanes to aim at: a group keeps its lanes, and so does a clip moved along its own track.
+  dropLanes(t, y, lane, dT, group) {
+    return this.isCollapsed(t) && (group || !dT) ? 0 : this.laneAt(t, y) - lane;
+  }
   laneAt(t, y) {
     if (this.isCollapsed(t)) return 0;
     return Math.max(0, Math.min(this.laneCount(t) - 1, Math.floor((y - this.trackTop(t)) / this.laneH(t))));

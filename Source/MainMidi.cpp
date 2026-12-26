@@ -388,7 +388,7 @@ void MainComponent::applyContinuous(int action, float v)
     {
         case MidiLearn::cutoff:    tr.cutoff = v;               break;
         case MidiLearn::resonance: tr.resonance = v;            break;
-        case MidiLearn::volume:    tr.volume = v;               break;
+        case MidiLearn::volume:    tr.volume = faderToGain(v);  break;
         case MidiLearn::pan:       tr.pan = std::abs(v - 0.5f) < 0.03f ? 0.0f : v * 2.0f - 1.0f; break;
         case MidiLearn::tempo:
             if (!sequencer.isPlaying())

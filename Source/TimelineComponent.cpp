@@ -137,7 +137,7 @@ void TimelineComponent::beginRenameClip(int t, int i)
     renamingTrack = -1;
     renamingClipTrack = t;
     renamingClip = i;
-    const int lane = isCollapsed(t) ? 0 : cl.lane;
+    const int lane = cl.lane;
     const int x = juce::jmax((int) beatToX(cl.start) + 3, headerW + 3);
     nameEditor.setFont(juce::FontOptions(Palette::fs(11.0f)));
     nameEditor.setBounds(x, clipTop(t, lane) - 1, juce::jmax(90, juce::jmin(220, (int) wpx(cl.start, cl.length) - 6)), 16);
@@ -1199,8 +1199,8 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         auto drawFader = [&](juce::Rectangle<int> area, float volume, bool silent, bool held, float playing)
         {
             const auto v = area.toFloat();
-            const float level = juce::jlimit(0.0f, 1.0f, volume);
-            const float x = v.getX() + level * v.getWidth();
+            const float level = juce::jlimit(0.0f, maxVolume, volume);
+            const float x = v.getX() + gainToFader(level) * v.getWidth();
             const float cy = v.getCentreY();
             const auto colour = Palette::trackColour(effectiveColour(tr)).withMultipliedSaturation(silent ? 0.25f : 1.0f)
                                     .withAlpha(silent ? 0.45f : 1.0f);
@@ -1218,10 +1218,14 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             if (playing > 0.001f)   // what is being played right now lights up inside the wedge
             {
                 juce::Graphics::ScopedSaveState state(g);
-                g.reduceClipRegion(juce::Rectangle<float>(v.getX(), cy - 6.0f, v.getWidth() * juce::jmin(1.0f, playing), 12.0f).getSmallestIntegerContainer());
-                g.setColour(playing > 0.95f ? rec : playing > 0.7f ? muted : colour.brighter(0.25f));
+                g.reduceClipRegion(juce::Rectangle<float>(v.getX(), cy - 6.0f, v.getWidth() * std::sqrt(juce::jmin(1.0f, playing)), 12.0f).getSmallestIntegerContainer());   // root: quiet sounds show too (the wedge is flat on the left)
+                // the colour turns gradually too: to amber when loud, to red close to the top
+                g.setColour(colour.brighter(0.25f).interpolatedWith(muted, juce::jlimit(0.0f, 1.0f, (playing - 0.62f) / 0.16f))
+                                .interpolatedWith(rec, juce::jlimit(0.0f, 1.0f, (playing - 0.90f) / 0.08f)));
                 g.fillPath(wedge);
             }
+            g.setColour(dim.withAlpha(0.7f));   // 0 dB: to the right of it the fader boosts
+            g.fillRect(v.getX() + unityFader * v.getWidth(), cy - 2.0f, 1.0f, 7.0f);
             if (held)
             {
                 const juce::Rectangle<float> label(juce::jlimit(v.getX(), v.getRight() - 54.0f, x - 27.0f), v.getY() - 17.0f, 54.0f, 16.0f);
@@ -1229,12 +1233,12 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 g.fillRoundedRectangle(label, 3.0f);
                 g.setColour(text);
                 g.setFont(Palette::fs(10.5f));
-                g.drawText(level < 0.001f ? juce::String("-inf dB") : juce::String(20.0f * std::log10(level), 1) + " dB",
+                g.drawText(level < 0.001f ? juce::String("-inf dB") : (level > 1.005f ? "+" : "") + juce::String(20.0f * std::log10(level), 1) + " dB",
                            label, juce::Justification::centred);
             }
         };
         drawFader(volumeRect(t), tr.volume, tr.mute, volumeDragTrack == t && volumeDragLane < 1,
-                  t < maxTracks ? meterLevels[t] : 0.0f);
+                  t < maxTracks ? sliderLevels[t] : 0.0f);
         for (int l = 1; l < laneCount(t); ++l)
             drawFader(laneVolumeRect(t, l), laneSettingsOf(tr, l).volume, tr.mute || laneSettingsOf(tr, l).muted,
                       volumeDragTrack == t && volumeDragLane == l, 0.0f);
@@ -1425,7 +1429,10 @@ void TimelineComponent::setFilterFromX(int t, int which, int x)
 void TimelineComponent::setVolumeFromX(int t, int x)
 {
     const auto v = volumeDragLane < 1 ? volumeRect(t) : laneVolumeRect(t, volumeDragLane);
-    const float value = juce::jlimit(0.0f, 1.0f, (float) (x - v.getX()) / (float) v.getWidth());
+    float position = juce::jlimit(0.0f, 1.0f, (float) (x - v.getX()) / (float) v.getWidth());
+    if (std::abs(position - unityFader) < 0.015f)
+        position = unityFader;   // easy to hit 0 dB
+    const float value = faderToGain(position);
     if (volumeDragLane < 1 && onSetVolume)
         onSetVolume(t, value);
     else if (volumeDragLane >= 1 && onSetLaneVolume)
@@ -1462,7 +1469,7 @@ int TimelineComponent::edgeAt(int x, int y, int& track, int& clip) const
     const int lane = laneAtY(t, y);
     for (int i = (int) clips.size(); --i >= 0;)
     {
-        if (clips[(size_t) i].lane != lane)
+        if (!inRow(t, clips[(size_t) i].lane, lane))
             continue;
         const float x0 = beatToX(clips[(size_t) i].start), x1 = beatToX(clips[(size_t) i].start + clips[(size_t) i].length);
         if ((float) x < x0 - 4.0f || (float) x > x1 + 4.0f)
@@ -1536,13 +1543,13 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         if (e.y >= rulerH && e.x >= headerW)
         {
             const int mt = trackAt(e.y);
-            if (mt >= 0 && mt < numTracks() && !isCollapsed(mt))
+            if (mt >= 0 && mt < numTracks())
             {
                 const auto& cl = song.tracks[(size_t) mt].clips;
                 const int lane = laneAtY(mt, e.y);
                 const double beat = xToBeat((float) e.x);
                 for (int i = (int) cl.size(); --i >= 0;)
-                    if (cl[(size_t) i].lane == lane && beat >= cl[(size_t) i].start && beat < cl[(size_t) i].start + cl[(size_t) i].length)
+                    if (inRow(mt, cl[(size_t) i].lane, lane) && beat >= cl[(size_t) i].start && beat < cl[(size_t) i].start + cl[(size_t) i].length)
                     {
                         middleClipT = mt;
                         middleClipI = i;
@@ -2022,7 +2029,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         const int lane = laneAtY(t, e.y);
         const double beat = xToBeat((float) e.x);
         for (int i = (int) cl.size(); --i >= 0;)
-            if (cl[(size_t) i].lane == lane && beat >= cl[(size_t) i].start && beat < cl[(size_t) i].start + cl[(size_t) i].length)
+            if (inRow(t, cl[(size_t) i].lane, lane) && beat >= cl[(size_t) i].start && beat < cl[(size_t) i].start + cl[(size_t) i].length)
             {
                 if (isSelected(t, i))
                 {
@@ -2091,7 +2098,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         const double beat = xToBeat((float) e.x);
         const int lane = laneAtY(t, e.y);
         for (int i = (int) clips.size(); --i >= 0;)
-            if (clips[(size_t) i].lane == lane && beat >= clips[(size_t) i].start && beat < clips[(size_t) i].start + clips[(size_t) i].length)
+            if (inRow(t, clips[(size_t) i].lane, lane) && beat >= clips[(size_t) i].start && beat < clips[(size_t) i].start + clips[(size_t) i].length)
             {
                 selectedClip = i;
                 dragTrack = t;
@@ -2113,7 +2120,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                         dragGroup = true;
                         groupGrab = beat;
                         groupGrabTrack = t;
-                        groupGrabLane = laneAtY(t, e.y);
+                        groupGrabLane = isCollapsed(t) ? clips[(size_t) i].lane : laneAtY(t, e.y);
                         groupDTrack = groupDLane = 0;
                         collapseTrack = t;
                         collapseClip = i;
@@ -2308,9 +2315,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
                         for (int i = 0; i < (int) song.tracks[(size_t) t].clips.size(); ++i)
                         {
                             const auto& c = song.tracks[(size_t) t].clips[(size_t) i];
-                            const int lane = isCollapsed(t) ? 0 : c.lane;
-                            if (isCollapsed(t) && c.lane > 0)
-                                continue;
+                            const int lane = c.lane;
                             const juce::Rectangle<int> r((int) beatToX(c.start), clipTop(t, lane), (int) wpx(c.start, c.length), clipRowH(t, lane) - 3);
                             if (r.intersects(marqueeRect) && std::find(sel.begin(), sel.end(), std::make_pair(t, i)) == sel.end())
                                 sel.emplace_back(t, i);
@@ -2432,7 +2437,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
                 minLane = juce::jmin(minLane, song.tracks[(size_t) sel.first].clips[(size_t) sel.second].lane);
             }
         groupDTrack = dT;
-        groupDLane = juce::jmax(-minLane, laneAtY(curTrack, e.y) - groupGrabLane);
+        groupDLane = isCollapsed(curTrack) ? 0 : juce::jmax(-minLane, laneAtY(curTrack, e.y) - groupGrabLane);   // (a folded track has no lanes to aim at)
         if (groupDTrack == 0 && groupDLane == 0)   // sideways only: stop where a clip is in the way
             groupDelta = SongEdit::stopAtClips(song, allSelected(), groupDelta);
         repaint();
@@ -2448,6 +2453,8 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         if (dragTrack < numTracks() && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
         {
             const auto& dragged = song.tracks[(size_t) dragTrack].clips[(size_t) dragClip];
+            if (ghostTrack == dragTrack && isCollapsed(ghostTrack))
+                ghostLane = dragged.lane;   // moved along a folded track: it stays on its lane
             // Alt: a clip that fits into a bar snaps to the start of the nearest bar (its rhythm slot).
             if (e.mods.isAltDown() && dragged.length <= song.barBeats() + 1.0e-9)
                 ghostStart = juce::jmax(0.0, std::round(ghostStart / song.barBeats()) * song.barBeats());

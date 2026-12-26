@@ -84,7 +84,9 @@ host.closeSteps(); sent.length = 0; k.update();
 assert.ok(sent.includes('182 29 2'));
 
 // knobs: volume, pan, reverb; no attack on drums, but on a synth
-k.message(0xbf, 28, 127); assert.equal(host.song.tracks[0].volume, 1);
+k.message(0xbf, 28, 127); assert.equal(host.song.tracks[0].volume, M.MAX_VOLUME);   // the fader's end: +12 dB
+assert.equal(k.knobPosition(7), 127);
+assert.equal(k.knobValueText(7), '+12.0 dB');
 k.message(0xbf, 27, 65); assert.equal(host.song.tracks[0].pan, 0);
 k.message(0xbf, 25, 64); assert.ok(Math.abs(host.song.tracks[0].effects[0].p[2] - 64 / 127) < 1e-6 && host.song.tracks[0].effects[0].type === 2);
 k.message(0xbf, 23, 127); assert.ok(!host.song.tracks[0].env.custom);

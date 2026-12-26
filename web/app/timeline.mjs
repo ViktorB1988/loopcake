@@ -32,6 +32,7 @@ export class Timeline {
     this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
     this.autoModes = [];      // per track: volume lines hidden / shown / editable
     this.levels = new Array(16).fill(0);   // what each track plays right now, shown inside its fader
+    this.peaks = new Array(16).fill(0);
     this.drags = 0; this.menus = new ContextMenus(app, this); this.dropLine = null;
     this.touch = new TimelineTouch(this); this.touchUi = false;
     this.setSong(app.history.current);
@@ -61,7 +62,14 @@ export class Timeline {
     if (Math.abs(at - v.viewStart) * v.ppb >= 0.5) { v.viewStart = at; this.redraw(); }
   }
   // peaks: [0..15] the tracks
-  meters(peaks) { if (peaks) this.levels = this.levels.map((level, t) => decay(level, peaks[t])); }
+  meters(peaks) {   // the faders glide after the level: a soft rise, a slow fall
+    if (!peaks) return;
+    this.peaks = this.peaks.map((level, t) => decay(level, peaks[t]));
+    this.levels = this.levels.map((shown, t) => {
+      const to = this.peaks[t], next = shown + (to - shown) * (to > shown ? 0.22 : 0.07);
+      return next < 0.002 && to < 0.002 ? 0 : next;
+    });
+  }
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
 
   resize() {
@@ -189,7 +197,7 @@ export class Timeline {
   drawFader(ctx, t, r, tr, col) {
     const lane = r.lane === undefined ? null : tr.laneSet[r.lane];
     const volume = r.lane === undefined ? tr.volume : lane?.volume ?? 1;
-    const level = Math.min(1, Math.max(0, volume)), x = r.x + level * r.w, cy = r.y + r.h / 2;
+    const level = Math.min(M.MAX_VOLUME, Math.max(0, volume)), x = r.x + M.gainToFader(level) * r.w, cy = r.y + r.h / 2;
     const silent = tr.mute || !!lane?.muted, colour = silent ? faded(col) : col;
     const wedge = new Path2D();
     wedge.moveTo(r.x, cy + 5); wedge.lineTo(r.x + r.w, cy + 5); wedge.lineTo(r.x + r.w, cy - 5); wedge.closePath();
@@ -200,7 +208,12 @@ export class Timeline {
     };
     fillTo(x - r.x, colour, 0.45);
     const playing = r.lane === undefined ? this.levels[t] ?? 0 : 0;
-    if (playing > 0.001) fillTo(r.w * Math.min(1, playing), playing > 0.95 ? C.alert : playing > 0.7 ? C.armedMark : mixHex(col, '#ffffff', 0.2), silent ? 0.45 : 1);
+    if (playing > 0.001) {   // the colour turns gradually too: to amber when loud, to red close to the top
+      const part = (from, width) => Math.min(1, Math.max(0, (playing - from) / width));
+      const bright = mixHex(col, '#ffffff', 0.2);
+      fillTo(r.w * Math.sqrt(Math.min(1, playing)), part(0.9, 0.08) ? mixHex(C.armedMark, C.alert, part(0.9, 0.08)) : mixHex(bright, C.armedMark, part(0.62, 0.16)), silent ? 0.45 : 1);
+    }
+    ctx.fillStyle = alpha(C.dim, 0.7); ctx.fillRect(r.x + M.UNITY_FADER * r.w, cy - 2, 1, 7);   // 0 dB: to the right of it the fader boosts
     if (this.drag?.kind !== 'param' || this.drag.p.t !== t || this.drag.p.lane !== r.lane) return;
     const lx = Math.max(r.x, Math.min(r.x + r.w - 54, x - 27));
     ROUND(ctx, lx, r.y - 17, 54, 16, 3); ctx.fillStyle = C.bg; ctx.fill();
@@ -208,7 +221,7 @@ export class Timeline {
     ctx.fillText(dbText(level), lx + 27, r.y - 8.5); ctx.textAlign = 'left';
   }
   setParamAt(p, x, drag) {
-    const value = this.view.paramValue(p, x);
+    const value = M.faderToGain(M.snapUnity(this.view.paramValue(p, x)));   // (paramValue: the place along the fader)
     if (p.lane === undefined) this.app.setParam(p.t, p.key, value, drag);
     else this.app.setLaneVolume(p.t, p.lane, value, drag);
   }
@@ -536,7 +549,7 @@ export class Timeline {
       if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
       d.moved = true;
       const dT = Math.max(0, Math.min(d.song.tracks.length - 1, v.trackAt(y) < 0 ? d.track0 : v.trackAt(y))) - d.track0;
-      const tn = d.track0 + dT, dL = v.laneAt(tn, y) - d.song.tracks[d.t].clips[d.i].lane;
+      const tn = d.track0 + dT, dL = v.dropLanes(tn, y, d.song.tracks[d.t].clips[d.i].lane, dT, d.sel.length > 1);
       const r = M.moveClipsTo(d.song, d.sel, this.dragDelta(d, x, e.altKey, dT, dL), dT, dL);
       if (r && !this.collides(r.song, r.placed)) { this.preview = r.song; this.sel = r.placed; this.dropOK = true; }
       else this.dropOK = false;

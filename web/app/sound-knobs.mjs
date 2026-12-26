@@ -1,6 +1,7 @@
 // The sliders of the Sound view (the knobs of Source/SoundPanel.h): their boxes, ranges and value texts, the envelope curve and
 // what "has a sound of its own". Slider values are 0..1. No DOM: tested by web/test_sound.mjs.
 import * as M from '../model.mjs';
+import { dbText } from './mixer.mjs';
 import * as E from './env-model.mjs';
 
 const f = Math.fround;
@@ -88,7 +89,7 @@ export const GROUPS = [
   { title: 'Unison', row: 1, knobs: [patchKnob('Detune', 'detune'), patchKnob('Spread', 'spread')] },
   // the instrument's own settings: titled with its name, shown only if it has any
   { title: 'Special', row: 1, special: true, knobs: Array.from({ length: MAX_EXTRAS }, (_, k) => extraKnob(k)) },
-  { title: 'Output', row: 1, knobs: [{ id: 'volume', name: 'Volume', works: () => true, get: (tr) => tr.volume, standard: () => M.newTrack().volume, set: (tr, v) => { tr.volume = f(v); }, text: percent }] },
+  { title: 'Output', row: 1, knobs: [{ id: 'volume', name: 'Volume', works: () => true, get: (tr) => M.gainToFader(tr.volume), standard: () => M.gainToFader(M.newTrack().volume), set: (tr, v) => { tr.volume = f(M.faderToGain(v)); }, text: (v) => dbText(M.faderToGain(v)) }] },
 ];
 
 // Outside the synth, cutoff and resonance are the instrument's tone and decay.

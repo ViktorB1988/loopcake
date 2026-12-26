@@ -126,6 +126,8 @@
 #mixer b,#mixer small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.85em} #mixer small,#mixer output{color:var(--dim)} #mixer output{font-size:.8em}
 #mixer input.pan{width:80px} #mixer .level{display:flex;gap:8px;flex:1;min-height:60px}
 #mixer input.fader{writing-mode:vertical-lr;direction:rtl;width:24px;height:100%;margin:0}
+#mixer .strip:not(.master) .level{position:relative} #mixer .strip:not(.master) input.fader{position:relative}
+#mixer .strip:not(.master) .level::before{content:'';position:absolute;left:0;top:calc(25% + 4px);width:24px;height:1px;background:var(--dim)}   /* 0 dB */
 #mixer .meter{position:relative;width:8px;background:var(--control);border-radius:2px;overflow:hidden} #mixer .meter i{position:absolute;left:0;bottom:0;width:100%;height:0;background:var(--track,var(--accent))}
 #mixer .meter[data-hot="1"] i{background:var(--armedMark)} #mixer .meter[data-hot="2"] i{background:var(--alert)}
 #mixer .btns{display:flex;gap:3px} #mixer .btns button{padding:1px 6px;font-size:.8em;min-height:0}

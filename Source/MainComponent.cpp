@@ -922,6 +922,22 @@ bool MainComponent::keyStateChanged(bool)
     return false;
 }
 
+bool MainComponent::spaceBar(bool repeat)
+{
+    if (exporting || dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()) != nullptr)
+        return false;
+    if (auto* editor = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()))
+        if (! editor->isEmpty())   // (an empty search box has no use for a space)
+            return false;
+    if (! repeat)
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)]
+        {
+            if (safe != nullptr)
+                safe->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+        });
+    return true;
+}
+
 bool MainComponent::keyPressed(const juce::KeyPress& k)
 {
     if (virtualKeyboard)

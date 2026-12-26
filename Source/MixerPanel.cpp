@@ -59,7 +59,9 @@ void MixerPanel::paint(juce::Graphics& g)
         const auto f = faderRect(t);
         g.setColour(control);
         g.fillRoundedRectangle(f.toFloat().reduced(4.0f, 0.0f), 3.0f);
-        const float fy = (float) f.getBottom() - tr.volume * (float) f.getHeight();
+        const float fy = (float) f.getBottom() - gainToFader(tr.volume) * (float) f.getHeight();
+        g.setColour(dim.withAlpha(0.7f));   // 0 dB
+        g.fillRect((float) f.getX() - 4.0f, (float) f.getBottom() - unityFader * (float) f.getHeight(), (float) f.getWidth() + 8.0f, 1.0f);
         g.setColour(tc.withAlpha(tr.mute ? 0.3f : 0.8f));
         g.fillRoundedRectangle(juce::Rectangle<float>((float) f.getX() + 4.0f, fy, (float) f.getWidth() - 8.0f, (float) f.getBottom() - fy), 3.0f);
         g.setColour(text);
@@ -79,7 +81,7 @@ void MixerPanel::paint(juce::Graphics& g)
         // value
         g.setColour(dim);
         g.setFont(Palette::fs(11.5f));
-        const juce::String db = tr.volume < 0.001f ? juce::String("-inf") : juce::String(20.0f * std::log10(tr.volume), 1);
+        const juce::String db = tr.volume < 0.001f ? juce::String("-inf") : (tr.volume > 1.005f ? "+" : "") + juce::String(20.0f * std::log10(tr.volume), 1);
         g.drawText(db + " dB", s.getX(), s.getBottom() - 74, s.getWidth(), 16, juce::Justification::centred);
 
         // mute + effects
@@ -174,7 +176,7 @@ void MixerPanel::setVolumeFromY(int t, int y)
     const auto f = faderRect(t);
     const float v = juce::jlimit(0.0f, 1.0f, (float) (f.getBottom() - y) / (float) f.getHeight());
     if (t == masterTrack) { if (onSetMaster) onSetMaster(v); }
-    else if (onSetVolume) onSetVolume(t, v);
+    else if (onSetVolume) onSetVolume(t, faderToGain(std::abs(v - unityFader) < 0.015f ? unityFader : v));
 }
 
 void MixerPanel::setPanFromX(int t, int x)

@@ -683,9 +683,14 @@ private:
         group("OUTPUT", 1);
         auto& volume = add("Volume");
         volume.works = [](const Track&) { return true; };
-        volume.get = [](const Track& t) { return t.volume; };
-        volume.standard = [](const Track&) { return Track().volume; };
-        volume.set = [](Track& t, float v) { t.volume = v; };
+        volume.get = [](const Track& t) { return gainToFader(t.volume); };
+        volume.standard = [](const Track&) { return gainToFader(Track().volume); };
+        volume.text = [](float v)
+        {
+            const float gain = faderToGain(v);
+            return gain < 0.001f ? juce::String("-inf") : (gain > 1.005f ? "+" : "") + juce::String(20.0f * std::log10(gain), 1) + " dB";
+        };
+        volume.set = [](Track& t, float v) { t.volume = faderToGain(v); };
     }
 
     BarLook look;

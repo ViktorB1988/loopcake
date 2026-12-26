@@ -4,7 +4,7 @@ import * as M from '../model.mjs';
 import { trackColour } from './palette.mjs';
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-export const dbText = (v) => (v < 0.001 ? '-inf' : (20 * Math.log10(v)).toFixed(1)) + ' dB';
+export const dbText = (v) => (v < 0.001 ? '-inf' : (v > 1.005 ? '+' : '') + (20 * Math.log10(v)).toFixed(1)) + ' dB';
 export const panText = (v) => (Math.abs(v) < 0.005 ? 'Pan C' : (v < 0 ? 'Pan L' : 'Pan R') + Math.round(Math.abs(v) * 100));
 export const snapPan = (v) => (Math.abs(v) < 0.08 ? 0 : v);
 // The meters fall back by 0.86 per step (30 a second), as on the desktop.
@@ -27,7 +27,7 @@ export class Mixer {
     this.strips.forEach((s, i) => {
       const master = i === song.tracks.length, tr = master ? null : song.tracks[i];
       const volume = master ? song.master : tr.volume;
-      if (s.fader !== document.activeElement) s.fader.value = volume;
+      if (s.fader !== document.activeElement) s.fader.value = master ? volume : M.gainToFader(volume);
       s.db.textContent = dbText(volume);
       if (master) return;
       if (s.pan !== document.activeElement) s.pan.value = tr.pan;
@@ -58,9 +58,10 @@ export class Mixer {
     const master = !tr, s = {};
     s.level = el('i'); s.meter = el('div', { className: 'meter' }, s.level);
     s.fader = this.slider({ min: 0, max: 1, className: 'fader' }, (v, k) => {
-      if (master) this.app.setMaster(v, k); else this.app.setParam(t, 'volume', v, k);
-      s.db.textContent = dbText(v);
-    }, master ? 1 : 0.8);
+      const gain = master ? v : M.faderToGain(M.snapUnity(v));   // the track faders boost up to +12 dB
+      if (master) this.app.setMaster(gain, k); else this.app.setParam(t, 'volume', gain, k);
+      s.db.textContent = dbText(gain);
+    }, master ? 1 : M.gainToFader(0.8));
     s.fader.setAttribute('aria-label', (master ? 'Master' : tr.name) + ' volume');
     s.db = el('output');
     const name = el('b', { textContent: master ? 'Master' : tr.name || 'Track ' + (t + 1) });

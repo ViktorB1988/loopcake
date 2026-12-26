@@ -136,6 +136,7 @@ public:
         return g;
     }
     float meterLevels[maxTracks] {};   // 0 .. 1, set by the owner ~30 times a second
+    float sliderLevels[maxTracks] {};  // the same, smoothed, as the volume sliders show it
     // Keys held on the controller grow as a note from where they were pressed until they are released.
     void trackHeldNotes()
     {
@@ -169,7 +170,17 @@ public:
         repaint();
     }
     void deselectEverything();   // no clip and no track highlighted
-    void repaintMeters() { repaint(0, 0, headerW, getHeight()); }
+    void repaintMeters()
+    {
+        for (int t = 0; t < maxTracks; ++t)   // the sliders glide after the level: a soft rise, a slow fall
+        {
+            float& shown = sliderLevels[t];
+            shown += (meterLevels[t] - shown) * (meterLevels[t] > shown ? 0.22f : 0.07f);
+            if (shown < 0.002f && meterLevels[t] < 0.002f)
+                shown = 0.0f;
+        }
+        repaint(0, 0, headerW, getHeight());
+    }
 
     int armedTrack = 0;         // receives live MIDI and new recordings; -1 = no track is highlighted
     bool lit(int t) const { return t == armedTrack; }   // only the highlighted track is drawn at full strength (a highlighted clip does not light up its track by itself); with no highlight all tracks look like "not highlighted"
@@ -326,7 +337,9 @@ private:
             y += blockH(i);
         return y;
     }
-    int clipTop(int t, int lane) const { return laneTop(t) + juce::jmax(0, lane) * laneHeight(t); }
+    int clipTop(int t, int lane) const { return laneTop(t) + (isCollapsed(t) ? 0 : juce::jmax(0, lane) * laneHeight(t)); }
+    // Is a clip on `clipLane` in the row under a point of lane `lane`? A folded track shows all its lanes in one row.
+    bool inRow(int t, int clipLane, int lane) const { return isCollapsed(t) || clipLane == lane; }
     int clipRowH(int t, int) const { return laneHeight(t); }
     int laneAtY(int t, int y) const
     {

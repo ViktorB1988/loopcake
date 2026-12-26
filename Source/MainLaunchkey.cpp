@@ -405,7 +405,8 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
                 break;
             }
         }
-        say(juce::String(knobNames[knob]) + "  " + juce::String(juce::roundToInt(v * 100.0f)) + " %");
+        say(juce::String(knobNames[knob]) + "  "   // the volume knob reads in decibels, the others in percent
+              + (knob == 7 ? dbText(faderToGain(v)) : juce::String(juce::roundToInt(v * 100.0f)) + " %"));
     }
 
     // Makes a turned knob heard, as one undo step per turn (the notes that sound carry on).
@@ -440,7 +441,7 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
             case 4: v = mix(EffectType::reverb); break;
             case 5: v = mix(EffectType::delay); break;
             case 6: v = (tr.pan + 1.0f) * 0.5f; break;
-            default: v = tr.volume; break;
+            default: v = gainToFader(tr.volume); break;
         }
         return juce::jlimit(0, 127, juce::roundToInt(v * 127.0f));
     }
@@ -469,12 +470,19 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         out->sendMessageNow(juce::MidiMessage::createSysExMessage(data.data(), (int) data.size()));
     }
 
+    static juce::String dbText(float gain)
+    {
+        return gain < 0.001f ? juce::String("-inf dB") : (gain > 1.005f ? "+" : "") + juce::String(20.0f * std::log10(gain), 1) + " dB";
+    }
+
     // What a knob changes and where it stands now.
     juce::String knobValueText(int knob) const
     {
         const auto& tr = owner.song.tracks[(size_t) owner.armedTrack];
         if ((knob == 2 || knob == 3) && !instrumentHasEnvelope(tr.instrument))
             return "not available";
+        if (knob == 7)
+            return dbText(tr.volume);
         if (knob == 6)
         {
             const int pan = juce::roundToInt(tr.pan * 100.0f);

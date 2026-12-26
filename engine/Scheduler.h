@@ -96,11 +96,11 @@ namespace engine
                     return;
                 int velocity = std::clamp((int) std::lround(note.velocity * 127.0f), 0, 127);
                 const float fader = laneVolumeByVelocity ? laneSettingsOf(trk, clip.lane).volume : 1.0f;
-                if (fader < 1.0f)
+                if (fader != 1.0f)   // (a boost can only make soft notes harder: 127 is the limit)
                 {
                     if (fader <= 0.0f)
                         return;
-                    velocity = std::max(1, (int) std::lround((float) velocity * fader));
+                    velocity = std::clamp((int) std::lround((float) velocity * fader), 1, 127);
                 }
                 if (start >= b0 && start < b1)
                     out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, offsetOf(start)));

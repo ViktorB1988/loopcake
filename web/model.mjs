@@ -47,6 +47,20 @@ const EXTRA_KEYS = ['extra0', 'extra1', 'extra2', 'extra3', 'extra4'];
 export const PATCH_KEYS = Object.keys(newPatch()).filter((k) => !k.startsWith('extra'));   // the 0..1 controls every instrument has
 export const newArp = () => ({ on: false, pattern: 0, rate: 2, octaves: 1, gate: f(0.6) });
 // Sound settings of a take lane or of a single clip; whatever is not "own" follows the track (or the lane).
+// Track and lane faders reach +12 dB (as in engine/Song.h). Along a fader: the gain itself up to 0 dB (at three quarters),
+// decibels above it. The master stays 0..1.
+export const MAX_VOLUME = Math.fround(3.9810717), UNITY_FADER = 0.75;
+export function faderToGain(position) {
+  const p = Math.min(1, Math.max(0, position));
+  return p <= UNITY_FADER ? p / UNITY_FADER : Math.pow(10, (p - UNITY_FADER) / (1 - UNITY_FADER) * 12 / 20);
+}
+export function gainToFader(gain) {
+  const g = Math.min(MAX_VOLUME, Math.max(0, gain));
+  return g <= 1 ? g * UNITY_FADER : UNITY_FADER + 20 * Math.log10(g) / 12 * (1 - UNITY_FADER);
+}
+// A fader dragged close to 0 dB goes there (the timeline and the mixer).
+export const snapUnity = (position) => (Math.abs(position - UNITY_FADER) < 0.015 ? UNITY_FADER : position);
+
 export const newLane = () => ({ muted: false, volume: 1, ownSound: false, cutoff: f(0.65), resonance: f(0.1), env: newEnv(), ownPan: false, pan: 0,
   ownArp: false, arp: newArp(), ownFx: false, effects: [] });
 export const laneAny = (l) => l.ownSound || l.ownPan || l.ownFx || l.ownArp;
@@ -211,7 +225,7 @@ function readLaneBlock(lv) {
   const ls = newLane();
   if (!isObj(lv)) return ls;
   ls.muted = !!lv.muted;
-  if ('volume' in lv) ls.volume = f(clamp(num(lv.volume, 1), 0, 1));
+  if ('volume' in lv) ls.volume = f(clamp(num(lv.volume, 1), 0, MAX_VOLUME));
   if ('cutoff' in lv) {
     ls.ownSound = true;
     ls.cutoff = f(clamp(num(lv.cutoff, 0.65), 0, 1));
@@ -273,7 +287,7 @@ export function parseProject(root) {
     if (tr.instrument === INSTRUMENT_VST && !tr.vstId) tr.instrument = 0;
     tr.cutoff = 'cutoff' in tvv ? unit(tvv.cutoff, legacyCutoff) : legacyCutoff;
     tr.resonance = 'resonance' in tvv ? unit(tvv.resonance, legacyRes) : legacyRes;
-    tr.volume = unit(tvv.volume, 0.8);
+    tr.volume = f(clamp(num(tvv.volume, 0.8), 0, MAX_VOLUME));
     tr.pan = 'pan' in tvv ? f(clamp(num(tvv.pan, 0), -1, 1)) : 0;
     tr.mute = !!tvv.mute;
     tr.collapsed = !!tvv.collapsed;
@@ -784,7 +798,7 @@ export const changeTrack = (song, t, change) => !validTrack(song, t) ? null : ed
 // A lane's own fader, on top of the track's (lanes below the first). Trailing blocks that say nothing are dropped.
 const laneDefault = (l) => !laneAny(l) && !l.muted && l.volume === 1;
 export function setLaneVolume(song, t, lane, volume) {
-  const v = f(clamp(volume, 0, 1));
+  const v = f(clamp(volume, 0, MAX_VOLUME));
   if (!validTrack(song, t) || lane < 1 || lane >= MAX_LANES || (song.tracks[t].laneSet[lane]?.volume ?? 1) === v) return null;
   return changeTrack(song, t, (tr) => {
     while (tr.laneSet.length <= lane) tr.laneSet.push(newLane());

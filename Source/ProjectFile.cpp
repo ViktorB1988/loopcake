@@ -411,7 +411,8 @@ namespace ProjectFile
                     track.instrument = Instrument::synth;
                 track.cutoff = unit(tv.getProperty("cutoff", {}), legacyCutoff);
                 track.resonance = unit(tv.getProperty("resonance", {}), legacyRes);
-                track.volume = unit(tv.getProperty("volume", {}), 0.8f);
+                const auto volume = tv.getProperty("volume", {});
+                track.volume = volume.isVoid() ? 0.8f : juce::jlimit(0.0f, maxVolume, (float) (double) volume);
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
                 track.collapsed = (bool) tv.getProperty("collapsed", false);
@@ -506,7 +507,7 @@ namespace ProjectFile
                         LaneSettings ls;
                         ls.muted = (bool) lv.getProperty("muted", false);
                         if (!track.laneSet.empty())   // (lane 1 has no fader of its own: it is the track's row)
-                            ls.volume = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("volume", 1.0));
+                            ls.volume = juce::jlimit(0.0f, maxVolume, (float) (double) lv.getProperty("volume", 1.0));
                         if (lv.hasProperty("cutoff"))
                         {
                             ls.ownSound = true;

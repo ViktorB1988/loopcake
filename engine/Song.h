@@ -360,13 +360,28 @@ struct SoundPatch
 
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
 // synth and "tone / decay" for the drum machine and the piano.
+// Track and lane faders reach +12 dB. Along a fader: the gain itself up to 0 dB (at three quarters), decibels above it.
+constexpr float maxVolume = 3.9810717f, unityFader = 0.75f;
+
+inline float faderToGain(float position)
+{
+    position = std::clamp(position, 0.0f, 1.0f);
+    return position <= unityFader ? position / unityFader : std::pow(10.0f, (position - unityFader) / (1.0f - unityFader) * 12.0f / 20.0f);
+}
+
+inline float gainToFader(float gain)
+{
+    gain = std::clamp(gain, 0.0f, maxVolume);
+    return gain <= 1.0f ? gain * unityFader : unityFader + 20.0f * std::log10(gain) / 12.0f * (1.0f - unityFader);
+}
+
 struct Track
 {
     std::string name = "Track 1";
     Instrument instrument = Instrument::synth;
     float cutoff = 0.65f;      // 0..1
     float resonance = 0.1f;    // 0..1
-    float volume = 0.8f;       // 0..1
+    float volume = 0.8f;       // gain, 0 .. maxVolume
     float pan = 0.0f;          // -1 (left) .. +1 (right)
     bool mute = false;
     std::string vstId, vstName, vstState;   // only for Instrument::vst: plugin identifier, display name, saved state (base64)

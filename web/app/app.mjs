@@ -1,6 +1,7 @@
 // Loopcake web app: ties the timeline view to the song history and the engine.
 import { uiScale, setUiScale, local, viewWidth } from './scale.mjs';
 import { EngineClient } from '../host/engine-client.mjs';
+import { spaceBar } from './space-bar.mjs';
 import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
 import { Timeline } from './timeline.mjs';
@@ -348,7 +349,7 @@ const learnPanel = new LearnPanel($('learn'), midiLearn);
 function runMidiAction(action, v) {
   const t = app.armed, song = history.current, step = (d) => app.arm(Math.max(0, Math.min(song.tracks.length - 1, t + d)));
   if (v !== undefined && action !== 'tempo') {
-    if (t >= 0) app.setParam(t, action, action === 'pan' ? (Math.abs(v - 0.5) < 0.03 ? 0 : v * 2 - 1) : v, 'midi');
+    if (t >= 0) app.setParam(t, action, action === 'pan' ? (Math.abs(v - 0.5) < 0.03 ? 0 : v * 2 - 1) : action === 'volume' ? M.faderToGain(v) : v, 'midi');
     return;
   }
   if (action === 'tempo') { if (!playing) { changeSong('bpm', Math.round(40 + v * 200), 'midi-bpm'); showSong(); } }
@@ -874,6 +875,7 @@ function exportSong(kind) {
   worker.onerror = (e) => done('WAV export failed: ' + (e.message || 'the worker did not start'), true);
   worker.postMessage({ snapshot: writeSnapshot(song), song, wasmUrl: new URL('../host/engine.wasm', location.href).href });
 }
+spaceBar(window, () => (stepRec.on ? stepRec.advance(1) : togglePlay()));   // Space: from anywhere in the app
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();

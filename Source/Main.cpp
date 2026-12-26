@@ -8,6 +8,44 @@
  #include <dwmapi.h>
 #endif
 
+#if JUCE_WINDOWS
+namespace
+{
+    // Space is play / stop wherever the keyboard focus is: in a panel, a list, a dialog or a plugin's own window
+    // (whose native controls never pass keys on). So it is taken from the message queue, before any window sees it.
+    HHOOK spaceHook = nullptr;
+    juce::Component::SafePointer<MainComponent> spaceTarget;
+
+    // Is something being typed into a plugin's own window? Its text boxes are either native ones or, drawn by the plugin
+    // itself (as JUCE does), show a system caret. Loopcake's own windows are judged by spaceBar().
+    bool typingInPlugin(HWND target)
+    {
+        wchar_t name[64] = {};
+        GetClassNameW(target, name, 63);
+        if (wcsstr(name, L"Edit") != nullptr || wcsstr(name, L"EDIT") != nullptr)
+            return true;
+        for (int i = juce::ComponentPeer::getNumPeers(); --i >= 0;)
+            if (juce::ComponentPeer::getPeer(i)->getNativeHandle() == target)
+                return false;
+        GUITHREADINFO info {};
+        info.cbSize = sizeof(info);
+        return GetGUIThreadInfo(GetCurrentThreadId(), &info) && info.hwndCaret != nullptr;
+    }
+
+    LRESULT CALLBACK spaceProc(int code, WPARAM wParam, LPARAM lParam)
+    {
+        auto* m = reinterpret_cast<MSG*>(lParam);
+        if (code == HC_ACTION && wParam == PM_REMOVE && m->message == WM_KEYDOWN && m->wParam == VK_SPACE && spaceTarget != nullptr
+            && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0)
+        {
+            if (! typingInPlugin(m->hwnd) && spaceTarget->spaceBar((m->lParam & (1 << 30)) != 0))
+                m->message = WM_NULL;
+        }
+        return CallNextHookEx(spaceHook, code, wParam, lParam);
+    }
+}
+#endif
+
 class CustomDAWApplication : public juce::JUCEApplication
 {
 public:
@@ -34,9 +72,21 @@ public:
             }
         }
         window = std::make_unique<MainWindow>(getApplicationName());
+       #if JUCE_WINDOWS
+        spaceTarget = dynamic_cast<MainComponent*>(window->getContentComponent());
+        spaceHook = SetWindowsHookExW(WH_GETMESSAGE, spaceProc, nullptr, GetCurrentThreadId());
+       #endif
     }
 
-    void shutdown() override { window.reset(); }
+    void shutdown() override
+    {
+       #if JUCE_WINDOWS
+        if (spaceHook != nullptr)
+            UnhookWindowsHookEx(spaceHook);
+        spaceHook = nullptr;
+       #endif
+        window.reset();
+    }
 
     void systemRequestedQuit() override
     {

@@ -64,7 +64,7 @@ namespace engine::snapshot
         void readLane(Reader& r, LaneSettings& ls)
         {
             ls.muted = r.next() != 0.0;
-            ls.volume = std::clamp((float) r.next(), 0.0f, 1.0f);
+            ls.volume = std::clamp((float) r.next(), 0.0f, maxVolume);
             ls.ownSound = r.next() != 0.0;
             ls.cutoff = (float) r.next(); ls.resonance = (float) r.next();
             ls.env.custom = r.next() != 0.0;

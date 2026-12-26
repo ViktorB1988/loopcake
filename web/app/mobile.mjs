@@ -1,5 +1,6 @@
 // The phone view (see "Mobile view" in design.html): one view at a time with tabs at the bottom, a thumb transport,
 // edit buttons while clips are selected, pads, and menus as sheets. The desktop controls are moved, not duplicated.
+import * as M from '../model.mjs';
 import { popupMenu, popupText, closePopup } from './popup.mjs';
 import { Pads } from './pads.mjs';
 
@@ -111,7 +112,7 @@ export function initMobile(h) {
     if (!phone) return;
     const tr = app.history.current.tracks[t];
     popupMenu(0, 0, [tr.name,
-      slider('Volume', tr.volume, 0, 1, (v, id) => app.setParam(t, 'volume', v, id)),
+      slider('Volume', M.gainToFader(tr.volume), 0, 1, (v, id) => app.setParam(t, 'volume', M.faderToGain(M.snapUnity(v)), id)),
       slider('Pan', tr.pan, -1, 1, (v, id) => app.setParam(t, 'pan', v, id)),
       ['Instrument...', () => app.pickInstrument(t, 0)], ['Sound...', () => app.openSoundView(t)],
       ['Copy sound', () => app.copySound(t)], ['Paste sound', () => app.pasteSound(t), { enabled: app.canPasteSound() }],
