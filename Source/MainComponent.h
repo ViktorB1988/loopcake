@@ -43,6 +43,14 @@ public:
     std::function<void()> onThemeChanged;   // the window recolours its frame
     void setTheme(int index);               // Palette::Theme
     void requestQuit();
+    // What the auto-save knows about a tab.
+    struct CloudSync
+    {
+        unsigned edits = 0;        // counts the edits of this tab
+        bool behind = false;       // edited since the cloud got it
+        bool paused = false;       // waiting for a manual save
+        juce::uint32 sentAt = 0;   // when it was last sent (0 = not yet)
+    };
     // Several projects can be open at once (tabs above the transport bar). The live one is in the members below; the others are parked here.
     struct OpenProject
     {
@@ -53,6 +61,7 @@ public:
         bool dirty = false;
         double position = 0.0;
         Cloud::Link cloud;
+        CloudSync sync;
         int key = 0;         // tells the tabs apart for the clipboard (0 = not asked yet)
     };
     int activeProjectKey();
@@ -253,6 +262,13 @@ private:
     static void writeCloudLink(const juce::File&, const Cloud::Link&);
     static Cloud::Link cloudLinkOf(const juce::File&);
     void cloudOpen();
+    // Auto-save of projects that are stored in the cloud: does what Ctrl+S does, in the background.
+    void autoSaveToCloud();
+    void afterAutoSave(std::function<void()> then);   // runs `then` now, or once the running auto-save is done
+    void noteCloudEdit()   { ++cloudSync.edits; cloudSync.behind = true; }
+    bool cloudAutoSave = true;   // setting (File menu)
+    CloudSync cloudSync;         // of the live project
+    std::shared_ptr<std::atomic<bool>> autoSaveRunning = std::make_shared<std::atomic<bool>>(false);
     void cloudLoad(const juce::String& server, const juce::String& id, int rev, int latest);
     void newProject();
     // App settings (remembered between sessions in %APPDATA%\CustomDAW\settings.xml)

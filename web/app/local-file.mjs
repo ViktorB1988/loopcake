@@ -9,6 +9,8 @@ export const fileName = (name) => (name.replace(/[\\/:*?"<>|]+/g, '_') || 'song'
 const picked = async (pick) => { try { return await pick(); } catch (e) { if (e.name === 'AbortError') return null; throw e; } };
 export const pickOpen = () => picked(async () => (await globalThis.showOpenFilePicker({ types: TYPES }))[0]);
 export const pickSave = (name) => picked(() => globalThis.showSaveFilePicker({ types: TYPES, suggestedName: fileName(name) }));
+// Whether writing needs no question (the auto-save never asks).
+export const writable = async (handle) => !handle.queryPermission || await handle.queryPermission({ mode: 'readwrite' }) === 'granted';
 export async function write(handle, text) {
   // (after a reload the browser asks once more before it lets the page write)
   if (handle.queryPermission && await handle.queryPermission({ mode: 'readwrite' }) !== 'granted'

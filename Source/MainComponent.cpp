@@ -1082,6 +1082,8 @@ void MainComponent::timerCallback()
         if (!stepSeq.takeOwnEdit())
             stepSeq.reload();
     }
+    if (tick % 30 == 0)
+        autoSaveToCloud();
     if (editSerial != backedUpSerial && juce::Time::getMillisecondCounter() - lastEditMs > 1000)
     {
         backedUpSerial = editSerial;   // an edit was made and the user paused for a second: back it up right away

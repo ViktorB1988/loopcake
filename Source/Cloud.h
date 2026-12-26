@@ -11,6 +11,7 @@ namespace Cloud
         int rev = 0;
         juce::String user;
         juce::String server;
+        bool old = false;   // an earlier version was opened: no auto-save over the latest one until it is saved by hand
     };
 
     struct Session

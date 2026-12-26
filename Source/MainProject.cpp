@@ -219,6 +219,7 @@ void MainComponent::storeActiveProject()
     p.dirty = dirty;
     p.position = sequencer.getPositionBeats();
     p.cloud = cloudLink;
+    p.sync = cloudSync;
 }
 
 void MainComponent::loadProjectState(int index)
@@ -233,6 +234,7 @@ void MainComponent::loadProjectState(int index)
     projectName = p.name;
     dirty = p.dirty;
     cloudLink = p.cloud;
+    cloudSync = p.sync;
     if (p.position > 0.0)
         sequencer.setPositionBeats(p.position);
     autosaveFile().deleteFile();   // the backup belonged to the project that was on screen before
@@ -270,6 +272,7 @@ void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool f
     currentFile = f;
     projectName = {};
     cloudLink = f == juce::File() ? Cloud::Link() : cloudLinkOf(f);
+    cloudSync = {};
     dirty = isDirty;
     autosaveFile().deleteFile();
     refreshProjectTabs();
@@ -279,6 +282,11 @@ void MainComponent::closeProject(int index)
 {
     if (index < 0 || index >= (int) projects.size())
         return;
+    if (*autoSaveRunning)   // it updates the tab and its file: closing comes after that
+    {
+        afterAutoSave([this, index] { closeProject(index); });
+        return;
+    }
     if (index != activeProject)
         switchProject(index);   // what is closed is shown first (and can be saved)
     confirmDiscard([this, index]
@@ -327,6 +335,8 @@ void MainComponent::copyClipsToProject(int target)
     p.committed = p.song;
     p.redo.clear();
     p.dirty = true;
+    ++p.sync.edits;
+    p.sync.behind = true;
     refreshProjectTabs();
 }
 
@@ -394,7 +404,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, cloudAutoSave ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -408,6 +418,7 @@ void MainComponent::loadSettings()
         countIn = xml->getBoolAttribute("countIn", false);
         colourPerTrack = xml->getBoolAttribute("colourPerTrack", false);
         refreshAutoColours();
+        cloudAutoSave = xml->getBoolAttribute("cloudAutoSave", true);
         setFollow(xml->getBoolAttribute("followLine", false), xml->getBoolAttribute("followClip", false));
         quantizeRec = xml->getBoolAttribute("quantizeRec", false);
         sequencer.setClickStep(xml->getDoubleAttribute("clickStep", 1.0));
@@ -457,6 +468,7 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("countIn", countIn);
     xml.setAttribute("colourPerTrack", colourPerTrack);
     xml.setAttribute("followLine", followLine);
+    xml.setAttribute("cloudAutoSave", cloudAutoSave);
     xml.setAttribute("followClip", followClip);
     xml.setAttribute("quantizeRec", quantizeRec);
     xml.setAttribute("clickStep", sequencer.getClickStep());
@@ -506,6 +518,11 @@ void MainComponent::requestQuit()
 
 void MainComponent::quitStep(int from)
 {
+    if (*autoSaveRunning)   // quitting would cut the upload off
+    {
+        afterAutoSave([this, from] { quitStep(from); });
+        return;
+    }
     storeActiveProject();
     for (int k = from; k < (int) projects.size(); ++k)
         if (projects[(size_t) k].dirty)
@@ -518,6 +535,7 @@ void MainComponent::quitStep(int from)
                     cloudLink = projects[(size_t) k].cloud = {};
                 dirty = false;
                 projects[(size_t) k].dirty = false;
+                cloudSync.behind = projects[(size_t) k].sync.behind = false;   // what was discarded is not auto-saved
                 quitStep(k + 1);
             });
             return;
@@ -549,6 +567,7 @@ void MainComponent::saveSession(bool force)
             entry->setProperty("cloudRev", link.rev);
             entry->setProperty("cloudUser", link.user);
             entry->setProperty("cloudServer", link.server);
+            entry->setProperty("cloudOld", link.old);
             sig += link.id + ":" + juce::String(link.rev) + ":" + (live ? projectName : projects[(size_t) i].name) + ";";
         }
         list.add(juce::var(entry));
@@ -606,7 +625,7 @@ void MainComponent::restoreLastSession()
                     continue;                       // gone and nothing to restore
                 p.name = entry.getProperty("name", "").toString();
                 p.cloud = { entry.getProperty("cloudId", "").toString(), (int) entry.getProperty("cloudRev", 0), entry.getProperty("cloudUser", "").toString(),
-                            entry.getProperty("cloudServer", cloudLegacyServer()).toString() };
+                            entry.getProperty("cloudServer", cloudLegacyServer()).toString(), (bool) entry.getProperty("cloudOld", false) };
                 p.file = file;
                 p.committed = p.song;
                 restored.push_back(std::move(p));

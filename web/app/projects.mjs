@@ -4,7 +4,8 @@ import * as M from '../model.mjs';
 export class Projects {
   constructor(song, name) { this.tabs = [this.make(song, name)]; this.active = 0; }
   // cloud: { id, rev, user } of a tab that was saved to or opened from the cloud; fileId: the file on this computer (local-file.mjs)
-  make(song, name) { return { name: name || 'Untitled', history: new M.History(song), view: null, cloud: null, fileId: null }; }
+  // cloudSong: the song the cloud holds, for the auto-save (not stored: after a reload only a new edit counts)
+  make(song, name) { return { name: name || 'Untitled', history: new M.History(song), view: null, cloud: null, fileId: null, cloudSong: song }; }
   get current() { return this.tabs[this.active]; }
   add(song, name) { this.tabs.push(this.make(song, name)); this.active = this.tabs.length - 1; return this.current; }
   select(i) { if (i < 0 || i >= this.tabs.length || i === this.active) return false; this.active = i; return true; }

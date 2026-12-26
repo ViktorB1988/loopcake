@@ -512,6 +512,7 @@ void MainComponent::openPluginWindow(juce::AudioPluginInstance* plugin, const ju
             if (safe != nullptr)
             {
                 safe->pluginWindows.erase(key);
+                safe->noteCloudEdit();
                 safe->dirty = true;
             }
         });

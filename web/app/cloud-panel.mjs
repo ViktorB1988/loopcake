@@ -4,7 +4,7 @@ const when = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium
 const mb = (n) => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
 
 export class CloudPanel {
-  // host: { open(project, link) -> bool, current(tab = the one in front) -> { tab, name, data, link }, isOpen(tab), saved(tab, link), status(text, err) }
+  // host: { open(project, link) -> bool, current(tab = the one in front) -> { tab, name, song, data, link }, isOpen(tab), saved(tab, link, song), status(text, err) }
   constructor(box, api, host) {
     this.box = box; this.api = api; this.host = host; this.view = 0; this.queue = Promise.resolve();
     box.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.close(); e.stopPropagation(); });
@@ -71,18 +71,18 @@ export class CloudPanel {
 
   // Saves the song of `tab`; `copy` = as a new project, `rev` = over that revision, `where` = what the message calls the places,
   // `written` = where it is stored already. One upload after the other: a second press replaces what the first one stored.
-  save({ tab = this.host.current().tab, ...options } = {}) {
-    return this.queue = this.queue.then(() => this.upload(tab, options)).catch((e) => this.host.status(e.message, true));
-  }
+  save({ tab = this.host.current().tab, ...options } = {}) { return this.after(() => this.upload(tab, options)); }
+  // Every upload goes through here, the auto-save too, so that none starts from a revision another one is replacing.
+  after(job) { return this.queue = this.queue.then(job).catch((e) => this.host.status(e.message, true)); }
   async upload(wanted, { copy = false, rev = null, where = 'the cloud', written = '' }) {
     const again = (more) => this.save({ tab: wanted, where, written, ...more });
     if (!this.api.user) return this.signIn(() => again());
-    const { tab, name, data, link } = this.host.current(wanted);
+    const { tab, name, song, data, link } = this.host.current(wanted);
     const failed = (text) => this.host.status(written ? `Saved to ${written}, but not to the cloud: ${text}` : text, true);
     this.host.status('Saving to the cloud...');
     try {
       const saved = await this.api.save(name, data, copy ? null : rev && link ? { ...link, rev } : link);
-      this.host.saved(tab, saved);
+      this.host.saved(tab, saved, song);
       this.host.status(`Saved "${name}" to ${where}.`);
       if (this.isOpen) this.close();
     } catch (e) {
@@ -129,7 +129,8 @@ export class CloudPanel {
   async load(p, rev, still) {
     const got = await this.api.load(p.id, rev);
     if (!still()) return;
-    if (this.host.open({ name: got.name, data: got.data }, { id: p.id, rev: p.rev, user: this.api.user })) this.close();
+    const old = !!rev && rev !== p.rev;   // (not auto-saved over the latest one until it is saved by hand)
+    if (this.host.open({ name: got.name, data: got.data }, { id: p.id, rev: p.rev, user: this.api.user, ...(old && { old }) })) this.close();
     else this.fail(new Error('This project could not be opened.'));
   }
 

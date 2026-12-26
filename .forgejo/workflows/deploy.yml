@@ -28,6 +28,7 @@ jobs:
           node web/test_arp.mjs
           node web/test_steps.mjs
           node web/test_projects.mjs
+          node web/test_autosave.mjs
           node web/test_clipboard.mjs
           node web/test_sound.mjs
           node web/test_chords.mjs

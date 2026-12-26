@@ -28,6 +28,7 @@ import { MidiLearn } from './midi-learn.mjs';
 import { LearnPanel } from './learn-panel.mjs';
 import { CloudApi } from './cloud-api.mjs';
 import { CloudPanel } from './cloud-panel.mjs';
+import { CloudAutoSave } from './auto-save.mjs';
 import { setTheme, THEME_NAMES, SWATCH_NAMES, trackColour } from './palette.mjs';
 import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
@@ -856,23 +857,55 @@ const armed = () => app.armed >= 0;
 const press = (id) => () => $(id).click();
 const below = () => $('tl').getBoundingClientRect().top + 40;
 // ---- cloud storage
-const cloud = new CloudPanel($('cloud'), new CloudApi(), {
-  current: (tab = projects.current) => { return { tab, name: tab.name, data: M.serializeProject(tab.history.current), link: tab.cloud }; },
+const cloudApi = new CloudApi();
+const rememberLink = (tab, link) => fileHandle(tab).then((handle) => handle && files.remember(tab.fileId, handle, link));
+const cloud = new CloudPanel($('cloud'), cloudApi, {
+  current: (tab = projects.current) => { const song = tab.history.current; return { tab, name: tab.name, song, data: M.serializeProject(song), link: tab.cloud }; },
   isOpen: (tab) => projects.tabs.includes(tab),
-  saved: (tab, link) => {
-    tab.cloud = link; tab.history.markSaved(); saveSoon();
-    fileHandle(tab).then((handle) => handle && files.remember(tab.fileId, handle, link));
+  saved: (tab, link, song) => {
+    tab.cloud = link; tab.history.savedSong = song; autoSave.saved(tab, link.id, song); saveSoon();   // (edits made during the upload stay unsaved)
+    rememberLink(tab, link);
   },
   open: (project, link) => {
     if (rec) return false;
     const song = M.loadProject(project.data);
     if (!song) return false;
-    openSong(song, project.name, `Opened "${project.name}" from the cloud.`);
+    openSong(song, project.name, `Opened "${project.name}" from the cloud.${link.old ? ' It is an earlier version: auto-save is off until you save it.' : ''}`);
     projects.current.cloud = link; saveSoon();
     return true;
   },
   status: (text, err) => setStatus(text, err),
 });
+// ---- auto-save of projects stored in the cloud (auto-save.mjs)
+const autoSave = new CloudAutoSave(cloudApi, {
+  enabled: () => settings.cloudAutoSave,
+  busy: () => playing || !!rec || stepRec.on || [...document.querySelectorAll('[role="dialog"], .menu')].some((e) => e.getClientRects().length > 0),
+  current: () => projects.current,
+  isOpen: (tab) => projects.tabs.includes(tab),
+  queue: (job) => cloud.after(job),
+  data: (tab, song) => M.serializeProject(song),
+  uploaded: (tab, link, song) => {
+    if (tab.cloud?.id !== link.id) return;   // "Save as" made it another project meanwhile
+    tab.cloud = link; tab.cloudSong = song; saveSoon();
+    setStatus(`Auto-saved "${tab.name}" to the cloud.`);
+    if (!tab.fileId) { tab.history.savedSong = song; return; }
+    // Its file on this computer too, after any save that is running; not part of the upload queue, which such a save waits for.
+    // The file's link moves on only when the file holds the song, else it would pass for the latest version.
+    saving = saving.then(async () => {
+      const handle = await fileHandle(tab);
+      if (!handle || tab.cloud?.id !== link.id) return;
+      if (projects.tabs.includes(tab)) {
+        if (!await files.writable(handle)) return;
+        const now = tab.history.current;
+        await files.write(handle, M.serializeProject(now));
+        tab.history.savedSong = now;
+      } else if (tab.history.dirty) return;   // closed: its file is not touched
+      await files.remember(tab.fileId, handle, tab.cloud);
+    }).catch((e) => setStatus(`Auto-saved to the cloud, but not to the file: ${e.message}`, true));
+  },
+  status: (text, err) => setStatus(text, err),
+});
+setInterval(() => autoSave.tick(), 1000);
 // An invite link: ...#invite=<token>. The token leaves the address bar at once.
 function takeInvite() {
   const token = /^#invite=([\w-]+)$/.exec(location.hash)?.[1];
@@ -884,7 +917,8 @@ window.addEventListener('hashchange', takeInvite);
 takeInvite();
 menuBar($('menubar'), [
   ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('open')], ['Save', 'Ctrl+S', press('save')], ['Save as...', 'Ctrl+Shift+S', () => save(true)], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null,
-    ['Open from cloud...', '', () => cloud.openList()], ['Save to cloud', '', () => cloud.save()], ['Cloud account...', '', () => cloud.account()], null, ['Demo song', '', press('demo')]]],
+    ['Open from cloud...', '', () => cloud.openList()], ['Save to cloud', '', () => cloud.save()], ['Cloud account...', '', () => cloud.account()],
+    ['Auto-save cloud projects', '', () => set('cloudAutoSave', !settings.cloudAutoSave), null, () => settings.cloudAutoSave], null, ['Demo song', '', press('demo')]]],
   ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo], null,
     ['Cut', 'Ctrl+X', () => app.cut()], ['Copy', 'Ctrl+C', () => app.copy()], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()]]],
   ['Track', [['Add track', '', () => app.addTrack()], ['Change instrument...', '', () => app.pickInstrument(app.armed, below()), armed],
@@ -923,6 +957,7 @@ applyTrackHeight(settings.trackPct);
 timeline.resize(); buttons(); showPos(); showSong(); renderTabs();
 const mobile = initMobile({
   app, timeline, roll, steps, input, chords, cloud, exportSong, midiMenu, toggleChords, toggleSteps, closeSteps,
+  autoSave: { on: () => settings.cloudAutoSave, toggle: () => set('cloudAutoSave', !settings.cloudAutoSave) },
   status: (text) => setStatus(text),
   scaleMask: () => scaleMask(chordKey(history.current, app.armed, chordFallback)),
   closePanels: () => { soundPanel.close(); arpPanel.close(); tonePanel.close(); envPanel.close(); learnPanel.close(); },

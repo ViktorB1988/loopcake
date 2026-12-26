@@ -225,7 +225,7 @@ void MainComponent::writeCloudLink(const juce::File& file, const Cloud::Link& li
     if (link.id.isEmpty())
         all.getDynamicObject()->removeProperty(key);
     else
-        all.getDynamicObject()->setProperty(key, object({ { "id", link.id }, { "rev", link.rev }, { "user", link.user }, { "server", link.server } }));
+        all.getDynamicObject()->setProperty(key, object({ { "id", link.id }, { "rev", link.rev }, { "user", link.user }, { "server", link.server }, { "old", link.old } }));
     linksFile().getParentDirectory().createDirectory();
     linksFile().replaceWithText(juce::JSON::toString(all));
 }
@@ -234,7 +234,7 @@ Cloud::Link MainComponent::cloudLinkOf(const juce::File& f)
 {
     const auto v = juce::JSON::parse(linksFile()).getProperty(juce::Identifier(f.getFullPathName()), {});
     return { v.getProperty("id", {}).toString(), (int) v.getProperty("rev", 0), v.getProperty("user", {}).toString(),
-             v.getProperty("server", cloudLegacyServer()).toString() };
+             v.getProperty("server", cloudLegacyServer()).toString(), (bool) v.getProperty("old", false) };
 }
 
 void MainComponent::cloudSave(bool quiet, std::function<void()> then)
@@ -253,6 +253,15 @@ void MainComponent::cloudSave(bool quiet, std::function<void()> then)
 // base = the version this one replaces; 0 = store it as a new project.
 void MainComponent::cloudSend(const juce::String& server, int base, bool quiet, std::function<void()> then)
 {
+    if (*autoSaveRunning)   // let the auto-save finish first: it moves the version on
+    {
+        const int before = cloudLink.rev;
+        afterAutoSave([this, server, base, before, quiet, then]
+        {
+            cloudSend(server, base > 0 && base == before ? cloudLink.rev : base, quiet, then);
+        });
+        return;
+    }
     captureVstStates();
     const auto name = baseName();
     const auto data = ProjectFile::toJson(song);
@@ -280,6 +289,8 @@ void MainComponent::cloudSend(const juce::String& server, int base, bool quiet, 
         if (!r.ok()) { cloudMessage("Not saved to the cloud", r.error()); return; }
         cloudLink = { r.body.getProperty("id", {}).toString(), (int) r.body.getProperty("rev", 0), Cloud::load(cloudFile(), server).user, server };
         storeCloudLink();
+        cloudSync.behind = cloudSync.paused = false;
+        cloudSync.sentAt = juce::Time::getMillisecondCounter();
         if (currentFile == juce::File())
             dirty = false;   // with a file on this computer, that one still has to be saved
         refreshProjectTabs();
@@ -288,6 +299,113 @@ void MainComponent::cloudSend(const juce::String& server, int base, bool quiet, 
             then();
         else if (!quiet)
             cloudMessage("Saved to the cloud", "\"" + name + "\" is stored in your cloud (" + Cloud::serverName(server) + ").", false);
+    });
+}
+
+void MainComponent::afterAutoSave(std::function<void()> then)
+{
+    if (!*autoSaveRunning)
+    {
+        then();
+        return;
+    }
+    juce::Component::SafePointer<MainComponent> safe(this);
+    (new CloudTask("Finishing the auto-save...",
+                   [running = autoSaveRunning] { while (*running) juce::Thread::sleep(50); return Cloud::Reply(); },
+                   [safe, then](const Cloud::Reply&) { if (safe != nullptr) then(); }))->launchThread();
+}
+
+// Called from the timer. At most every 5 minutes per project (the server keeps only the last 10 versions), only while
+// nothing plays or records and the last edit is a few seconds old. Never asks anything: what needs a decision or a sign-in
+// is left for Ctrl+S.
+void MainComponent::autoSaveToCloud()
+{
+    constexpr juce::uint32 idleMs = 10000, spacingMs = 5 * 60 * 1000;
+    const auto id = cloudLink.id;
+    if (!cloudAutoSave || *autoSaveRunning || id.isEmpty() || cloudLink.old || !cloudSync.behind || cloudSync.paused)
+        return;
+    if (sequencer.isPlaying() || tracksLocked() || juce::Component::getCurrentlyModalComponent() != nullptr)
+        return;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastEditMs < idleMs || (cloudSync.sentAt != 0 && now - cloudSync.sentAt < spacingMs))
+        return;
+    const auto session = Cloud::load(cloudFile(), cloudLink.server);
+    if (session.token.isEmpty() || session.user != cloudLink.user || session.server != cloudLink.server)
+    {
+        cloudSync.paused = true;
+        sayStatus("Cloud auto-save is off for this project until you sign in: press Ctrl+S.");
+        return;
+    }
+
+    captureVstStates();
+    const auto data = ProjectFile::toJson(song);
+    const auto body = object({ { "name", baseName() }, { "data", data }, { "base", cloudLink.rev } });
+    const auto edits = cloudSync.edits;
+    const int key = activeProjectKey();
+    *autoSaveRunning = true;
+    cloudSync.sentAt = now;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    juce::Thread::launch([safe, running = autoSaveRunning, session, id, data, body, edits, key]
+    {
+        const auto r = Cloud::call(session, "PUT", "projects/" + id, body);
+        juce::MessageManager::callAsync([safe, running, session, id, data, edits, key, r]
+        {
+            *running = false;
+            if (safe == nullptr)
+                return;
+            auto& o = *safe;
+            if (r.status == 401)
+                Cloud::store(cloudFile(), { session.server, session.user, {} });
+
+            // The tab it was sent from: it may not be the one on screen any more.
+            OpenProject* parked = nullptr;
+            const bool live = o.activeProjectKey() == key;
+            if (!live)
+                for (auto& p : o.projects)
+                    if (p.key == key)
+                        parked = &p;
+            if (!live && parked == nullptr)
+                return;
+            auto& link = live ? o.cloudLink : parked->cloud;
+            auto& sync = live ? o.cloudSync : parked->sync;
+            auto& isDirty = live ? o.dirty : parked->dirty;
+            const auto file = live ? o.currentFile : parked->file;
+            if (link.id != id)
+                return;   // "Save as" made it another project meanwhile
+
+            if (r.status == 401 || r.status == 412 || r.status == 404)
+            {
+                sync.paused = true;
+                o.sayStatus(r.status == 401 ? "Cloud auto-save: the sign-in ran out. Press Ctrl+S to sign in."
+                                            : "Not auto-saved: the project was changed or deleted in the cloud. Press Ctrl+S to decide.");
+                return;
+            }
+            if (!r.ok())
+            {
+                o.sayStatus("Cloud auto-save failed (" + r.error() + "). It will try again in 5 minutes.");
+                return;
+            }
+            link.rev = (int) r.body.getProperty("rev", 0);
+            const bool unchanged = sync.edits == edits;
+            sync.behind = !unchanged;
+            // The file on this computer gets what was uploaded, unless it was saved by hand meanwhile (it is newer then).
+            bool written = file == juce::File() || !isDirty;
+            if (!written)
+            {
+                written = file.replaceWithText(data);
+                if (written && live)
+                    o.rememberProject(file);
+            }
+            if (written)
+            {
+                writeCloudLink(file, link);   // (else the file keeps the old version number: it does not hold this one)
+                if (unchanged)
+                    isDirty = false;
+            }
+            o.refreshProjectTabs();
+            o.saveSession(true);
+            o.sayStatus(written ? "Auto-saved to the cloud." : "Auto-saved to the cloud, but the file on this computer could not be written.");
+        });
     });
 }
 
@@ -392,7 +510,7 @@ void MainComponent::cloudOpen()
 void MainComponent::cloudLoad(const juce::String& server, const juce::String& id, int rev, int latest)
 {
     const auto path = "projects/" + id + (rev == latest ? juce::String() : "/versions/" + juce::String(rev));
-    cloudRequest(server, "Opening...", "GET", path, {}, [this, server, id, latest](const Cloud::Reply& r)
+    cloudRequest(server, "Opening...", "GET", path, {}, [this, server, id, rev, latest](const Cloud::Reply& r)
     {
         if (r.status == 401) { cloudSignIn(server, [this] { cloudOpen(); }); return; }
         if (!r.ok())         { cloudMessage("Cannot open project", r.error()); return; }
@@ -405,8 +523,10 @@ void MainComponent::cloudLoad(const juce::String& server, const juce::String& id
         }
         addProject(std::move(s), juce::File(), false);
         projectName = juce::File::createLegalFileName(r.body.getProperty("name", "Untitled").toString()).trim();
-        cloudLink = { id, latest, Cloud::load(cloudFile(), server).user, server };
+        cloudLink = { id, latest, Cloud::load(cloudFile(), server).user, server, rev != latest };
         refreshProjectTabs();
         saveSession(true);
+        if (cloudLink.old)
+            sayStatus("Earlier version opened: auto-save is off until you save it.");
     });
 }

@@ -16,12 +16,12 @@ export class CloudApi {
     this.session = session;
     try { session ? this.storage.setItem(STORE, JSON.stringify(session)) : this.storage.removeItem(STORE); } catch { /* storage blocked */ }
   }
-  async call(method, url, body) {
+  async call(method, url, body, signal) {
     const headers = {};
     if (body) headers['Content-Type'] = 'application/json';
     if (this.session?.token) headers.Authorization = 'Bearer ' + this.session.token;
     let res, data;
-    try { res = await this.fetch(this.base + url, { method, headers, body: body && JSON.stringify(body) }); data = await res.json(); }
+    try { res = await this.fetch(this.base + url, { method, headers, body: body && JSON.stringify(body), signal }); data = await res.json(); }
     catch { throw new CloudError(res?.status ?? 0, res ? 'This server has no cloud storage.' : 'The cloud cannot be reached.'); }
     if (!res.ok) {
       if (res.status === 401 && url !== 'login') this.keep(null);   // the sign-in ran out
@@ -39,6 +39,11 @@ export class CloudApi {
   load(id, rev) { return this.call('GET', rev ? `projects/${id}/versions/${rev}` : 'projects/' + id); }
   async versions(id) { return (await this.call('GET', `projects/${id}/versions`)).versions; }
   remove(id) { return this.call('DELETE', 'projects/' + id); }
+  // Stores over exactly that revision, never as a new project (the auto-save). Resolves to the new link.
+  async replace(name, data, link, signal) {
+    const r = await this.call('PUT', 'projects/' + link.id, { name, data, base: link.rev }, signal);
+    return { id: r.id, rev: r.rev, user: link.user };
+  }
   // link: { id, rev, user } of the last save or opening, or null. Resolves to the new link.
   async save(name, data, link) {
     let r = null;

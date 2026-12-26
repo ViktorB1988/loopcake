@@ -20,6 +20,7 @@ void MainComponent::recordEdit(const juce::String& coalesceKey)
     committed = song;
     dirty = true;
     ++editSerial;
+    noteCloudEdit();
 }
 
 void MainComponent::clearClipSolo()
@@ -129,6 +130,9 @@ void MainComponent::restoreSnapshot(Song s)
     syncEngines();
     fxPanel.repaint();
     lastEditKey = {};
+    lastEditMs = juce::Time::getMillisecondCounter();   // undo and redo are edits too: backed up and auto-saved
+    ++editSerial;
+    noteCloudEdit();
     dirty = true;
 }
 

@@ -31,6 +31,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                 const bool own = server != Cloud::defaultServer() && server != Cloud::qaServer();
                 m.addItem(53, "Open from cloud (" + name + ")...");
                 m.addItem(54, "Save to cloud (" + name + ")");
+                m.addItem(199, "Auto-save cloud projects", true, o.cloudAutoSave);
                 juce::PopupMenu servers;
                 servers.addItem(64, "LIVE", true, server == Cloud::defaultServer());
                 servers.addItem(65, "QA", true, server == Cloud::qaServer());
@@ -249,6 +250,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 5:  o.requestQuit(); break;
         case 53: o.cloudOpen(); return;
         case 54: o.cloudSave(); return;
+        case 199: o.cloudAutoSave = !o.cloudAutoSave; return;
         case 58: o.openDemoSong(); return;
         case 56: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenArp(o.armedTrack, o.timeline.arpScreenArea(o.armedTrack)); return;
         case 57: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenEnv(o.armedTrack, o.timeline.envScreenArea(o.armedTrack)); return;

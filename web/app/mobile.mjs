@@ -90,7 +90,8 @@ export function initMobile(h) {
     const link = (url) => () => window.open(url, '_blank', 'noopener');
     popupMenu(0, 0, [
       ['Songs...', songMenu], ['Open file...', () => $('open').click()], ['Save file', () => $('save').click()],
-      ['Open from cloud...', () => h.cloud.openList()], ['Save to cloud', () => h.cloud.save()], ['Cloud account...', () => h.cloud.account()], null,
+      ['Open from cloud...', () => h.cloud.openList()], ['Save to cloud', () => h.cloud.save()], ['Cloud account...', () => h.cloud.account()],
+      ['Auto-save cloud projects', h.autoSave.toggle, { checked: h.autoSave.on() }], null,
       ['Export MIDI...', () => h.exportSong('mid')], ['Export WAV...', () => h.exportSong('wav')], ['Demo song', () => $('demo').click()], null,
       ['Undo', () => $('undo').click(), { enabled: app.history.canUndo }], ['Redo', () => $('redo').click(), { enabled: app.history.canRedo }],
       ['Paste', () => app.paste(), { enabled: app.canPaste() }], ['Add track', () => app.addTrack()], null,
