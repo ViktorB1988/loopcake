@@ -38,6 +38,11 @@ void MainComponent::openPianoRoll()
     fxPanel.setVisible(false);
     mixerOpen = false;              // the mixer and the notes / steps panel are never open together
     mixer.setVisible(false);
+    if (! soundPinned)
+    {
+        soundOpen = false;
+        soundPanel.setVisible(false);
+    }
     stopStepRecording();
     stepsOpen = false;
     stepSeq.setVisible(false);
@@ -68,6 +73,11 @@ void MainComponent::openSteps()
     fxPanel.setVisible(false);
     mixerOpen = false;
     mixer.setVisible(false);
+    if (! soundPinned)
+    {
+        soundOpen = false;
+        soundPanel.setVisible(false);
+    }
     pianoRollOpen = false;
     pianoRoll.setVisible(false);
     stepsOpen = true;
@@ -229,38 +239,7 @@ void MainComponent::setTrackInstrument(int t, Instrument instrument)
         captureVstStates();   // keep the plugin's preset, in case it is picked again
 
     tr.instrument = instrument;
-    // Sensible starting values for the new instrument.
-    switch (instrument)
-    {
-        case Instrument::synth: tr.cutoff = 0.65f; tr.resonance = 0.1f; break;   // filter cutoff / resonance
-        case Instrument::drums: tr.cutoff = 1.0f;  tr.resonance = 0.5f; break;   // tone open / normal decay
-        case Instrument::piano: tr.cutoff = 0.5f;  tr.resonance = 0.5f; break;   // tone / decay
-        case Instrument::vst:   break;
-        case Instrument::bass:    tr.cutoff = 0.45f; tr.resonance = 0.4f; break;   // tone / decay
-        case Instrument::organ:   tr.cutoff = 0.6f;  tr.resonance = 0.5f; break;
-        case Instrument::pluck:   tr.cutoff = 0.7f;  tr.resonance = 0.6f; break;
-        case Instrument::strings: tr.cutoff = 0.6f;  tr.resonance = 0.5f; break;
-        case Instrument::bell:    tr.cutoff = 0.5f;  tr.resonance = 0.5f; break;
-        case Instrument::lead:    tr.cutoff = 0.7f;  tr.resonance = 0.3f; break;
-        case Instrument::subBass: case Instrument::acidBass: case Instrument::brass: case Instrument::sawLead:
-        case Instrument::chip:    case Instrument::warmPad:  case Instrument::vibes: case Instrument::marimba:
-        case Instrument::kalimba: case Instrument::harp:     case Instrument::flute:
-        case Instrument::drone:   case Instrument::glassPad: case Instrument::choirPad: case Instrument::shimmerPad:
-        case Instrument::darkPad: case Instrument::airPad:   case Instrument::bowed:    case Instrument::crystal:
-        case Instrument::acidSquare: case Instrument::acidLead: case Instrument::squelch: case Instrument::acidStab:
-        case Instrument::raveStab:   case Instrument::acidPluck:
-        case Instrument::reeseBass:  case Instrument::fmBass:   case Instrument::moogBass: case Instrument::wobbleBass:
-        case Instrument::rumbleBass: case Instrument::pluckBass:
-        case Instrument::clarinet:   case Instrument::oboe:     case Instrument::bassoon:  case Instrument::saxophone:
-        case Instrument::trumpet:    case Instrument::trombone: case Instrument::frenchHorn: case Instrument::recorder: case Instrument::panFlute:
-        case Instrument::xylophone:  case Instrument::woodBlock: case Instrument::templeBlock: case Instrument::logDrum: case Instrument::claves:
-        case Instrument::aurora:     case Instrument::tapePad:  case Instrument::cathedral: case Instrument::frozen:
-        case Instrument::nebula:     case Instrument::musicBox: case Instrument::wind:      case Instrument::waves:
-            tr.cutoff = 0.55f; tr.resonance = 0.5f; break;
-        case Instrument::whiteNoise: case Instrument::pinkNoise: case Instrument::brownNoise:
-        case Instrument::steam:      case Instrument::crackle:
-            tr.cutoff = 0.9f; tr.resonance = 0.5f; break;
-    }
+    startingTone(instrument, tr.cutoff, tr.resonance);
     syncEngines();
     recordEdit();
 }
@@ -270,7 +249,59 @@ void MainComponent::openInstrumentPicker(int t)
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
         return;
     setArmedTrack(t);
+    if (instrumentDock)   // it is open already
+    {
+        refreshInstrumentDock();
+        dock.focusSearch();
+        return;
+    }
 
+    // Drop down directly beneath the track's instrument name.
+    const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
+    picker.setSize(340, picker.getHeight());   // (the effect list is narrower)
+    picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
+                              juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
+    picker.onPin = [this] { setInstrumentDock(true); };
+    showInstrumentList(picker, t);
+    pickerJustOpened = true;
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
+}
+
+void MainComponent::setInstrumentDock(bool on)
+{
+    // (called from the button of a list that goes away: change it once that click is over)
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), on]
+    {
+        if (safe == nullptr || safe->instrumentDock == on)
+            return;
+        auto& o = *safe;
+        o.instrumentDock = on;
+        o.picker.close();
+        o.dockShown = {};
+        if (! on)
+            o.dock.close();
+        o.resized();
+        o.refreshInstrumentDock();
+        o.grabKeyboardFocus();
+    });
+}
+
+// Follows the highlighted track and what it plays.
+void MainComponent::refreshInstrumentDock()
+{
+    if (! instrumentDock || armedTrack < 0 || armedTrack >= (int) song.tracks.size())
+        return;
+    const auto& tr = song.tracks[(size_t) armedTrack];
+    const auto now = juce::String(activeProject) + "/" + juce::String(armedTrack) + "/" + juce::String((int) tr.instrument) + "/" + juce::String(tr.vstId)
+                     + "/" + juce::String((int) pluginHost.isScanning()) + "/" + juce::String((int) tr.env.custom) + "/" + juce::String(Palette::currentTheme);
+    if (now == dockShown && dock.isVisible())
+        return;
+    dockShown = now;
+    showInstrumentList(dock, armedTrack);
+}
+
+void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
+{
     std::vector<InstrumentPicker::Item> items = {
         { "Synth", "Subtractive: saw oscillator, low-pass filter", "synth subtractive saw filter", (int) Instrument::synth, "Classic" },
         { "Piano", "Electric piano, FM style", "piano keys electric ep rhodes tine", (int) Instrument::piano, "Classic" },
@@ -359,25 +390,19 @@ void MainComponent::openInstrumentPicker(int t)
             }
         }
     }
-    // Drop down directly beneath the track's instrument name.
-    const auto a = timeline.getPosition() + timeline.instrumentAnchor(t);
-    picker.setSize(340, picker.getHeight());   // (the effect list is narrower)
-    picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
-                              juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
-    pickerTrack = t;
-    picker.onHighlight = [this](int id)
+    list.onHighlight = [this, t](int id)
     {
         // Playing a key while hovering an instrument sounds that instrument (audio only; the song is unchanged).
-        if (pickerTrack < 0 || pickerTrack >= (int) song.tracks.size())
+        if (t >= (int) song.tracks.size())
             return;
-        sequencer.setInstrument(pickerTrack, id >= 0 && id < 100 ? (Instrument) id : song.tracks[(size_t) pickerTrack].instrument);
+        sequencer.setInstrument(t, id >= 0 && id < 100 ? (Instrument) id : song.tracks[(size_t) t].instrument);
     };
     int current = (int) song.tracks[(size_t) t].instrument;
     if (song.tracks[(size_t) t].instrument == Instrument::vst)   // a plugin track starts on its plugin
         for (size_t k = 0; k < vsts.size(); ++k)
             if (PluginHost::identifierOf(vsts[k]).toStdString() == song.tracks[(size_t) t].vstId)
                 current = 100 + (int) k;
-    picker.open(std::move(items), current,
+    list.open(std::move(items), current,
                 [this, t, vsts](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())
@@ -385,8 +410,6 @@ void MainComponent::openInstrumentPicker(int t)
                     else
                         setTrackInstrument(t, (Instrument) id);
                 }, "Type to search instruments...", true);
-    pickerJustOpened = true;
-    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
 }
 
 void MainComponent::copySoundOf(int t, int lane)

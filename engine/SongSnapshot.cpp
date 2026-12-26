@@ -108,7 +108,10 @@ namespace engine::snapshot
                 break;
             for (double v : { (double) (int) t.instrument, (double) t.cutoff, (double) t.resonance, (double) t.volume, (double) t.pan, t.mute ? 1.0 : 0.0,
                               t.env.custom ? 1.0 : 0.0, (double) t.env.attack, (double) t.env.decay, (double) t.env.sustain, (double) t.env.release,
-                              t.arp.on ? 1.0 : 0.0, (double) t.arp.pattern, (double) t.arp.rate, (double) t.arp.octaves, (double) t.arp.gate })
+                              t.arp.on ? 1.0 : 0.0, (double) t.arp.pattern, (double) t.arp.rate, (double) t.arp.octaves, (double) t.arp.gate,
+                              (double) t.patch.detune, (double) t.patch.spread, (double) t.patch.glide,
+                              (double) t.patch.lfoDelay, (double) t.patch.lfoFreq, (double) t.patch.lfoAmt,
+                              (double) t.patch.osc2Level, (double) t.patch.osc2Pitch, (double) t.patch.osc2Detune })
                 out.push_back(v);
 
             pushEffects(t.effects, out);
@@ -153,7 +156,7 @@ namespace engine::snapshot
         s.masterVolume = (float) r.next();
         s.timeSigNum = r.index(1, 16);
         s.timeSigDen = r.index(1, 16);
-        const int numTracks = r.count(21);   // an empty track still takes 21 values
+        const int numTracks = r.count(30);   // an empty track still takes 30 values
         if (!r.ok || numTracks > maxTracks)
             return false;
 
@@ -171,6 +174,9 @@ namespace engine::snapshot
             t.arp.rate = r.index(0, arpNumRates - 1);
             t.arp.octaves = r.index(1, 3);
             t.arp.gate = (float) r.next();
+            auto& sp = t.patch;
+            for (float* v : { &sp.detune, &sp.spread, &sp.glide, &sp.lfoDelay, &sp.lfoFreq, &sp.lfoAmt, &sp.osc2Level, &sp.osc2Pitch, &sp.osc2Detune })
+                *v = (float) r.next();
 
             readEffects(r, t.effects, false);
             readLine(r, t.volumeAuto);

@@ -16,9 +16,12 @@ namespace
 
 void EffectsPanel::paint(juce::Graphics& g)
 {
-    g.fillAll(bg);
-    g.setColour(edge);
-    g.drawRect(getLocalBounds(), 1);
+    if (framed)
+    {
+        g.fillAll(bg);
+        g.setColour(edge);
+        g.drawRect(getLocalBounds(), 1);
+    }
 
     if (track < 0 || track >= (int) song.tracks.size())
         return;
@@ -26,7 +29,7 @@ void EffectsPanel::paint(juce::Graphics& g)
 
     g.setColour(dim);
     g.setFont(Palette::fs(11.5f));
-    g.drawText((lane >= 0 ? "Effects of lane " + juce::String(lane + 1) + " on " : juce::String("Effects on ")) + juce::String(tr.name), margin, 3, getWidth() - 2 * margin, 16,
+    g.drawText((lane >= 0 ? "Effects of lane " + juce::String(lane + 1) + " on " : juce::String("Effects on ")) + juce::String(tr.name) + (list().size() > 1 ? "  -  drag a card to change the order" : ""), margin, 3, getWidth() - 2 * margin, 16,
                juce::Justification::left);
 
     for (int i = 0; i < (int) list().size(); ++i)
@@ -103,6 +106,8 @@ void EffectsPanel::paint(juce::Graphics& g)
     for (int i = 0; i + 1 < (int) list().size(); ++i)
     {
         const auto a = cardRect(i), b = cardRect(i + 1);
+        if (a.getY() != b.getY())   // (the chain goes on in the next row)
+            continue;
         const float cx = (float) (a.getRight() + b.getX()) * 0.5f, cy = (float) a.getCentreY();
         juce::Path arrow;
         arrow.startNewSubPath(cx - 5.0f, cy);
@@ -130,6 +135,12 @@ void EffectsPanel::paint(juce::Graphics& g)
         if (fading)
             g.endTransparencyLayer();
     }
+
+    if (moveFrom >= 0 && moveTo >= 0 && moveTo != moveFrom && moveTo < (int) list().size())
+    {
+        g.setColour(accent);
+        g.drawRoundedRectangle(cardRect(moveTo).toFloat().reduced(1.0f), 6.0f, 2.0f);
+    }
 }
 
 EffectsPanel::Hit EffectsPanel::hitTest(juce::Point<int> p) const
@@ -153,6 +164,8 @@ EffectsPanel::Hit EffectsPanel::hitTest(juce::Point<int> p) const
         else
             for (int k = 0; k < 3; ++k)
                 if (barRect(i, k).expanded(2, 7).contains(p)) { h.part = Part::param; h.param = k; }
+        if (h.part == Part::none)
+            h.part = Part::card;
         return h;
     }
 
@@ -185,6 +198,7 @@ void EffectsPanel::mouseDown(const juce::MouseEvent& e)
             dragParam = h.param;
             setParamFromX(h.slot, h.param, e.x);
             break;
+        case Part::card:   moveFrom = moveTo = h.slot; break;
         case Part::none: break;
     }
 }
@@ -193,6 +207,22 @@ void EffectsPanel::mouseDrag(const juce::MouseEvent& e)
 {
     if (dragSlot >= 0)
         setParamFromX(dragSlot, dragParam, e.x);
+    if (moveFrom >= 0)
+    {
+        for (int i = 0; i < (int) list().size(); ++i)
+            if (cardRect(i).contains(e.getPosition()))
+                moveTo = i;
+        repaint();
+    }
+}
+
+void EffectsPanel::mouseUp(const juce::MouseEvent&)
+{
+    const int from = moveFrom, to = moveTo;
+    dragSlot = moveFrom = moveTo = -1;
+    if (from >= 0 && to >= 0 && from != to && onMove)
+        onMove(track, from, to);
+    repaint();
 }
 
 void EffectsPanel::mouseDoubleClick(const juce::MouseEvent& e)

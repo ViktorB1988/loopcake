@@ -48,6 +48,7 @@ public:
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // opens the track's arpeggiator popup
 
     void setClip(int track, int index);
+    bool animating() const { return pickingTemplate || pickingGap; }   // a banner pulses: keep redrawing
     void followHead();   // scrolls so the position line is in the middle (while it is inside what is being edited)
     // Several highlighted clips at once: their notes are shown and edited together (the first one is the "main" clip).
     void setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip);

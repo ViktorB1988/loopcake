@@ -15,8 +15,11 @@
 #include "InstrumentPicker.h"
 #include "MidiLearn.h"
 #include "MixerPanel.h"
+#include "EffectInfo.h"
+#include "SoundPanel.h"
 #include "CakeDial.h"
 #include "PluginHost.h"
+#include "LoadingSpinner.h"
 #include <map>
 #include <set>
 #include <optional>
@@ -69,7 +72,7 @@ public:
     int activeProjectKey();
     void sayStatus(const juce::String& text);                 // a short message in the status line
     void showPasted(const std::vector<std::pair<int, int>>& placed);   // brings pasted clips into view and says where they are
-    void storeActiveProject();                    // live project -> its tab
+    void storeActiveProject(bool leaving = false);   // live project -> its tab (leaving: it goes off screen, the undo history moves)
     void loadProjectState(int index);             // a tab -> live project
     void switchProject(int index);
     void addProject(Song s, const juce::File& f, bool isDirty, bool forceNewTab = false);   // opens a new tab (or reuses an empty untitled one)
@@ -161,14 +164,23 @@ private:
     void cycleArmedTrack();
     void setTrackInstrument(int t, Instrument instrument);
     void openInstrumentPicker(int t);
+    void showInstrumentList(InstrumentPicker& list, int t);   // fills `list` with the instruments for track t
+    void setInstrumentDock(bool on);                          // the instrument list stuck to the right side
+    void refreshInstrumentDock();
 
     // Effects
     void showEffectsPopup(int track, int lane = -1);   // lane >= 0: that take lane's own effects
     void laneSetting(int t, int lane, int what);
     std::vector<EffectSlot>& fxList(int t, int lane);
     void closeEffectsPopup();
+    void flashEffect(int slot, int lane);
+    void refreshChains();                              // after an effect changed
+    void moveEffect(int track, int from, int to, int lane);
     void layoutEffectsPopup();
     void toggleMixer();
+    void toggleSound();                 // the knobs for the highlighted track
+    void pinSound(bool pin);            // stuck to the bottom, or gone again
+    void placeSoundPopup();
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
     void showNotesForTrack(int track);
@@ -180,6 +192,11 @@ private:
     void setTrackVst(int t, const juce::PluginDescription& d);
     void addVstEffect(int t, const juce::PluginDescription& d);
     void syncInstrumentPlugins();
+    void reusePlugins(Song& next);                 // before `next` replaces `song`: keep the plugins both use loaded
+    bool applyPluginState(juce::AudioPluginInstance* plugin, const std::string& saved);   // false: nothing saved to apply
+    void cachePlugin(const std::string& id, const std::string& state, std::unique_ptr<juce::AudioPluginInstance> plugin);
+    std::unique_ptr<juce::AudioPluginInstance> takeCachedPlugin(const std::string& id, const std::string& state);
+    void trimPluginCache();                        // lets go of plugins no open project needs any more
     void captureVstStates();                       // copy the live plugin states into `song` (before saving)
     void openPluginWindow(juce::AudioPluginInstance* plugin, const juce::String& key, const juce::String& title);
     void closePluginWindows();
@@ -199,7 +216,7 @@ private:
     void copySelectedClip();
     void cutSelectedClip();
     void pasteClip();
-    void pasteClipAt(int track, int lane, double beat);   // at a right-clicked place of a lane
+    void pasteClipAt(int track, int lane, double beat, bool moveOthers = false);   // at a right-clicked place of a lane
     void moveTrack(int from, int to);
     void combineSelectedClips();
     void showClipMenu();   // right-click on a clip
@@ -238,6 +255,11 @@ private:
     static juce::File autosaveFile()    { return dataDir().getChildFile("autosave.dawproj"); }
     static juce::File sessionFile()     { return dataDir().getChildFile("session.json"); }          // which projects are open
     static juce::File projectBackup(int i) { return dataDir().getChildFile("backup_" + juce::String(i) + ".dawproj"); }   // unsaved changes of open project i
+    juce::ThreadPool backupWriter { 1 };   // writes the backups: turning songs into text is slow enough to make the position line stutter
+    void repaintChangedViews();             // Notes view and song dial
+    juce::uint64 viewSig = 0;
+    int viewSettle = 0;                     // ticks still redrawn after a change (notes fade out, views glide)
+    bool backupDue = false;                 // the regular backup, put off while playing
     void saveSession(bool force = false);                                                                          // the open projects + backups of the unsaved ones
     juce::String lastSessionSig;
     unsigned editSerial = 0, backedUpSerial = 0, rollSerialSeen = 0, stepSerialSeen = 0;   // counts edits; the backup follows a second after the last one
@@ -344,7 +366,10 @@ private:
     int lastStepSig = -1;
     int clickRollTrack = -1, clickRollClip = -1;   // clip the roll showed before the current click
     juce::uint32 lastSelectMs = 0;
+    LoadingSpinner loadingSpinner;
     PluginHost pluginHost;
+    struct CachedPlugin { std::string id, state; std::unique_ptr<juce::AudioPluginInstance> plugin; };
+    std::vector<CachedPlugin> pluginCache;   // loaded, but not used by the project on screen (another open one does)
     std::string loadedInstrId[maxTracks];                 // plugin currently loaded per track ("" = none)
     bool failedInstr[maxTracks] {};                       // loading failed; don't retry until the plugin scan finishes
     int loadedFxKey[maxTracks][maxEffects] {};            // Song slot key of the plugin currently loaded in each effect slot
@@ -352,11 +377,19 @@ private:
     int nextFxKey = 1;
     std::map<juce::String, std::unique_ptr<PluginWindow>> pluginWindows;   // declared after the sequencer: destroyed before it
     InstrumentPicker picker;
+    InstrumentPicker dock;            // the same list, docked
+    bool instrumentDock = false;
+    juce::String dockShown;           // what it was filled for
     EffectsPanel fxPanel { song };
+    EffectsPanel soundChain { song };             // the advanced effects view inside the Sound panel
     bool fxOpen = false;            // the effects popup is showing
     bool fxJustOpened = false;
     MixerPanel mixer { song, sequencer };
     std::vector<std::pair<int, float>> heldAtRecStart;   // keys already down when recording started (pitch, velocity)
+    SoundPanel soundPanel;
+    bool soundOpen = false;
+    bool soundPinned = false;           // at the bottom of the window; otherwise a popup that a click outside closes
+    bool soundJustOpened = false;
     bool mixerOpen = false;
     CakeDial dial { song, sequencer };
     float meterLevels[maxTracks] {};
@@ -419,6 +452,7 @@ private:
     bool wasPlayingForStop = false;
     FlatLook flatLook;   // must outlive the controls that use it
     juce::TextButton playButton { "Play" }, recButton { "Rec" }, clickButton { "Metronome" }, loopButton { "Loop" }, quantizeButton { "Quantize" };
+    juce::TextButton followLineButton { "Follow line" }, followClipButton { "Follow clip" };   // left of the transport
     // Menu bar at the top of the window (File / Edit / Track / Transport / View).
     struct AppMenu : public juce::MenuBarModel
     {

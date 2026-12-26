@@ -91,7 +91,8 @@ namespace corerender
     // Renders one scenario; interleaved stereo.
     inline std::vector<float> render(const Scenario& sc)
     {
-        engine::Core core;
+        const auto owned = std::make_unique<engine::Core>();   // (too big for the wasm stack)
+        engine::Core& core = *owned;
         core.prepare(sampleRate);
         core.applySettings(*sc.song);
         core.setSong(sc.song);

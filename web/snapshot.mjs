@@ -1,5 +1,7 @@
-// Song model (web/model.mjs) -> flat snapshot for the wasm engine. Layout: engine/SongSnapshot.h (version 2).
+// Song model (web/model.mjs) -> flat snapshot for the wasm engine. Layout: engine/SongSnapshot.h (version 3).
 // Float fields are already Math.fround-ed by the model, exactly like the C++ floats.
+
+import { PATCH_KEYS } from './model.mjs';
 
 const LANES = 16;   // the engine plays at most this many take lanes with settings or a volume line of their own
 
@@ -20,11 +22,12 @@ function pushLine(o, line) {
 }
 
 export function writeSnapshot(song) {
-  const o = [2, song.bpm, song.master, song.timeSigNum, song.timeSigDen, song.tracks.length];
+  const o = [3, song.bpm, song.master, song.timeSigNum, song.timeSigDen, song.tracks.length];
   for (const t of song.tracks) {
     o.push(t.instrument, t.cutoff, t.resonance, t.volume, t.pan, t.mute ? 1 : 0,
       t.env.custom ? 1 : 0, t.env.attack, t.env.decay, t.env.sustain, t.env.release,
       t.arp.on ? 1 : 0, t.arp.pattern, t.arp.rate, t.arp.octaves, t.arp.gate);
+    for (const key of PATCH_KEYS) o.push(t.patch[key]);
     pushEffects(o, t.effects);
     pushLine(o, t.volumeAuto);
     const sets = t.laneSet.slice(0, LANES);

@@ -9,6 +9,7 @@ import { ContextMenus } from './context-menus.mjs';
 import { TimelineTouch } from './touch.mjs';
 import { popupMenu } from './popup.mjs';
 import { dbText } from './mixer.mjs';
+import { hasOwnSound } from './sound-knobs.mjs';
 import { drawLoopBar } from './loop-follow.mjs';
 import { HIDDEN, SHOWN, EDIT, lineAt, points as autoPoints, hitPoint, valueAt, setPoints, addPoint, movePoint, drawLines } from './auto-lines.mjs';
 
@@ -138,7 +139,6 @@ export class Timeline {
       ctx.fillText(coll ? '\u25b8' : '\u25be', 7, nameY);
       ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 122, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
     }
-    const synth = M.INSTRUMENTS[tr.instrument] === 'synth';
     for (const r of v.headerRects(t)) {
       if (r.key === 'collapse') continue;
       if (r.key === 'instrument') {
@@ -149,11 +149,11 @@ export class Timeline {
       }
       const lane = r.lane === undefined ? null : tr.laneSet[r.lane];
       const on = r.key === 'mute' ? tr.mute : r.key === 'solo' ? this.app.solo === t : r.key === 'arp' ? tr.arp.on
-        : r.key === 'env' ? tr.env.custom : r.key === 'fx' ? tr.effects.length > 0 : r.key === 'auto' ? this.autoModes[t] === AUTO.EDIT
+        : r.key === 'sound' ? hasOwnSound(tr) : r.key === 'auto' ? this.autoModes[t] === AUTO.EDIT
         : r.key === 'laneSolo' ? solos.has(t + ':' + r.lane)
         : !!lane && ((r.key === 'laneFX' && lane.ownFx) || (r.key === 'laneARP' && lane.ownArp && lane.arp.on) || (r.key === 'laneMute' && lane.muted)
           || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan) || (r.key === 'laneENV' && lane.ownSound && lane.env.custom));
-      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', env: 'ENV', fx: tr.effects.length ? `FX ${tr.effects.length}x` : 'FX', tone: synth ? 'Cutoff / Res' : 'Tone / Decay' }[r.key] ?? r.key.replace('lane', '');
+      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', sound: 'Sound' }[r.key] ?? r.key.replace('lane', '');
       ctx.globalAlpha = r.off ? 0.45 : 1;
       ROUND(ctx, r.x, r.y, r.w, r.h, 4); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
       ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
@@ -356,8 +356,8 @@ export class Timeline {
       this.drag = { kind: 'section', k: sec.k, song, x0: x, beat0: v.xToBeat(x), moved: false }; return this.redraw();
     }
     if (y < RULER_H && x >= v.headerW) {                                   // ruler: move the playhead
-      this.drag = { kind: 'seek' };
-      return this.app.seek(v.snap(v.xToBeat(x), e.altKey));
+      this.drag = { kind: 'seek', beat: v.snap(v.xToBeat(x), e.altKey) };
+      return this.app.seek(this.drag.beat);
     }
     if (x < v.headerW) {
       if (y < RULER_H) return this.app.addTrack();
@@ -435,18 +435,16 @@ export class Timeline {
     if (r.off) return;
     if (r.key === 'laneMute') return edit((tr) => { this.ownLane(tr, r.lane).muted = !tr.laneSet[r.lane]?.muted; }, 'Mute lane');
     if (r.key === 'laneSolo') return this.app.toggleLaneSolo(t, r.lane);
-    if (r.key === 'fx') return this.app.openSound({ t }, this.canvas.getBoundingClientRect().left + r.x * uiScale, below, 'fx');
+    if (r.key === 'sound') return this.app.openSoundView(t);
     if (r.lane !== undefined) return this.app.openSound({ t, lane: r.lane }, this.canvas.getBoundingClientRect().left + r.x * uiScale, below, r.key.replace('lane', '').toLowerCase());
     if (r.key === 'mute') return edit((tr) => { tr.mute = !tr.mute; }, 'Mute');
     if (r.key === 'collapse') return edit((tr) => { tr.collapsed = !tr.collapsed; }, 'Collapse');
     if (r.key === 'solo') return this.app.toggleSolo(t);
     if (r.key === 'auto') { this.autoModes[t] = ((this.autoModes[t] ?? AUTO.HIDDEN) + 1) % 3; return this.redraw(); }
-    if (r.key === 'env') return this.app.openEnv({ t }, below);
     if (r.key === 'laneENV') return this.app.openEnv({ t, lane: r.lane }, below);
     if (r.key === 'arp') return this.app.toggleArp(t);
     if (r.key === 'arpMore') return this.app.openArp(t, below);
     if (r.key === 'instrument') return this.app.pickInstrument(t, below);
-    if (r.key === 'tone') return this.app.openTone(t, below);
   }
 
   // The settings block of a lane, filling the list up to it.
@@ -478,7 +476,7 @@ export class Timeline {
       return this.redraw();
     }
     if (d.kind === 'param') return this.app.setParam(d.p.t, d.p.key, v.paramValue(d.p, y), d.id);
-    if (d.kind === 'seek') return this.app.seek(v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey));
+    if (d.kind === 'seek') { d.beat = v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey); return this.app.seek(d.beat); }
     if (d.kind === 'marquee') {
       this.marquee = { x0: Math.min(d.x0, x), y0: Math.min(d.y0, y), x1: Math.max(d.x0, x), y1: Math.max(d.y0, y) };
       const inside = v.clipsIn(this.marquee);
@@ -488,14 +486,9 @@ export class Timeline {
     if (d.kind === 'move') {
       if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
       d.moved = true;
-      const grid = v.snap(v.xToBeat(x), e.altKey) - v.snap(d.beat0, e.altKey);
-      // Close to another clip's start or end: line up with it instead of with the grid.
-      const held = d.song.tracks[d.t].clips[d.i];
-      const edge = e.altKey ? null : M.edgeSnap(d.song, d.sel, held.start + v.xToBeat(x) - d.beat0, held.length, v.xToBeat(x + 8) - v.xToBeat(x));
       const dT = Math.max(0, Math.min(d.song.tracks.length - 1, v.trackAt(y) < 0 ? d.track0 : v.trackAt(y))) - d.track0;
       const tn = d.track0 + dT, dL = v.laneAt(tn, y) - d.song.tracks[d.t].clips[d.i].lane;
-      let r = M.moveClipsTo(d.song, d.sel, edge === null ? grid : edge - held.start, dT, dL);
-      if (edge !== null && r && this.collides(r.song, r.placed)) r = M.moveClipsTo(d.song, d.sel, grid, dT, dL);   // that edge is taken on this lane
+      const r = M.moveClipsTo(d.song, d.sel, this.dragDelta(d, x, e.altKey, dT, dL), dT, dL);
       if (r && !this.collides(r.song, r.placed)) { this.preview = r.song; this.sel = r.placed; this.dropOK = true; }
       else this.dropOK = false;
       return this.redraw();
@@ -508,6 +501,21 @@ export class Timeline {
       return this.redraw();
     }
   }
+  // How far a dragged clip or group goes sideways: freely, without a grid (the phone's chosen "Snap" still counts).
+  // One clip goes to the free place nearest to where it is held (Alt: a clip that fits into a bar onto the start of a bar);
+  // a group dragged sideways stops where one of its clips touches another.
+  dragDelta(d, x, alt, dT, dL) {
+    const v = this.view, held = d.song.tracks[d.t].clips[d.i];
+    let delta = v.snapFixed !== null ? v.snap(v.xToBeat(x)) - v.snap(d.beat0) : v.xToBeat(x) - d.beat0;
+    delta = Math.max(delta, -Math.min(...d.sel.map(([t, i]) => d.song.tracks[t].clips[i].start)));
+    if (d.sel.length > 1) return !dT && !dL ? M.stopAtClips(d.song, d.sel, delta) : delta;
+    let start = held.start + delta;
+    if (alt && held.length <= v.barBeats + 1e-9) start = Math.max(0, Math.round(start / v.barBeats) * v.barBeats);
+    const target = d.song.tracks[d.t + dT];
+    if (target) start = M.freeClipStart(target.clips, start, held.length, dT ? -1 : d.i, false, held.lane + dL);
+    return start - held.start;
+  }
+  heldBeat() { return this.drag?.kind === 'seek' ? this.drag.beat ?? null : null; }   // the position bar while it is held, else null
   collides(song, placed) {   // two clips on the same lane overlapping in time: refuse the drop
     for (const [t] of placed) {
       const cl = song.tracks[t].clips;

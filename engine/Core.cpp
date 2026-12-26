@@ -76,6 +76,9 @@ void Core::applyTrackSettings(const Song& src)
         p.envD = tr.env.decay;
         p.envS = tr.env.sustain;
         p.envR = tr.env.release;
+        p.detune = tr.patch.detune; p.spread = tr.patch.spread; p.glide = tr.patch.glide;
+        p.lfoDelay = tr.patch.lfoDelay; p.lfoFreq = tr.patch.lfoFreq; p.lfoAmt = tr.patch.lfoAmt;
+        p.osc2Level = tr.patch.osc2Level; p.osc2Pitch = tr.patch.osc2Pitch; p.osc2Detune = tr.patch.osc2Detune;
         setInstrument(t, tr.instrument);
     }
     masterVolume = src.masterVolume;
@@ -186,6 +189,17 @@ void Core::installEffect(int t, int i, std::unique_ptr<Effect> fresh, EffectType
         effects[t][i].swap(fresh);
     }
     effectTypes[t][i] = effects[t][i] != nullptr ? type : EffectType::none;
+}
+
+std::unique_ptr<Effect> Core::takeEffect(int t, int i)
+{
+    std::unique_ptr<Effect> taken;
+    if (t < 0 || t >= maxTracks || i < 0 || i >= maxEffects)
+        return taken;
+    SpinLock::Scoped sl(fxLock);
+    effects[t][i].swap(taken);
+    effectTypes[t][i] = EffectType::none;
+    return taken;
 }
 
 Effect* Core::effectAt(int t, int i) const
@@ -576,6 +590,9 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             dst.cutoff = src.cutoff.load(); dst.resonance = src.resonance.load(); dst.volume = src.volume.load(); dst.pan = src.pan.load();
             dst.mute = src.mute.load(); dst.envCustom = src.envCustom.load();
             dst.envA = src.envA.load(); dst.envD = src.envD.load(); dst.envS = src.envS.load(); dst.envR = src.envR.load();
+            dst.detune = src.detune.load(); dst.spread = src.spread.load(); dst.glide = src.glide.load();
+            dst.lfoDelay = src.lfoDelay.load(); dst.lfoFreq = src.lfoFreq.load(); dst.lfoAmt = src.lfoAmt.load();
+            dst.osc2Level = src.osc2Level.load(); dst.osc2Pitch = src.osc2Pitch.load(); dst.osc2Detune = src.osc2Detune.load();
             if (cfg.ownSound)
             {
                 dst.cutoff = cfg.cutoff; dst.resonance = cfg.resonance;

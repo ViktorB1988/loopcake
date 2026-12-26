@@ -1,6 +1,7 @@
 // Instrument picker in two columns: the types on the left, the instruments of one type on the right (a search lists all
 // matches there). Pointing at an instrument (or moving to it with Tab / arrows) lends it to the track, so whatever is played
-// then sounds it; a click chooses it; Esc or a click outside keeps the old one.
+// then sounds it; a click chooses it; Esc or a click outside keeps the old one. A click (not the pointer) switches the type.
+// Docked (`docked`), the same list stays open at the right side of the window and follows the highlighted track.
 import { local, viewHeight } from './scale.mjs';
 import { ITEMS, search } from './instruments.mjs';
 
@@ -8,23 +9,36 @@ const categories = (items) => [...new Set(items.map((it) => it.category))];
 const button = (className, textContent) => Object.assign(document.createElement('button'), { type: 'button', className, textContent });
 
 export class Picker {
-  constructor(el) {
-    this.el = el; this.hooks = null;
+  constructor(el, docked = false) {
+    this.el = el; this.hooks = null; this.docked = docked;
     // capture phase: seen before the timeline's own handler, so the press that opens the picker does not close it again
-    window.addEventListener('pointerdown', (e) => { if (this.hooks && !el.contains(e.target) && !e.target.closest('#kbwrap')) this.cancel(); }, true);
+    if (!docked) window.addEventListener('pointerdown', (e) => { if (this.hooks && !el.contains(e.target) && !e.target.closest('#kbwrap')) this.cancel(); }, true);
+    else el.addEventListener('pointerleave', () => this.restore());   // nobody is browsing: no instrument is tried out
     el.addEventListener('keydown', (e) => this.key(e));
   }
+  // hooks: { preview(i), cancel(), choose(i), pin?() (a button that sticks the list to the right, or lets it go again), leave?() }
   open(current, y, hooks) {
+    // the docked list shows another track or choice: keep the search and the place
+    const update = this.docked && this.hooks, search = update ? this.input.value : '', scrolled = update ? this.list.scrollTop : 0;
     this.hooks = hooks; this.current = current; this.previewed = current;
-    this.el.innerHTML = '<input type="search" placeholder="Type to search instruments..." aria-label="Search instruments">'
-      + '<div class="cols"><div class="types"></div><div class="list"></div></div>'
+    this.el.innerHTML = '<div class="top"><input type="search" placeholder="Type to search instruments..." aria-label="Search instruments">'
+      + (hooks.pin ? `<button type="button" class="pin" title="${this.docked ? 'Close the list on the right' : 'Keep this list open on the right side of the window'}">${this.docked ? 'Unpin' : 'Pin right'}</button>` : '')
+      + '</div><div class="cols"><div class="types"></div><div class="list"></div></div>'
       + '<div class="hint">Point at one and play to try it, click to choose.</div>';
     this.input = this.el.querySelector('input'); this.types = this.el.querySelector('.types'); this.list = this.el.querySelector('.list');
     this.input.oninput = () => this.fill();
+    this.input.value = search;
+    const pin = this.el.querySelector('.pin');
+    if (pin) pin.onclick = () => hooks.pin();
     // room for the longest type, so the panel keeps its size while the types are browsed
     const all = categories(ITEMS);
     this.el.style.setProperty('--rows', Math.max(all.length, ...all.map((c) => ITEMS.filter((it) => it.category === c).length)));
     this.el.style.display = 'flex';
+    if (this.docked) {   // (the window decides where it is and how high)
+      this.fill();
+      if (update) this.list.scrollTop = scrolled; else this.row()?.scrollIntoView({ block: 'center' });
+      return;
+    }
     this.el.style.maxHeight = viewHeight() - 140 + 'px';   // (the on-screen keyboard at the bottom stays usable)
     this.fill();
     this.el.style.top = Math.max(8, Math.min(local(y), viewHeight() - this.el.offsetHeight - 110)) + 'px';
@@ -39,8 +53,7 @@ export class Picker {
     this.lit = searching ? 0 : Math.max(0, this.shown.findIndex((it) => it.index === this.current));
     this.types.textContent = '';
     for (const category of categories(this.shown)) {
-      const b = button('type', category);
-      b.onpointermove = () => { if (this.shown[this.lit].category !== category) this.showType(category); };
+      const b = button('type' + (ITEMS.some((it) => it.category === category && it.index === this.current) ? ' active' : ''), category);
       b.onclick = b.onfocus = () => { if (this.shown[this.lit].category !== category) this.showType(category); };
       this.types.append(b);
     }
@@ -58,7 +71,7 @@ export class Picker {
         b.title = it.detail; b.dataset.index = it.index; b.dataset.at = k;
         b.onpointermove = () => { if (this.lit !== k || this.previewed !== it.index) { this.lit = k; this.render(); this.preview(); } };
         b.onfocus = () => { this.lit = k; this.render(); this.preview(); };
-        b.onclick = () => this.close()?.choose(it.index);
+        b.onclick = () => this.pick(it.index);
         this.list.append(b);
       });
       if (!this.list.firstChild) this.list.textContent = 'Nothing found';
@@ -67,6 +80,13 @@ export class Picker {
     for (const b of this.types.children) b.classList.toggle('on', b.textContent === at?.category);
   }
   row() { return this.list.querySelector(`.item[data-at="${this.lit}"]`); }
+  pick(index) {
+    if (!this.docked) return this.close()?.choose(index);
+    this.current = this.previewed = index;
+    this.hooks?.choose(index);
+    this.hooks?.leave?.();   // the keyboard goes back to the window
+  }
+  restore() { if (this.docked && this.hooks && this.previewed !== this.current) { this.previewed = this.current; this.hooks.cancel(); } }
   preview() {
     const it = this.shown[this.lit];
     if (it && it.index !== this.previewed) { this.previewed = it.index; this.hooks?.preview(it.index); }
@@ -91,7 +111,7 @@ export class Picker {
     this.preview();
   }
   key(e) {
-    if (e.key === 'Escape') { e.stopPropagation(); return this.cancel(); }
+    if (e.key === 'Escape') { e.stopPropagation(); if (!this.docked) return this.cancel(); this.restore(); return this.hooks?.leave?.(); }
     const n = this.shown.length, on = document.activeElement;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault(); if (n) this.moveTo((this.lit + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
@@ -101,7 +121,7 @@ export class Picker {
       const own = this.shown.findIndex((it) => it.category === c && it.index === this.current);
       this.moveTo(own >= 0 ? own : this.shown.findIndex((it) => it.category === c));
     } else if (e.key === 'Enter' && !on.classList.contains('item')) {   // (a focused row is clicked by the browser)
-      e.preventDefault(); if (n) this.close()?.choose(this.shown[this.lit].index);
+      e.preventDefault(); if (n) this.pick(this.shown[this.lit].index);
     } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && on !== this.input) this.input.focus();   // typing searches
     e.stopPropagation();   // Space, Delete and the like must not reach the timeline
   }

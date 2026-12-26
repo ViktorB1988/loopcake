@@ -1,5 +1,5 @@
 // Loopcake web app: ties the timeline view to the song history and the engine.
-import { uiScale, setUiScale } from './scale.mjs';
+import { uiScale, setUiScale, local } from './scale.mjs';
 import { EngineClient } from '../host/engine-client.mjs';
 import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
@@ -10,14 +10,14 @@ import { Input } from './input.mjs';
 import { Launchkey, isDawPort } from './launchkey.mjs';
 import { Picker } from './picker.mjs';
 import { ArpPanel } from './arp-panel.mjs';
-import { TonePanel } from './tone-panel.mjs';
+import { SoundView } from './sound-view.mjs';
 import { menuBar } from './menu.mjs';
 import { Projects } from './projects.mjs';
 import { Chords, chordKey, scaleMask, keyName } from './chords.mjs';
 import { midiFile, songEndBeat } from './export.mjs';
-import { initMobile } from './mobile.mjs';
+import { initMobile, PHONE } from './mobile.mjs';
 import { SoundPanel } from './sound-panel.mjs';
-import { copyClips, copyTracks, pasteCopied, pasteForeign, pastedText } from './clipboard.mjs';
+import { copyClips, copyTracks, pasteCopied, pasteForeign, pasteAtHeld, pastedText } from './clipboard.mjs';
 import { popupMenu, popupText, closePopup, popupOpen } from './popup.mjs';
 import { notesFromEvents, addRecordedClip, addLoopTakes } from './record.mjs';
 import { noMarks, markLoop, marksSet, clearLooped, noteRange, onlyLooped, chosenRange, playingClip } from './loop-follow.mjs';
@@ -63,7 +63,7 @@ const app = {
   sounds(t, i, song = history.current) { return clipSounds(song, t, i, this.solo, this.soloLanes); },
   notice(text) { setStatus(text, true); },
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); soundPanel.close(); envPanel.close(); afterEdit(); },
-  openRoll(t, i) { closeSteps(); closeMixer(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i, timeline.sel); },
+  openRoll(t, i) { closeSteps(); closeMixer(); soundView.dismiss(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i, timeline.sel); },
   rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = roll.group ? `Notes: ${roll.group.length} clips` : `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
   seek(beat) { ++seekCount; soughtAt = performance.now(); lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
@@ -123,7 +123,7 @@ const app = {
     engine?.midi(0x90, pitch, 90); setTimeout(() => engine?.midi(0x80, pitch, 0), 170);
   },
   addTrack() { if (rec) return; const r = M.addTrack(history.current, this.armed); if (r) this.commit(r.song, 'Add track'); },
-  toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); mixer.refresh(); },
+  toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); mixer.refresh(); soundView.refresh(); refreshDock(); },
   selectionChanged() { followRoll(); steps.follow(true); },
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
   renumbering() { this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
@@ -141,9 +141,11 @@ const app = {
   paste(at = null) {
     if (rec) { setStatus("Can't paste while recording"); return false; }
     if (!this.clipboard) { setStatus('Nothing copied yet'); return false; }
+    // While the position bar is held, the clips land where it is and the ones there make room.
+    const held = at ? null : timeline.heldBeat(), foreign = this.clipboardFrom.tab !== projects.current;
     // (copied in another project: same place, on the highlighted track)
-    const r = !at && this.clipboardFrom.tab !== projects.current
-      ? pasteForeign(history.current, this.clipboard, this.clipboardFrom.tracks, this.armed)
+    const r = held !== null ? pasteAtHeld(history.current, this.clipboard, held, this.armed, foreign ? this.clipboardFrom.tracks : null)
+      : !at && foreign ? pasteForeign(history.current, this.clipboard, this.clipboardFrom.tracks, this.armed)
       : pasteCopied(history.current, this.clipboard, at);
     if (!r) { setStatus('Nothing could be pasted'); return false; }
     this.commit(r.song, 'Paste', true); timeline.setSelection(r.placed); timeline.reveal(...r.placed[0]); this.selectionChanged();
@@ -168,7 +170,15 @@ const app = {
       : 'Settings pasted, but Novation Play can only run on one track.');
   },
   // ---- effects and lane / clip sound
-  openSound(at) { if (rec) return; arpPanel.close(); tonePanel.close(); envPanel.close(); soundPanel.open(at); },
+  openSound(at) { if (rec) return; arpPanel.close(); envPanel.close(); soundView.dismiss(); soundPanel.open(at); },
+  // the "Sound" button of a track header and Track > Sound...
+  openSoundView(t) {
+    if (rec || !history.current.tracks[t]) return;
+    const same = this.armed === t;
+    this.arm(t);
+    arpPanel.close(); envPanel.close(); soundPanel.close();
+    soundView.toggle(t, same);
+  },
   soundEdit(song, mergeKey) { history.commit(song, mergeKey); afterEdit(); },
   // ---- tracks and lanes
   moveTrack(from, to) {
@@ -200,15 +210,9 @@ const app = {
   openEnv(at, y) {
     if (rec) return;
     if (!hasEnvelope(history.current.tracks[at.t].instrument)) return setStatus('Drums, piano and plugins have no envelope to edit.', true);
-    soundPanel.close(); arpPanel.close(); tonePanel.close(); envPanel.open(at, y);
+    soundPanel.close(); arpPanel.close(); envPanel.open(at, y);
   },
   toggleArp(t) { const r = M.setTrackArp(history.current, t, { on: !history.current.tracks[t].arp.on }); if (r && !rec) this.commit(r.song, 'Arpeggiator', true); },
-  openTone(t, y) {
-    if (rec) return;
-    this.arm(t);
-    const tr = history.current.tracks[t];
-    tonePanel.open(tr, M.INSTRUMENTS[tr.instrument] === 'synth', y, (key, value, drag) => this.setParam(t, key, value, drag));
-  },
   openArp(t, y) {
     if (rec) return;
     if (this.armed !== t) this.toggleArm(t);   // so that held keys are arpeggiated on this track
@@ -220,13 +224,15 @@ const app = {
   pickInstrument(t, y) {
     if (rec) return;
     if (this.armed !== t) this.toggleArm(t);   // so that what is played sounds the instrument being tried
-    picker.open(history.current.tracks[t].instrument, y, {
-      preview: (i) => sync(M.setTrackInstrument(history.current, t, i)?.song ?? history.current),
-      cancel: () => sync(),
-      choose: (i) => { const r = M.setTrackInstrument(history.current, t, i); r ? this.commit(r.song, 'Instrument', true) : sync(); },
-    });
+    if (docked()) return dock.input?.focus();   // it is open already
+    picker.open(history.current.tracks[t].instrument, y, { ...instrumentHooks(t), pin: () => setTimeout(() => setDock(true)) });
   },
 };
+const instrumentHooks = (t) => ({
+  preview: (i) => sync(M.setTrackInstrument(history.current, t, i)?.song ?? history.current),
+  cancel: () => sync(),
+  choose: (i) => { const r = M.setTrackInstrument(history.current, t, i); if (rec) return sync(); r ? app.commit(r.song, 'Instrument', true) : sync(); },
+});
 var timeline = new Timeline($('tl'), app);   // (var: saveNow may look before it exists)
 const roll = new Roll($('roll'), app);
 const steps = new Steps({ wrap: $('stepwrap'), canvas: $('steps'), title: $('steptitle'), hint: $('stephint'), grid: $('sgrid'),
@@ -328,9 +334,38 @@ setInterval(() => launchkey.update(), 60);
 window.addEventListener('pagehide', () => { launchkey.disconnect(); launchkeyPorts = ''; });
 window.addEventListener('pageshow', (e) => { if (e.persisted) input.rehook?.(); });
 const picker = new Picker($('picker'));
+const dock = new Picker($('dock'), true);
 const soundPanel = new SoundPanel($('sound'), app);
 const arpPanel = new ArpPanel($('arp'));
-const tonePanel = new TonePanel($('tone'));
+const soundView = new SoundView($('soundview'), app, {
+  anchor: (t) => $('tl').getBoundingClientRect().top + (timeline.view.trackTop(t) + 36) * uiScale,
+  pinned: (on) => set('soundPinned', on),
+  resized: () => { timeline.resize(); placeDock(); },
+});
+// ---- the instrument list stuck to the right side ("Pin right"); not on a phone
+const docked = () => settings.instrumentDock && !document.body.classList.contains('phone');
+let dockShown = '';
+function setDock(on) {
+  set('instrumentDock', on); picker.cancel(); dockShown = '';
+  refreshDock();
+}
+// Follows the highlighted track and what it plays.
+function refreshDock() {
+  const on = docked(), tr = history.current.tracks[app.armed];
+  document.body.classList.toggle('docked', on);
+  if (!on) { if (dock.hooks) dock.close(); dockShown = ''; return; }
+  placeDock();
+  const now = JSON.stringify([projects.active, app.armed, tr?.instrument]);
+  if (!tr || (now === dockShown && dock.hooks)) return;
+  dockShown = now;
+  dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), pin: () => setTimeout(() => setDock(false)), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });
+}
+// Between the top bar and the bottom tabs.
+function placeDock() {
+  if (!docked()) return;
+  const top = $('tl').getBoundingClientRect().top, bottom = $('tabs').getBoundingClientRect().top, s = $('dock').style;
+  s.top = local(top) + 'px'; s.height = Math.max(0, local(bottom - top)) + 'px';
+}
 const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
 window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, steps, stepRec, mixer, midiLearn, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
@@ -428,12 +463,12 @@ function showSong() {
   $('timesig').textContent = `${history.current.timeSigNum}/${history.current.timeSigDen}`;
   $('keylock').textContent = 'Key: ' + (history.current.keyLock >= 0 ? keyName(history.current.keyLock) : 'off');
 }
-function afterEdit(keepPopup = false) { if (!keepPopup) closePopup(); pruneSolo(); timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); soundPanel.refresh(); envPanel.refresh(); mixer.refresh(); buttons(); showSong(); updateLoop(); sync(); saveSoon(); }
+function afterEdit(keepPopup = false) { if (!keepPopup) closePopup(); pruneSolo(); timeline.setSong(history.current); if (roll.isOpen) roll.sync(); steps.follow(); soundPanel.refresh(); soundView.refresh(); refreshDock(); envPanel.refresh(); mixer.refresh(); buttons(); showSong(); updateLoop(); sync(); saveSoon(); }
 // ---- project tabs
 function showTab(label) {
   history = projects.current.history;
   const v = projects.current.view;
-  roll.close(); closeSteps(); soundPanel.close(); envPanel.close(); timeline.autoModes = []; app.solo = -1; engine?.setSoloTrack(-1);
+  roll.close(); closeSteps(); soundPanel.close(); soundView.dismiss(); envPanel.close(); timeline.autoModes = []; app.solo = -1; engine?.setSoloTrack(-1);
   timeline.sel = []; app.soloLanes.clear(); app.armed = Math.max(0, Math.min(app.armed, history.current.tracks.length - 1)); engine?.setArmed(app.armed);
   Object.assign(timeline.view, { ppb: v?.ppb ?? 40, viewStart: v?.viewStart ?? 0, scrollY: v?.scrollY ?? 0 });
   lastBeats = 0; if (engine) { engine.beats = 0; engine.setPosition(0); }
@@ -536,7 +571,7 @@ function startRecording() {
   const loop = loopOn ? chosenRange(history.current, timeline.sel, noteLoop, marks) : null;
   if (loop && (startBeat < loop[0] - 1e-9 || startBeat >= loop[1] - 1e-9)) startBeat = loop[0];   // recording starts inside the loop
   rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count, loop };
-  roll.close(); updateLoop();
+  roll.close(); updateLoop(); soundView.refresh();
   const countIn = loop || !settings.countIn ? 0 : 3;   // no count-in when recording over a loop
   engine.startRecording(startBeat, countIn);
   playing = true; $('play').textContent = '\u25a0'; $('play').classList.add('on'); $('rec').classList.add('on');
@@ -547,6 +582,7 @@ function finishRecording() {
   r.loopEnd = endBeat;
   setTimeout(() => {            // the engine hands over the last block's events a moment after stopping
     if (rec === r) rec = null;
+    soundView.refresh();
     const latency = Number.isFinite(engine.outputLatency) ? engine.outputLatency : (ctx.outputLatency > 0 ? ctx.outputLatency : ctx.baseLatency || 0);   // (a stale cached engine-client has no outputLatency)
     const offset = latency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
     // With a loop the events count on over all passes, so does the end.
@@ -590,7 +626,7 @@ $('rewind').onclick = () => app.seek(0);
 const keptSelection = () => (steps.isOpen || document.body.classList.contains('phone') ? timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]) : []);
 // Over undo / redo the sound panel stays only while its number still means the same track (a clip's number may not).
 function travel(step) {
-  arpPanel.close(); tonePanel.close();
+  arpPanel.close();
   const before = history.current, target = stepRec.on && steps.ref ? { ...steps.ref } : null;
   if (!history[step]()) return;
   // Volume-line modes go by track number: dropped when the numbers no longer mean the same tracks.
@@ -725,6 +761,7 @@ window.addEventListener('keydown', (e) => {
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'g' && document.activeElement !== $('roll')) toggleSteps();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'e' && app.armed >= 0) app.openSound({ t: app.armed });
   else if (soundPanel.isOpen && k === 'escape') soundPanel.close();
+  else if (soundView.isOpen && !soundView.pinned && k === 'escape') soundView.close();
   else if (steps.isOpen && k === 'escape') steps.menu ? steps.closeMenu() : closeSteps();
   else if (steps.isOpen && steps.key(e)) e.preventDefault();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'r') $('rec').click();
@@ -733,6 +770,7 @@ window.addEventListener('keydown', (e) => {
   else if (!ctrl && !input.keysOn && k === 'i' && app.armed >= 0) { e.preventDefault(); app.pickInstrument(app.armed, below()); }
   else if (k === 'enter' && !roll.isOpen && document.activeElement === $('tl') && timeline.sel.length) { e.preventDefault(); toggleNotes(); }
   else if (document.activeElement === $('roll') ? roll.key(e) : timeline.key(e)) e.preventDefault();
+  else if (k === 'escape' && app.armed >= 0 && !roll.isOpen && !rec) app.toggleArm(app.armed);   // no track is highlighted any more
 });
 // The shortcuts of the desktop app that are about the song as a whole (the notes view keeps its own keys).
 function shortcut(e, k, ctrl) {
@@ -839,14 +877,14 @@ function toggleKeyboard() {
 function closeMixer() { if (!mixer.isOpen) return; mixer.close(); $('tabmixer').classList.remove('on'); timeline.resize(); }
 function toggleMixer() {
   if (mixer.isOpen) return closeMixer();
-  roll.close(); closeSteps(); mixer.open(); $('tabmixer').classList.add('on'); timeline.resize();
+  roll.close(); closeSteps(); soundView.dismiss(); mixer.open(); $('tabmixer').classList.add('on'); timeline.resize();
 }
 function closeSteps() { if (!steps.isOpen) return; stopStepRecording(); steps.close(); $('tabsteps').classList.remove('on'); timeline.resize(); }
 function toggleSteps() {
   if (steps.isOpen) return closeSteps();
   roll.close(); closeMixer();
   if (!rec && timeline.sel.length && history.current.tracks[timeline.sel[0][0]]) app.arm(timeline.sel[0][0]);   // opened for the highlighted clip
-  steps.open(); $('tabsteps').classList.add('on'); timeline.resize();
+  soundView.dismiss(); steps.open(); $('tabsteps').classList.add('on'); timeline.resize();
 }
 // An open Notes view shows what is highlighted in the timeline: one clip, or several edited together.
 function followRoll() {
@@ -940,7 +978,7 @@ menuBar($('menubar'), [
     ['Cut', 'Ctrl+X', () => app.cut()], ['Copy', 'Ctrl+C', () => app.copy()], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()]]],
   ['Track', [['Add track', '', () => app.addTrack()], ['Change instrument...', '', () => app.pickInstrument(app.armed, below()), armed],
     ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed],
-    ['Effects...', 'E', () => app.openSound({ t: app.armed }), armed], ['Envelope...', '', () => app.openEnv({ t: app.armed }, below()), armed],
+    ['Effects...', 'E', () => app.openSound({ t: app.armed }), armed], ['Sound...', '', () => app.openSoundView(app.armed), armed],
     ['Rename...', 'F2', () => renameTrack(app.armed), armed], ['Colour', '', { sub: () => colourItems() }, armed], ['Add lane', 'Ctrl+L', addLane, armed],
     null, ['Chord mode', 'H', toggleChords, null, () => chords.on]]],
   ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', '', press('rec')], ['Back to the start', '', press('rewind')],
@@ -977,7 +1015,7 @@ const mobile = initMobile({
   autoSave: { on: () => settings.cloudAutoSave, toggle: () => set('cloudAutoSave', !settings.cloudAutoSave) },
   status: (text) => setStatus(text),
   scaleMask: () => scaleMask(chordKey(history.current, app.armed, chordFallback)),
-  closePanels: () => { soundPanel.close(); arpPanel.close(); tonePanel.close(); envPanel.close(); learnPanel.close(); },
+  closePanels: () => { soundPanel.close(); soundView.close(); arpPanel.close(); envPanel.close(); learnPanel.close(); },
   closeMixer,
   songs: {
     names: () => projects.tabs.map((tab) => tab.name), active: () => projects.active,
@@ -988,6 +1026,10 @@ const mobile = initMobile({
   },
 });
 app.drawn = () => mobile.sync();
+if (settings.soundPinned && !document.body.classList.contains('phone')) { soundView.pinned = true; soundView.open(app.armed); }
+refreshDock();
+new ResizeObserver(() => placeDock()).observe($('tl'));
+matchMedia(PHONE).addEventListener('change', () => { if (matchMedia(PHONE).matches) soundView.close(); refreshDock(); });
 { const v = projects.current.view; if (v) { Object.assign(timeline.view, v); timeline.redraw(); } }
 { const v = timeline.view; projects.current.view = { ppb: v.ppb, viewStart: v.viewStart, scrollY: v.scrollY }; lastSaved = projects.serialize(); }
 window.addEventListener('pagehide', saveNow);

@@ -31,6 +31,27 @@ void Sequencer::setPluginEffect(int t, int i, std::unique_ptr<juce::AudioPluginI
     installEffect(t, i, std::move(fresh), EffectType::vst);
 }
 
+std::unique_ptr<juce::AudioPluginInstance> Sequencer::takeInstrumentPlugin(int t)
+{
+    std::unique_ptr<juce::AudioPluginInstance> taken;
+    if (t < 0 || t >= maxTracks)
+        return taken;
+    {
+        const engine::SpinLock::Scoped sl(fxLock);
+        pluginInstr[t].swap(taken);
+    }
+    requestRelease();
+    return taken;
+}
+
+std::unique_ptr<juce::AudioPluginInstance> Sequencer::takePluginEffect(int t, int i)
+{
+    const auto effect = takeEffect(t, i);
+    if (auto* pe = dynamic_cast<PluginEffect*>(effect.get()))
+        return pe->takeInstance();
+    return nullptr;
+}
+
 juce::AudioPluginInstance* Sequencer::getInstrumentPlugin(int t) const
 {
     return t >= 0 && t < maxTracks ? pluginInstr[t].get() : nullptr;

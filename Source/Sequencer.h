@@ -38,6 +38,8 @@ public:
     // (message) thread. Plugin windows and state access use the raw pointers below, also on the message thread only.
     void setInstrumentPlugin(int track, std::unique_ptr<juce::AudioPluginInstance> plugin);
     void setPluginEffect(int track, int slot, std::unique_ptr<juce::AudioPluginInstance> plugin, bool bypass);
+    std::unique_ptr<juce::AudioPluginInstance> takeInstrumentPlugin(int track);              // removes it without destroying it
+    std::unique_ptr<juce::AudioPluginInstance> takePluginEffect(int track, int slot);
     juce::AudioPluginInstance* getInstrumentPlugin(int track) const;
     juce::AudioPluginInstance* getEffectPlugin(int track, int slot) const;
 

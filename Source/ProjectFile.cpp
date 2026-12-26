@@ -179,6 +179,18 @@ namespace ProjectFile
                 t->setProperty("colour", track.colour);
             if (track.autoSlot >= 0)
                 t->setProperty("autoSlot", track.autoSlot);
+            {
+                const SoundPatch d;
+                const auto& sp = track.patch;
+                auto* po = new juce::DynamicObject();
+                auto put = [po](const char* name, float v, float standard) { if (v != standard) po->setProperty(name, (double) v); };
+                put("detune", sp.detune, d.detune);       put("spread", sp.spread, d.spread);       put("glide", sp.glide, d.glide);
+                put("lfoDelay", sp.lfoDelay, d.lfoDelay); put("lfoFreq", sp.lfoFreq, d.lfoFreq);    put("lfoAmt", sp.lfoAmt, d.lfoAmt);
+                put("osc2Level", sp.osc2Level, d.osc2Level); put("osc2Pitch", sp.osc2Pitch, d.osc2Pitch); put("osc2Detune", sp.osc2Detune, d.osc2Detune);
+                const juce::var patch(po);
+                if (po->getProperties().size() > 0)
+                    t->setProperty("patch", patch);
+            }
             if (track.env.custom)
             {
                 auto* eo = new juce::DynamicObject();
@@ -421,6 +433,14 @@ namespace ProjectFile
                     }
                 }
                 {
+                    {
+                        const auto po = tv.getProperty("patch", {});
+                        auto take = [&po](const char* name, float& v) { v = juce::jlimit(0.0f, 1.0f, (float) (double) po.getProperty(name, (double) v)); };
+                        auto& sp = track.patch;
+                        take("detune", sp.detune); take("spread", sp.spread); take("glide", sp.glide);
+                        take("lfoDelay", sp.lfoDelay); take("lfoFreq", sp.lfoFreq); take("lfoAmt", sp.lfoAmt);
+                        take("osc2Level", sp.osc2Level); take("osc2Pitch", sp.osc2Pitch); take("osc2Detune", sp.osc2Detune);
+                    }
                     const auto ev = tv.getProperty("env", {});
                     if (ev.isObject())
                     {

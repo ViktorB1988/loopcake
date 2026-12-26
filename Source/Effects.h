@@ -20,6 +20,7 @@ public:
     void prepare(double sampleRate) override;
     void process(engine::AudioView& view, double bpm) override;
     juce::AudioPluginInstance* getInstance() const { return plugin.get(); }
+    std::unique_ptr<juce::AudioPluginInstance> takeInstance() { return std::move(plugin); }   // only once it is out of the chain
 
     static constexpr int maxBlock = 4096;   // plugins are prepared for blocks up to this size
 

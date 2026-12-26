@@ -2,6 +2,7 @@
 
 #include "Adsr.h"
 #include "Audio.h"
+#include "LayeredVoice.h"
 #include "MidiEvent.h"
 #include "SynthParams.h"
 #include "TptFilter.h"
@@ -21,6 +22,7 @@ namespace engine
         void capRelease(float seconds) { adsr.capRelease(seconds); }
         void pitchWheelMoved(int newValue);
         void renderNextBlock(AudioView&, int startSample, int numSamples);
+        void setPitchRatio(double r) { if (r != pitchRatio) { pitchRatio = r; updateIncrement(); } }
 
     private:
         void updateIncrement();
@@ -30,8 +32,11 @@ namespace engine
         Adsr adsr;
         double phase = 0.0, increment = 0.0;
         double baseFreq = 440.0, bendSemitones = 0.0;
+        double pitchRatio = 1.0;
         float level = 0.0f;
     };
+
+    inline const SynthParams* patchParams(const SynthParams& p) { return &p; }
 
     // Owns the voices and turns MIDI events into audio. Called from the audio thread.
     class SynthEngine
@@ -47,6 +52,6 @@ namespace engine
         void hardOff() { pool.allNotesOff(0, false); }   // cut everything at once (no release tail)
 
     private:
-        VoicePool<SubtractiveVoice> pool;
+        VoicePool<LayeredVoice<SubtractiveVoice>> pool;
     };
 }

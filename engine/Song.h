@@ -115,7 +115,7 @@ inline const char* instrumentLabel(Instrument i)
 
 // Insert effects run in order on a track's sound, before its level and mute.
 enum class EffectType { none, delay, reverb, chorus, distortion, compressor, vst };
-constexpr int maxEffects = 4;
+constexpr int maxEffects = 8;
 
 struct EffectSlot
 {
@@ -342,6 +342,15 @@ inline void clearLooped(Clip& c)
         n.looped = false;
 }
 
+// The extra sound controls of the built-in instruments (not the drum machine), all 0..1. The defaults leave the sound as it is.
+struct SoundPatch
+{
+    float detune = 0.0f, spread = 0.0f;                        // two detuned copies and how far apart they sit
+    float glide = 0.0f;                                        // slide from the previous note
+    float lfoDelay = 0.0f, lfoFreq = 0.4f, lfoAmt = 0.0f;      // pitch LFO (vibrato)
+    float osc2Level = 0.0f, osc2Pitch = 0.5f, osc2Detune = 0.5f;   // second oscillator: pitch -24..+24 semitones, detune -50..+50 cents
+};
+
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
 // synth and "tone / decay" for the drum machine and the piano.
 struct Track
@@ -367,8 +376,31 @@ struct Track
     int autoColour = -1;                  // not saved: the colour a track gets by itself when "different colour per track" is on
     int colour = -1;                      // colour swatch (see Palette); -1 = the default colour, the same for every track
     Env env;                              // envelope of the current instrument
+    SoundPatch patch;
     std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
 };
+
+// The tone a built-in instrument starts with: filter cutoff / resonance of the synth, tone / decay of the others.
+inline void startingTone(Instrument i, float& cutoff, float& resonance)
+{
+    switch (i)
+    {
+        case Instrument::synth:   cutoff = 0.65f; resonance = 0.1f; break;
+        case Instrument::drums:   cutoff = 1.0f;  resonance = 0.5f; break;
+        case Instrument::piano:   cutoff = 0.5f;  resonance = 0.5f; break;
+        case Instrument::vst:     break;
+        case Instrument::bass:    cutoff = 0.45f; resonance = 0.4f; break;
+        case Instrument::organ:   cutoff = 0.6f;  resonance = 0.5f; break;
+        case Instrument::pluck:   cutoff = 0.7f;  resonance = 0.6f; break;
+        case Instrument::strings: cutoff = 0.6f;  resonance = 0.5f; break;
+        case Instrument::bell:    cutoff = 0.5f;  resonance = 0.5f; break;
+        case Instrument::lead:    cutoff = 0.7f;  resonance = 0.3f; break;
+        case Instrument::whiteNoise: case Instrument::pinkNoise: case Instrument::brownNoise:
+        case Instrument::steam:      case Instrument::crackle:
+            cutoff = 0.9f; resonance = 0.5f; break;
+        default: cutoff = 0.55f; resonance = 0.5f; break;
+    }
+}
 
 inline int effectiveColour(const Track& t) { return t.colour >= 0 ? t.colour : t.autoColour; }   // -1: the default colour
 

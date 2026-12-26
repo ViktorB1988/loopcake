@@ -5,6 +5,7 @@
 #include <vector>
 #include "Adsr.h"
 #include "Audio.h"
+#include "LayeredVoice.h"
 #include "MidiEvent.h"
 #include "Rng.h"
 #include "SynthParams.h"
@@ -30,6 +31,7 @@ public:
     void capRelease(float seconds) { adsr.capRelease(seconds); }
     void pitchWheelMoved(int newValue);
     void renderNextBlock(AudioView&, int startSample, int numSamples);
+    void setPitchRatio(double r) { if (r != pitchRatio) { pitchRatio = r; updateIncrement(); } }
 
 private:
     float nextSample(float tone);
@@ -42,6 +44,7 @@ private:
     double baseFreq = 440.0, bend = 0.0, inc = 0.0;
     double ph[6] {};            // oscillator phases
     double age = 0.0;           // seconds since the note started
+    double pitchRatio = 1.0;
     float level = 0.0f, decay = 0.5f;
 
     // Karplus-Strong string for the pluck: a short delay line with a damping average.
@@ -76,6 +79,8 @@ public:
 private:
     const SynthParams* params = nullptr;
     std::atomic<int> kind { (int) Instrument::bass };
-    VoicePool<ToneVoice> pool;
+    VoicePool<LayeredVoice<ToneVoice>> pool;
 };
+
+inline const SynthParams* patchParams(const ToneEngine& e) { return e.getParams(); }
 }

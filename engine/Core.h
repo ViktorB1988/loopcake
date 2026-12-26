@@ -84,6 +84,7 @@ namespace engine
         void applyLaneEffects(const Song& s);     // the own effects of take lanes
         void applyEffects(const Song& s);         // built-in insert effects (hosted plugins are left alone); also the lanes' own ones
         void setEffect(int track, int slot, EffectType type, bool bypass, const float params[3]);
+        std::unique_ptr<Effect> takeEffect(int track, int slot);   // removes the effect and hands it over
         void installEffect(int track, int slot, std::unique_ptr<Effect> fresh, EffectType type);   // e.g. a hosted plugin
         Effect* effectAt(int track, int slot) const;
 

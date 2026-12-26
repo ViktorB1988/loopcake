@@ -114,6 +114,30 @@ namespace SongEdit
         return placed;
     }
 
+    // Sideways drag of several clips: how far they can go before one of them touches a clip that stays behind (same
+    // track and lane). The whole group stops there, so none of them ends up on another lane.
+    inline double stopAtClips(const Song& s, const std::vector<std::pair<int, int>>& sel, double delta)
+    {
+        for (const auto& p : sel)
+        {
+            if (!validClip(s, p.first, p.second))
+                continue;
+            const auto& clips = s.tracks[(size_t) p.first].clips;
+            const Clip& c = clips[(size_t) p.second];
+            for (int i = 0; i < (int) clips.size(); ++i)
+            {
+                const Clip& o = clips[(size_t) i];
+                if (o.lane != c.lane || std::find(sel.begin(), sel.end(), std::make_pair(p.first, i)) != sel.end())
+                    continue;
+                if (delta < 0.0 && o.start + o.length <= c.start + 1.0e-9)
+                    delta = std::max(delta, std::min(0.0, o.start + o.length - c.start));
+                else if (delta > 0.0 && o.start >= c.start + c.length - 1.0e-9)
+                    delta = std::min(delta, std::max(0.0, o.start - (c.start + c.length)));
+            }
+        }
+        return delta;
+    }
+
     // Moves several clips sideways by the same distance (never before the song start). Indices stay valid.
     inline bool moveClipsBy(Song& s, const std::vector<std::pair<int, int>>& sel, double delta)
     {
@@ -595,11 +619,48 @@ namespace SongEdit
         b.cutoff = a.cutoff;
         b.resonance = a.resonance;
         b.env = a.env;
+        b.patch = a.patch;
         b.effects = a.effects;
         b.arp = a.arp;
         b.volume = a.volume;
         b.pan = c.fromLane && c.lanePanOwn ? c.lanePan : a.pan;
         return instrumentTaken;
+    }
+
+    // Makes room on the lanes where `incoming` (track, clip) is about to land: clips in the way move behind it, and the
+    // ones they then run into move on as well. Nothing is cut; other lanes and tracks stay.
+    inline void makeRoom(Song& s, const std::vector<std::pair<int, Clip>>& incoming)
+    {
+        for (size_t k = 0; k < incoming.size(); ++k)
+        {
+            const int t = incoming[k].first, lane = incoming[k].second.lane;
+            if (!validTrack(s, t))
+                continue;
+            bool done = false;   // one pass per track and lane, over the whole stretch the new clips take up there
+            for (size_t j = 0; j < k; ++j)
+                done = done || (incoming[j].first == t && incoming[j].second.lane == lane);
+            if (done)
+                continue;
+            double lo = 1.0e18, hi = 0.0;
+            for (const auto& [t2, c] : incoming)
+                if (t2 == t && c.lane == lane)
+                {
+                    lo = std::min(lo, c.start);
+                    hi = std::max(hi, c.start + c.length);
+                }
+            std::vector<Clip*> behind;
+            for (auto& c : s.tracks[(size_t) t].clips)
+                if (c.lane == lane && c.start + c.length > lo + 1.0e-9)
+                    behind.push_back(&c);
+            std::sort(behind.begin(), behind.end(), [](const Clip* a, const Clip* b) { return a->start < b->start; });
+            for (Clip* c : behind)
+            {
+                if (c->start >= hi - 1.0e-9)
+                    break;   // there is room from here on
+                c->start = hi;
+                hi += c->length;
+            }
+        }
     }
 
     // Removes a track (the last one cannot be removed).

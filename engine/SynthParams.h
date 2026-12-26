@@ -14,5 +14,10 @@ namespace engine
         std::atomic<bool> mute { false };
         std::atomic<bool> envCustom { false };   // envelope override (see Env in Song.h)
         std::atomic<float> envA { 0.01f }, envD { 0.2f }, envS { 0.7f }, envR { 0.3f };
+        // The knob panel's extras (see SoundPatch in Song.h), all off by default.
+        std::atomic<float> detune { 0.0f }, spread { 0.0f }, glide { 0.0f };
+        std::atomic<float> lfoDelay { 0.0f }, lfoFreq { 0.4f }, lfoAmt { 0.0f };
+        std::atomic<float> osc2Level { 0.0f }, osc2Pitch { 0.5f }, osc2Detune { 0.5f };
+        mutable std::atomic<float> lastNote { -1.0f };   // audio thread: where a glide starts from
     };
 }

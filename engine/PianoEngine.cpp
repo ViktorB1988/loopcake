@@ -12,7 +12,7 @@ PianoEngine::PianoEngine()
 
 void PianoVoice::updateIncrement()
 {
-    increment = baseFreq * std::pow(2.0, bendSemitones / 12.0) / getSampleRate();
+    increment = baseFreq * pitchRatio * std::pow(2.0, bendSemitones / 12.0) / getSampleRate();
 }
 
 void PianoVoice::startNote(int midiNote, float vel, int pitchWheel)

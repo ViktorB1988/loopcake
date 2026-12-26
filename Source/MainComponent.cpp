@@ -43,7 +43,7 @@ MainComponent::MainComponent()
     playButton.setComponentID("play");
     recButton.setComponentID("rec");
     clickButton.setComponentID("metronome");   // drawn as an icon
-    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton, &followLineButton, &followClipButton })
     {
         b->setLookAndFeel(&flatLook);
         b->setWantsKeyboardFocus(false);
@@ -276,42 +276,23 @@ MainComponent::MainComponent()
         };
         juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
     };
-    timeline.onOpenEnv = [this](int t, juce::Rectangle<int> area)
+    timeline.onOpenSound = [this](int t)
     {
         if (t < 0 || t >= (int) song.tracks.size())
             return;
-        area = getLocalArea(nullptr, area);
-        auto panel = std::make_unique<EnvPanel>(song.tracks[(size_t) t].env,
-                                                instrumentDefaultEnv(song.tracks[(size_t) t].instrument, song.tracks[(size_t) t].resonance),
-                                                instrumentHasEnvelope(song.tracks[(size_t) t].instrument));
-        panel->onChange = [this, t](const Env& e)
-        {
-            if (t < (int) song.tracks.size())
-            {
-                song.tracks[(size_t) t].env = e;
-                syncEngines();
-                publishSong("env" + juce::String(t));
-                timeline.repaint();
-            }
-        };
-        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
-    };
-    timeline.onOpenTone = [this](int t, juce::Rectangle<int> area)
-    {
-        if (t < 0 || t >= (int) song.tracks.size())
-            return;
-        const auto& tr = song.tracks[(size_t) t];
-        area = getLocalArea(nullptr, area);
-        auto panel = std::make_unique<ToneBox>(tr.instrument == Instrument::synth, tr.cutoff, tr.resonance);
-        panel->onChange = [this, t](int which, float value)
-        {
-            if (t < (int) song.tracks.size() && timeline.onSetFilter)
-            {
-                timeline.onSetFilter(t, which, value);
-                timeline.repaint();
-            }
-        };
-        juce::CallOutBox::launchAsynchronously(std::move(panel), area, this);
+        const bool sameTrack = trackActive && armedTrack == t;
+        trackActive = true;
+        setArmedTrack(t);
+        syncEngines();
+        if (soundOpen && ! soundPinned && sameTrack)
+            toggleSound();
+        else if (! soundOpen)
+            toggleSound();
+        else
+            resized();   // (the popup moves to this track)
+        soundPanel.refresh();
+        soundJustOpened = true;
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->soundJustOpened = false; });
     };
     timeline.onMoveClips = [this](std::vector<std::pair<int, int>> sel, double delta, int dTrack, int dLane)
     {
@@ -584,42 +565,54 @@ MainComponent::MainComponent()
     };
     addChildComponent(stepSeq);
 
-    fxPanel.onAdd = [this](int t) { openEffectPicker(t, false, false, fxPanel.lane); };
-    fxPanel.onRemove = [this](int t, int slot)
+    // The popup under a track or lane and the chain of the Sound view work alike.
+    for (auto* panel : { &fxPanel, &soundChain })
     {
-        auto& fx = fxList(t, fxPanel.lane);
-        if (slot >= 0 && slot < (int) fx.size())
+        auto& chain = *panel;
+        chain.onAdd = [this, &chain](int t) { openEffectPicker(t, false, false, chain.lane); };
+        chain.onRemove = [this, &chain](int t, int slot)
         {
-            captureVstStates();   // slots after this one shift down and reload from their saved state
-            closePluginWindows();
-            fx.erase(fx.begin() + slot);
-            recordEdit();
-            syncEffects();
-            fxPanel.repaint();
-        }
-    };
-    fxPanel.onToggleBypass = [this](int t, int slot)
-    {
-        auto& fx = fxList(t, fxPanel.lane);
-        if (slot >= 0 && slot < (int) fx.size())
+            auto& fx = fxList(t, chain.lane);
+            if (slot >= 0 && slot < (int) fx.size())
+            {
+                captureVstStates();   // slots after this one shift down and reload from their saved state
+                closePluginWindows();
+                fx.erase(fx.begin() + slot);
+                recordEdit();
+                syncEffects();
+                refreshChains();
+            }
+        };
+        chain.onToggleBypass = [this, &chain](int t, int slot)
         {
-            fx[(size_t) slot].bypass = !fx[(size_t) slot].bypass;
-            recordEdit();
-            syncEffects();
-            fxPanel.repaint();
-        }
-    };
-    fxPanel.onParam = [this](int t, int slot, int param, float value)
-    {
-        auto& fx = fxList(t, fxPanel.lane);
-        if (slot >= 0 && slot < (int) fx.size())
+            auto& fx = fxList(t, chain.lane);
+            if (slot >= 0 && slot < (int) fx.size())
+            {
+                fx[(size_t) slot].bypass = !fx[(size_t) slot].bypass;
+                recordEdit();
+                syncEffects();
+                refreshChains();
+            }
+        };
+        chain.onParam = [this, &chain](int t, int slot, int param, float value)
         {
-            fx[(size_t) slot].p[param] = value;
-            recordEdit("fx" + juce::String(t * 100 + slot * 10 + param));
-            syncEffects();
-            fxPanel.repaint();
-        }
-    };
+            auto& fx = fxList(t, chain.lane);
+            if (slot >= 0 && slot < (int) fx.size())
+            {
+                fx[(size_t) slot].p[param] = value;
+                recordEdit("fx" + juce::String(t * 100 + slot * 10 + param));
+                syncEffects();
+                refreshChains();
+            }
+        };
+        chain.onMove = [this, &chain](int t, int from, int to) { moveEffect(t, from, to, chain.lane); };
+        chain.onOpenPlugin = [this, &chain](int t, int slot)
+        {
+            if (t >= 0 && t < (int) song.tracks.size() && slot >= 0 && slot < (int) song.tracks[(size_t) t].effects.size())
+                openPluginWindow(sequencer.getEffectPlugin(t, slot), "f" + juce::String(t) + "." + juce::String(slot),
+                                 juce::String(song.tracks[(size_t) t].effects[(size_t) slot].vstName) + " - " + juce::String(song.tracks[(size_t) t].name));
+        };
+    }
     addChildComponent(fxPanel);
 
     tabs.onSelect = [this](int tab)
@@ -629,8 +622,10 @@ MainComponent::MainComponent()
         else if (tab == 2) { if (stepsOpen) closeSteps(); else openSteps(); }
     };
     tabs.onMixer = [this] { toggleMixer(); };
-    tabs.onFollowLine = [this] { setFollow(!followLine, followClip); };
-    tabs.onFollowClip = [this] { setFollow(followLine, !followClip); };
+    followLineButton.onClick = [this] { setFollow(!followLine, followClip); };
+    followClipButton.onClick = [this] { setFollow(followLine, !followClip); };
+    followLineButton.setTooltip("Scroll along with the position line, which stays in the middle");
+    followClipButton.setTooltip("Notes / Steps show the clip of the selected track that is playing");
     mixer.onSetVolume = timeline.onSetVolume;
     mixer.onSetPan = timeline.onSetPan;
     mixer.onSetMaster = [this](float v)
@@ -658,6 +653,37 @@ MainComponent::MainComponent()
         showEffectsPopup(t);
     };
     addChildComponent(mixer);
+    soundPanel.track = [this]() -> Track*
+    {
+        return trackActive && ! tracksLocked() && armedTrack >= 0 && armedTrack < (int) song.tracks.size() ? &song.tracks[(size_t) armedTrack] : nullptr;
+    };
+    soundPanel.onEdit = [this](const juce::String& key)
+    {
+        recordEdit(key + " " + juce::String(armedTrack));
+        syncEngines();
+        timeline.repaint();
+    };
+    soundPanel.onPin = [this] { pinSound(! soundPinned); };
+    soundPanel.onClose = [this] { toggleSound(); };
+    soundPanel.onOpenPlugin = [this] { openInstrumentPluginWindow(armedTrack); };
+    soundPanel.onRevert = [this]
+    {
+        auto* t = soundPanel.track();
+        if (t == nullptr)
+            return;
+        startingTone(t->instrument, t->cutoff, t->resonance);
+        t->env = Env();
+        t->patch = {};
+        t->volume = Track().volume;
+        recordEdit();
+        syncEngines();
+        soundPanel.refresh();
+        timeline.repaint();
+    };
+    soundPanel.trackIndex = [this] { return soundPanel.track() != nullptr ? armedTrack : -1; };
+    soundChain.framed = false;
+    soundPanel.setChain(soundChain);
+    addChildComponent(soundPanel);
     dial.onSeek = [this](double beat) { seek(beat); };
     addChildComponent(dial);   // (hidden: the song overview wheel is not shown)
     grip.onDragStart = [this] { bottomHAtDragStart = mixerOpen ? mixerH : bottomH; };
@@ -681,13 +707,6 @@ MainComponent::MainComponent()
     projectTabs.onRename = [this](int i, const juce::String& n) { renameProject(i, n); grabKeyboardFocus(); };
     projectTabs.onMove = [this](int from, int to) { moveProject(from, to); };
     addAndMakeVisible(projectTabs);
-
-    fxPanel.onOpenPlugin = [this](int t, int slot)
-    {
-        if (t >= 0 && t < (int) song.tracks.size() && slot >= 0 && slot < (int) song.tracks[(size_t) t].effects.size())
-            openPluginWindow(sequencer.getEffectPlugin(t, slot), "f" + juce::String(t) + "." + juce::String(slot),
-                             juce::String(song.tracks[(size_t) t].effects[(size_t) slot].vstName) + " - " + juce::String(song.tracks[(size_t) t].name));
-    };
 
     pluginHost.onScanFinished = [this]
     {
@@ -714,6 +733,10 @@ MainComponent::MainComponent()
 
     picker.onClosed = [this] { grabKeyboardFocus(); };
     addChildComponent(picker);
+    dock.docked = true;
+    dock.onPin = [this] { setInstrumentDock(false); };
+    dock.onClosed = [this] { grabKeyboardFocus(); };
+    addChildComponent(dock);
 
     syncEngines();
     restoreLastSession();
@@ -724,7 +747,7 @@ MainComponent::MainComponent()
 
 void MainComponent::applyColours()
 {
-    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton, &followLineButton, &followClipButton })
     {
         b->setColour(juce::TextButton::buttonColourId, Palette::control);
         b->setColour(juce::TextButton::textColourOffId, Palette::text);
@@ -737,7 +760,7 @@ void MainComponent::applyColours()
         b->setColour(juce::TextButton::textColourOffId, Palette::text);
         b->setColour(juce::TextButton::textColourOnId, Palette::text);
     }
-    for (auto* b : { &quantizeButton, &clickButton, &loopButton, &playButton })
+    for (auto* b : { &quantizeButton, &clickButton, &loopButton, &playButton, &followLineButton, &followClipButton })
         b->setColour(juce::TextButton::buttonOnColourId, Palette::accentOn);
     recButton.setColour(juce::TextButton::buttonOnColourId, Palette::recording);
     bpmSlider.setColour(juce::Slider::trackColourId, Palette::accent);
@@ -773,6 +796,7 @@ void MainComponent::setTheme(int index)
     stepSeq.applyColours();
     timeline.applyColours();
     picker.applyColours();
+    dock.applyColours();
     for (auto* c : { (juce::Component*) &fxPanel, (juce::Component*) &mixer })
         c->repaint();
     if (onThemeChanged)
@@ -782,6 +806,8 @@ void MainComponent::setTheme(int index)
 
 MainComponent::~MainComponent()
 {
+    while (backupWriter.getNumJobs() > 0)
+        juce::Thread::sleep(5);   // the last backup is finished before the app goes
     closeLaunchkey();   // before anything it looks at goes away
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
     saveSettingsIfChanged();
@@ -789,7 +815,7 @@ MainComponent::~MainComponent()
     stopTimer();
     exportJob.reset();
     closePluginWindows();
-    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton, &chordButton, &keyButton, &timeSigButton, &mixerButton })
+    for (auto* b : { &playButton, &recButton, &clickButton, &loopButton, &quantizeButton, &followLineButton, &followClipButton, &chordButton, &keyButton, &timeSigButton, &mixerButton })
         b->setLookAndFeel(nullptr);
     bpmSlider.setLookAndFeel(nullptr);
     menuBar.setLookAndFeel(nullptr);
@@ -823,6 +849,9 @@ void MainComponent::mouseDown(const juce::MouseEvent& e)
             picker.close();
         return;
     }
+    if (soundOpen && ! soundPinned && ! soundJustOpened && ! soundPanel.getBounds().contains(e.getEventRelativeTo(this).getPosition())
+        && ! (picker.isVisible() && picker.getBounds().contains(e.getEventRelativeTo(this).getPosition())))   // (adding an effect)
+        toggleSound();   // a click outside closes the knobs unless they are pinned
     if (fxOpen && !fxJustOpened && !fxPanel.getBounds().contains(e.getEventRelativeTo(this).getPosition()))
         closeEffectsPopup();
     if (dynamic_cast<juce::TextEditor*>(e.eventComponent) == nullptr)   // keep the cursor in text fields
@@ -896,7 +925,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
         stepBackspace();   // takes back the previous step
         return true;
     }
-    if (pianoRollOpen && pianoRoll.handleKey(k))
+    if (pianoRollOpen && timeline.heldHeadBeat() < 0.0 && pianoRoll.handleKey(k))   // (a held position bar: Ctrl+V means clips)
         return true;
 
     if (k.getModifiers().isCommandDown())
@@ -939,7 +968,12 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
             stepSeq.zoomY(0.0);
         return true;
     }
-    if (k == juce::KeyPress::escapeKey && (pianoRollOpen || stepsOpen || mixerOpen || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (pianoRollOpen) closePianoRoll(); else if (stepsOpen) closeSteps(); else toggleMixer(); }
+    if (k == juce::KeyPress::escapeKey && (pianoRollOpen || stepsOpen || mixerOpen || (soundOpen && ! soundPinned) || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (soundOpen && ! soundPinned) toggleSound(); else if (pianoRollOpen) closePianoRoll(); else if (stepsOpen) closeSteps(); else toggleMixer(); }
+    else if (k == juce::KeyPress::escapeKey && trackActive && ! tracksLocked() && timeline.onToggleTrack)
+    {
+        timeline.onToggleTrack(armedTrack);   // no track is highlighted any more
+        timeline.repaint();
+    }
     else if (k == juce::KeyPress::returnKey)                                   openPreferredPanel();
     else if (k == juce::KeyPress::spaceKey)                                    togglePlay();
     else if (c == 'r' || c == 'R')                                             handleRecordKey();
@@ -997,8 +1031,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
 
 void MainComponent::setFollow(bool line, bool clip)
 {
-    followLine = tabs.followLine = timeline.followHead = stepSeq.keepHeadCentred = line;
-    followClip = tabs.followClip = clip;
+    followLine = timeline.followHead = stepSeq.keepHeadCentred = line;
+    followClip = clip;
+    followLineButton.setToggleState(line, juce::dontSendNotification);
+    followClipButton.setToggleState(clip, juce::dontSendNotification);
     tabs.repaint();
 }
 
@@ -1050,6 +1086,35 @@ void MainComponent::followPlayingClip()
     }
 }
 
+// Drawing the Notes view and the dial 30 times a second is wasted while nothing happens. They are redrawn while something
+// moves and for a moment after a change; twice a second otherwise, so that nothing can stay out of date.
+void MainComponent::repaintChangedViews()
+{
+    juce::uint64 sig = 1469598103934665603ull;
+    auto add = [&sig](juce::uint64 v) { sig = (sig ^ v) * 1099511628211ull; };
+    add((juce::uint64) (sequencer.getPositionBeats() * 1000.0));
+    add((juce::uint64) editSerial);
+    add((juce::uint64) activeProject);
+    add((juce::uint64) armedTrack);
+    add((juce::uint64) Palette::currentTheme);
+    for (int p = 0; p < 128; ++p)
+        if (sequencer.isNoteHeld(p))
+            add((juce::uint64) p + 1);
+
+    if (sig != viewSig || sequencer.isPlaying() || sequencer.isRecording() || stepRecording.load() || pianoRoll.animating()
+        || juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+        viewSettle = 30;
+    viewSig = sig;
+
+    if (viewSettle > 0)
+        --viewSettle;
+    else if (tick % 15 != 0)
+        return;
+    dial.repaint();
+    if (pianoRollOpen)
+        pianoRoll.repaint();
+}
+
 void MainComponent::timerCallback()
 {
     if (exporting)
@@ -1092,7 +1157,13 @@ void MainComponent::timerCallback()
         saveSession(true);
     }
     else if (tick % 30 == 0)   // the list of open projects is kept up to date; the backups of unsaved ones are refreshed every 30 s
-        saveSession(tick % 900 == 0);
+    {
+        backupDue = backupDue || tick % 900 == 0;
+        const bool now = backupDue && ! sequencer.isPlaying();   // (reading the plugins' settings would be felt while playing)
+        if (now)
+            backupDue = false;
+        saveSession(now);
+    }
 
     refreshProjectTabs();
     if (auto* top = getTopLevelComponent())
@@ -1260,13 +1331,28 @@ void MainComponent::timerCallback()
         pianoRoll.followHead();
     if (timeline.needsFullRepaint())
         timeline.repaint();   // while playing only when a note starts or ends; the position line moves by itself
-    dial.repaint();
-    if (pianoRollOpen)
-        pianoRoll.repaint();
+    repaintChangedViews();
+    if (soundOpen)
+        soundPanel.refresh();
+    refreshInstrumentDock();
     if (stepsOpen)
     {
         syncStepSequencer();
     }
+}
+
+// Not pinned, the knobs float next to the track they belong to.
+void MainComponent::placeSoundPopup()
+{
+    const int w = juce::jmin(getWidth() - 16, 1700), h = SoundPanel::height;
+    int y = getHeight() - statusH - BottomTabs::height - h - 4;
+    if (armedTrack >= 0 && armedTrack < (int) song.tracks.size())
+    {
+        const int below = timeline.getY() + timeline.instrumentAnchor(armedTrack).y + 6;
+        y = below + h <= y + h ? below : juce::jmax(8, below - h - 56);
+    }
+    soundPanel.setBounds(8, y, w, h);
+    soundPanel.toFront(false);
 }
 
 void MainComponent::resized()
@@ -1287,6 +1373,8 @@ void MainComponent::resized()
     chordButton.setBounds(12 + (virtualKeyboard ? 420 : 220) + 8, getHeight() - statusH + 1, 64, statusH - 2);
     vkBar.setBounds(vkBar.isVisible() ? r.removeFromBottom(VirtualKeyboardBar::height) : juce::Rectangle<int>());   // (above the status row: the piano for the computer keys)
     dial.setBounds(bar.withWidth(bar.getHeight()));   // song overview on the left
+    followLineButton.setBounds(bar.getX() + bar.getHeight() + 14, bar.getY(), 104, bar.getHeight());
+    followClipButton.setBounds(followLineButton.getRight() + 8, bar.getY(), 104, bar.getHeight());
 
     // Transport: Play and Record sit exactly in the middle of the window; the metronome and loop buttons follow to their right.
     {
@@ -1323,7 +1411,12 @@ void MainComponent::resized()
         tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen || defaultClipFor(armedTrack) >= 0;
         tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
+        dock.setVisible(instrumentDock && dock.isVisible());
+        if (instrumentDock)
+            dock.setBounds(r.removeFromRight(InstrumentPicker::dockWidth));   // (the track view and the open panel make room)
         {
+            if (soundOpen && soundPinned)
+                soundPanel.setBounds(r.removeFromBottom(SoundPanel::height));   // (notes, steps and mixer open above it)
             auto tl = r;   // (the clip sound panel takes the right edge of the track view)
             if (clipPanelOpen)
                 tl.removeFromRight(clipPanel.panelWidth);
@@ -1341,6 +1434,8 @@ void MainComponent::resized()
         pianoRoll.setBounds(panel);
         stepSeq.setBounds(panel);
         mixer.setBounds(panel);
+        if (soundOpen && ! soundPinned)
+            placeSoundPopup();
         timeline.setBottomCover(panelH);   // the open panel hides the lower part of the tracks: they can be scrolled up above it
     }
     layoutEffectsPopup();

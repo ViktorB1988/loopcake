@@ -85,6 +85,9 @@ target_sources(CustomDAW PRIVATE
     Source/MixerPanel.h
     Source/MidiLearn.cpp
     Source/MidiLearn.h
+    Source/LoadingSpinner.cpp
+    Source/LoadingSpinner.h
+    Source/SoundPanel.h
     Source/PluginHost.cpp
     Source/PluginSafety.cpp
     Source/PluginHost.h

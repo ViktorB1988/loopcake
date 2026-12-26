@@ -28,7 +28,7 @@ export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', '
 export const INSTRUMENT_VST = 3;
 export const EFFECTS = ['none', 'delay', 'reverb', 'chorus', 'distortion', 'compressor', 'plugin'];   // EffectType order; the file says "plugin" for a VST
 export const EFFECT_VST = 6;
-export const MAX_TRACKS = 16, MAX_EFFECTS = 4;
+export const MAX_TRACKS = 16, MAX_EFFECTS = 8;
 export const ARP_PATTERNS = 10, ARP_RATES = 11, MAX_LANES = 16, MAX_SECTIONS = 64;
 
 const f = Math.fround;
@@ -40,6 +40,10 @@ const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 // ---- construction -----------------------------------------------------------------------------------------------
 
 export const newEnv = () => ({ custom: false, attack: f(0.01), decay: f(0.2), sustain: f(0.7), release: f(0.3) });
+// The extra sound controls of the built-in instruments (not the drum machine), all 0..1 (SoundPatch in engine/Song.h); the
+// defaults leave the sound as it is. The order is the snapshot's.
+export const newPatch = () => ({ detune: 0, spread: 0, glide: 0, lfoDelay: 0, lfoFreq: f(0.4), lfoAmt: 0, osc2Level: 0, osc2Pitch: 0.5, osc2Detune: 0.5 });
+export const PATCH_KEYS = Object.keys(newPatch());
 export const newArp = () => ({ on: false, pattern: 0, rate: 2, octaves: 1, gate: f(0.6) });
 // Sound settings of a take lane or of a single clip; whatever is not "own" follows the track (or the lane).
 export const newLane = () => ({ muted: false, ownSound: false, cutoff: f(0.65), resonance: f(0.1), env: newEnv(), ownPan: false, pan: 0,
@@ -58,6 +62,7 @@ export const newTrack = (name = 'Track 1') => ({
   name, instrument: 0, vstId: '', vstName: '', vstState: '', cutoff: f(0.65), resonance: f(0.1), volume: f(0.8), pan: 0, mute: false,
   effects: [], clips: [], volumeAuto: [], laneSet: [], laneAuto: [], arp: newArp(),
   collapsed: false, colour: -1, autoSlot: -1, minLanes: 1, drumOrder: [], env: newEnv(), envStash: [],
+  patch: newPatch(),
 });
 export const MAX_MARKERS = 64;
 export const newSong = () => ({ bpm: 120, master: 1, timeSigNum: 4, timeSigDen: 4, keyLock: 0, tracks: [newTrack()], markers: [], sections: [] });
@@ -278,6 +283,7 @@ export function parseProject(root) {
     tr.colour = clamp(toInt(tvv.colour, -1), -1, 15);
     tr.autoSlot = clamp(toInt(tvv.autoSlot, -1), -1, 15);
     if (isObj(tvv.arp)) tr.arp = readArpObj(tvv.arp);
+    if (isObj(tvv.patch)) for (const k of PATCH_KEYS) tr.patch[k] = unit(tvv.patch[k], tr.patch[k]);
     if (isObj(tvv.env)) tr.env = readEnvObj(tvv.env);
     for (const ev of Array.isArray(tvv.envStash) ? tvv.envStash : []) {
       const k = INSTRUMENTS.indexOf(str(ev?.instrument));
@@ -350,6 +356,8 @@ export function projectToObject(song) {
     if (t.minLanes > 1) o.lanes = t.minLanes;
     if (t.colour >= 0) o.colour = t.colour;
     if (t.autoSlot >= 0) o.autoSlot = t.autoSlot;
+    const standard = newPatch(), changed = PATCH_KEYS.filter((k) => t.patch[k] !== standard[k]);
+    if (changed.length) o.patch = Object.fromEntries(changed.map((k) => [k, t.patch[k]]));
     if (t.env.custom) o.env = envObj(t.env);
     if (t.envStash.length) o.envStash = t.envStash.map((s) => ({ instrument: fileInstrumentName(s.instrument), ...envObj(s.env) }));
     const a = t.arp;
@@ -439,6 +447,39 @@ export function moveClipsTo(song, sel, delta, dTrack, dLane) {
     sel.forEach(([st, si], k) => { if (st === t && si === i) placed[k] = [t + dTrack, dst.length - 1]; });
   }
   return { song: s, placed };
+}
+
+// Sideways drag of several clips (SongEdit::stopAtClips): how far they can go before one of them touches a clip that stays
+// behind (same track and lane).
+export function stopAtClips(song, sel, delta) {
+  for (const [t, i] of sel) {
+    if (!validClip(song, t, i)) continue;
+    const clips = song.tracks[t].clips, c = clips[i];
+    clips.forEach((o, k) => {
+      if (o.lane !== c.lane || sel.some(([a, b]) => a === t && b === k)) return;
+      if (delta < 0 && o.start + o.length <= c.start + EPS) delta = Math.max(delta, Math.min(0, o.start + o.length - c.start));
+      else if (delta > 0 && o.start >= c.start + c.length - EPS) delta = Math.min(delta, Math.max(0, o.start - (c.start + c.length)));
+    });
+  }
+  return delta;
+}
+
+// Makes room on the lanes where `incoming` ([[track, clip], ...] with their new starts) is about to land (SongEdit::makeRoom):
+// clips in the way move behind it, and the ones they then run into move on as well. Returns a new song.
+export function makeRoom(song, incoming) {
+  const s = structuredClone(song), passed = new Set();
+  for (const [t, first] of incoming) {
+    const lane = first.lane;
+    if (!validTrack(s, t) || passed.has(t + ':' + lane)) continue;   // one pass per track and lane
+    passed.add(t + ':' + lane);
+    let lo = 1e18, hi = 0;
+    for (const [t2, c] of incoming) if (t2 === t && c.lane === lane) { lo = Math.min(lo, c.start); hi = Math.max(hi, c.start + c.length); }
+    for (const c of s.tracks[t].clips.filter((c) => c.lane === lane && c.start + c.length > lo + EPS).sort((a, b) => a.start - b.start)) {
+      if (c.start >= hi - EPS) break;   // there is room from here on
+      c.start = hi; hi += c.length;
+    }
+  }
+  return s;
 }
 
 // Moves several clips sideways by the same distance (never before the song start). sel = [[track, clip], ...]
@@ -700,7 +741,7 @@ export function pasteSound(song, copy, t, lane = -1) {
   const play = playTrack(s);
   const instrumentTaken = !(a.instrument === INSTRUMENT_VST && isNovationPlay(a.vstId) && play >= 0 && play !== t);
   if (instrumentTaken) take(b, a, INSTRUMENT_FIELDS);
-  take(b, a, [...TONE_FIELDS, 'effects', 'arp']);
+  take(b, a, [...TONE_FIELDS, 'patch', 'effects', 'arp']);
   b.volume = a.volume;
   b.pan = copy.fromLane && copy.lanePanOwn ? copy.lanePan : a.pan;
   return { song: s, instrumentTaken };
@@ -732,7 +773,8 @@ export const moveTrack = (song, from, to) => !validTrack(song, from) || !validTr
 
 // Generic property change on a track / the song (cutoff, volume, name, mute, effects, ...). `change(trackCopy)` mutates a copy.
 export const changeTrack = (song, t, change) => !validTrack(song, t) ? null : edit(song, (s) => { change(s.tracks[t]); return done(s, t); });
-// Tone / decay an instrument starts with (cutoff, resonance), as in MainComponent::setTrackInstrument.
+// Tone / decay an instrument starts with (cutoff, resonance), as startingTone in engine/Song.h.
+export const startingTone = (instrument) => (START_SOUND[INSTRUMENTS[instrument]] ?? [0.55, 0.5]).map(f);
 const START_SOUND = { synth: [0.65, 0.1], drums: [1, 0.5], piano: [0.5, 0.5], bass: [0.45, 0.4], organ: [0.6, 0.5], pluck: [0.7, 0.6],
   strings: [0.6, 0.5], bell: [0.5, 0.5], lead: [0.7, 0.3], 'white noise': [0.9, 0.5], 'pink noise': [0.9, 0.5],
   'brown noise': [0.9, 0.5], steam: [0.9, 0.5], crackle: [0.9, 0.5] };   // everything else: [0.55, 0.5]
@@ -749,8 +791,14 @@ export function setTrackInstrument(song, t, instrument) {
     const k = tr.envStash.findIndex((s) => s.instrument === instrument);
     tr.env = k >= 0 ? tr.envStash.splice(k, 1)[0].env : newEnv();
     tr.instrument = instrument;
-    const [cutoff, resonance] = START_SOUND[INSTRUMENTS[instrument]] ?? [0.55, 0.5];
-    tr.cutoff = f(cutoff); tr.resonance = f(resonance);
+    [tr.cutoff, tr.resonance] = startingTone(instrument);
+  });
+}
+// "Revert to default": the instrument's own sound again (envelope, tone, patch, level); effects stay.
+export function revertSound(song, t) {
+  return changeTrack(song, t, (tr) => {
+    if (tr.instrument !== INSTRUMENT_VST) [tr.cutoff, tr.resonance] = startingTone(tr.instrument);
+    tr.env = newEnv(); tr.patch = newPatch(); tr.volume = f(0.8);
   });
 }
 // Changes some of a track's arpeggiator settings { on, pattern, rate, octaves, gate }.

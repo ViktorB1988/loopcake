@@ -341,11 +341,42 @@ void MainComponent::pasteClip()
         return sayStatus("Can't paste while recording or exporting");
     if (!haveClipboardClip)
         return sayStatus("Nothing copied yet");
+    // While the position bar is held, the clips land where it is (the topmost one on the highlighted track).
+    const double held = timeline.heldHeadBeat();
+    if (held >= 0.0 && clipboardProjectKey == activeProjectKey())
+    {
+        int from = clipboardTrack, lane = clipboardClip.lane;
+        if (clipboardGroup.size() > 1)
+        {
+            from = clipboardGroup.front().first;
+            for (const auto& g : clipboardGroup)
+                from = juce::jmin(from, g.first);
+        }
+        const int target = trackActive && SongEdit::validTrack(song, armedTrack) ? armedTrack
+                         : SongEdit::validTrack(song, from) ? from : armedTrack;
+        pasteClipAt(target, target == from ? lane : 0, held, true);
+        return;
+    }
     if (clipboardProjectKey != activeProjectKey())   // copied in another project: same place, on the highlighted track
     {
         auto group = clipboardGroup;
         if (group.size() <= 1)
             group = { { clipboardTrack, clipboardClip } };
+        if (held >= 0.0 && !group.empty())
+        {
+            double lo = group.front().second.start;
+            for (const auto& g : group)
+                lo = juce::jmin(lo, g.second.start);
+            for (auto& g : group)
+                g.second.start += held - lo;
+            int top = maxTracks;
+            for (const auto& g : group)
+                top = juce::jmin(top, g.first);
+            auto incoming = group;
+            for (auto& g : incoming)
+                g.first += trackActive && SongEdit::validTrack(song, armedTrack) ? armedTrack - top : 0;
+            SongEdit::makeRoom(song, incoming);
+        }
         const auto placed = SongEdit::pasteFromProject(song, group, clipboardSources, trackActive ? armedTrack : -1);
         if (placed.empty())
             return sayStatus("Nothing could be pasted");
@@ -387,7 +418,7 @@ void MainComponent::pasteClip()
 
 // Several clips keep their distances, tracks and lanes relative to the first; a single one goes onto the clicked lane.
 // A clip that would run into another one moves on to just behind it.
-void MainComponent::pasteClipAt(int track, int lane, double beat)
+void MainComponent::pasteClipAt(int track, int lane, double beat, bool moveOthers)
 {
     if (tracksLocked() || !haveClipboardClip || !SongEdit::validTrack(song, track))
         return;
@@ -400,6 +431,18 @@ void MainComponent::pasteClipAt(int track, int lane, double beat)
     {
         first = juce::jmin(first, t);
         lo = juce::jmin(lo, clip.start);
+    }
+    if (moveOthers)   // the clips that are there give way, instead of the pasted ones
+    {
+        auto incoming = group;
+        for (auto& [t, clip] : incoming)
+        {
+            t = juce::jmin((int) song.tracks.size() - 1, track + t - first);
+            clip.start = beat + clip.start - lo;
+            if (group.size() <= 1)
+                clip.lane = lane;
+        }
+        SongEdit::makeRoom(song, incoming);
     }
     std::vector<std::pair<int, int>> placed;
     for (const auto& [t, clip] : group)

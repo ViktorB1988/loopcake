@@ -10,9 +10,10 @@ song.tracks[1].clips.push(newClip(4, 8));
 const v = new View(); v.song = song; v.width = 1000; v.height = 500;
 // header controls
 const at = (t, key) => v.headerRects(t).find((r) => r.key === key), mid = (r) => v.hitHeader(r.x + r.w / 2, r.y + r.h / 2);
-for (const key of ['solo', 'mute', 'collapse', 'instrument', 'arp', 'arpMore', 'env', 'fx', 'tone']) assert.equal(mid(at(1, key)).key, key);
+for (const key of ['solo', 'mute', 'collapse', 'instrument', 'arp', 'arpMore', 'sound']) assert.equal(mid(at(1, key)).key, key);
 assert.equal(at(0, 'laneFX').lane, 1); assert.equal(at(1, 'laneFX'), undefined);
-assert.ok(!at(0, 'fx').off && !at(0, 'env').off && !at(0, 'arp').off);
+assert.ok(!at(0, 'sound').off && !at(0, 'arp').off);
+assert.ok(!at(0, 'env') && !at(0, 'fx') && !at(0, 'tone'), 'one Sound button instead of ENV, FX and Tone');
 const vol = v.paramRects(0)[0];
 assert.equal(v.hitParam(vol.x + 1, vol.y + 3).key, 'volume');
 assert.equal(v.paramValue(vol, -50), 1); assert.equal(v.paramValue(vol, 5000), 0);   // upright: full at the top

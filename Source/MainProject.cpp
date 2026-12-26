@@ -29,8 +29,7 @@ void MainComponent::applyProject(Song s)
     finalizePending = false;
     recBuffer.clear();
     closePluginWindows();
-    for (auto& id : loadedInstrId)
-        id.clear();   // a new project: instantiate its plugins afresh
+    reusePlugins(s);
     song = std::move(s);
 
     // A different project: nothing of the old one stays selected or open.
@@ -52,6 +51,7 @@ void MainComponent::applyProject(Song s)
     timeline.armedTrack = 0;
     sequencer.setArmedTrack(0);
     syncEngines();
+    trimPluginCache();
     resetHistory();
     timeline.resetView();
 }
@@ -206,14 +206,23 @@ int MainComponent::activeProjectKey()
     return p.key;
 }
 
-void MainComponent::storeActiveProject()
+void MainComponent::storeActiveProject(bool leaving)
 {
     captureVstStates();
     auto& p = projects[(size_t) activeProject];
     p.song = song;
-    p.committed = committed;
-    p.undo = undoStack;
-    p.redo = redoStack;
+    if (leaving)   // another project is loaded next: up to a hundred copies of the song need not be copied again
+    {
+        p.committed = std::move(committed);
+        p.undo = std::move(undoStack);
+        p.redo = std::move(redoStack);
+    }
+    else
+    {
+        p.committed = committed;
+        p.undo = undoStack;
+        p.redo = redoStack;
+    }
     p.file = currentFile;
     p.name = projectName;
     p.dirty = dirty;
@@ -224,12 +233,12 @@ void MainComponent::storeActiveProject()
 
 void MainComponent::loadProjectState(int index)
 {
-    const OpenProject p = projects[(size_t) index];
     activeProject = index;
-    applyProject(p.song);
-    undoStack = p.undo;
-    redoStack = p.redo;
-    committed = p.committed;
+    applyProject(projects[(size_t) index].song);
+    auto& p = projects[(size_t) index];   // (only now: a plugin that loads may run messages meanwhile)
+    undoStack = std::move(p.undo);   // (the tab gets them back when it is left again)
+    redoStack = std::move(p.redo);
+    committed = std::move(p.committed);
     currentFile = p.file;
     projectName = p.name;
     dirty = p.dirty;
@@ -245,7 +254,8 @@ void MainComponent::switchProject(int index)
 {
     if (index < 0 || index >= (int) projects.size() || index == activeProject)
         return;
-    storeActiveProject();
+    const LoadingSpinner::Scope spinning(loadingSpinner, *this);   // (from the start: reading the old plugins' settings takes a while too)
+    storeActiveProject(true);
     loadProjectState(index);
 }
 
@@ -261,9 +271,10 @@ bool MainComponent::replaceableTab() const
 
 void MainComponent::addProject(Song s, const juce::File& f, bool isDirty, bool forceNewTab)
 {
+    const LoadingSpinner::Scope spinning(loadingSpinner, *this);
     if (forceNewTab || !replaceableTab())
     {
-        storeActiveProject();
+        storeActiveProject(true);
         projects.emplace_back();
         activeProject = (int) projects.size() - 1;
     }
@@ -404,7 +415,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, cloudAutoSave ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, cloudAutoSave ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, soundPinned ? 1 : 0, instrumentDock ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -428,6 +439,7 @@ void MainComponent::loadSettings()
         pianoRoll.setAskedAboutGap(xml->getBoolAttribute("gapAsked", false));   // the Ripple question is only ever asked once
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
         timeline.setHeaderWidth(xml->getIntAttribute("headerWidth", 190));
+        instrumentDock = xml->getBoolAttribute("instrumentDock", false);
         clipPanel.panelWidth = juce::jlimit(ClipSoundPanel::minWidth, ClipSoundPanel::maxWidth, xml->getIntAttribute("clipPanelWidth", 316));
         if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
             setTheme(th);
@@ -450,6 +462,8 @@ void MainComponent::loadSettings()
             stepSeq.setScroll(xml->getDoubleAttribute("stepScroll", 0.0), xml->getIntAttribute("stepScrollY", 0));
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
             toggleMixer();
+        if (xml->getBoolAttribute("soundPinned", false))
+            pinSound(true);
         if (!song.tracks.empty())
             setArmedTrack(juce::jlimit(0, (int) song.tracks.size() - 1, xml->getIntAttribute("armedTrack", armedTrack)));   // the active track survives restarts
     }
@@ -479,6 +493,8 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("armedTrack", armedTrack);
     xml.setAttribute("gapAsked", pianoRoll.getAskedAboutGap());
     xml.setAttribute("mixerOpen", mixerOpen);
+    xml.setAttribute("soundPinned", soundPinned);
+    xml.setAttribute("instrumentDock", instrumentDock);
     xml.setAttribute("bottomHeight", bottomH);
     xml.setAttribute("headerWidth", timeline.getHeaderWidth());
     xml.setAttribute("clipPanelWidth", clipPanel.panelWidth);
@@ -576,7 +592,9 @@ void MainComponent::saveSession(bool force)
     if (!force && sig == lastSessionSig)
         return;
     lastSessionSig = sig;
-    dataDir().createDirectory();
+    // Here only copies are taken; `backupWriter` (one job after the other) turns them into text and writes the files.
+    std::vector<std::pair<int, Song>> backups;
+    std::vector<int> obsolete;
     for (int i = 0; i < (int) projects.size(); ++i)
     {
         const bool live = i == activeProject;
@@ -585,19 +603,27 @@ void MainComponent::saveSession(bool force)
                                && (live ? cloudLink : projects[(size_t) i].cloud).id.isNotEmpty();   // no file to come back from
         if (!isDirty && !cloudOnly)
         {
-            projectBackup(i).deleteFile();
+            obsolete.push_back(i);
             continue;
         }
         if (live)
             captureVstStates();
-        projectBackup(i).replaceWithText(ProjectFile::toJson(live ? song : projects[(size_t) i].song));
+        backups.emplace_back(i, live ? song : projects[(size_t) i].song);
     }
     for (int i = (int) projects.size(); i < 64; ++i)
-        projectBackup(i).deleteFile();
+        obsolete.push_back(i);
     auto* root = new juce::DynamicObject();
     root->setProperty("active", activeProject);
     root->setProperty("projects", list);
-    sessionFile().replaceWithText(juce::JSON::toString(juce::var(root)));
+    backupWriter.addJob([backups = std::move(backups), obsolete = std::move(obsolete), text = juce::JSON::toString(juce::var(root))]
+    {
+        dataDir().createDirectory();
+        for (const auto& b : backups)
+            projectBackup(b.first).replaceWithText(ProjectFile::toJson(b.second));
+        for (const int i : obsolete)
+            projectBackup(i).deleteFile();
+        sessionFile().replaceWithText(text);
+    });
 }
 
 // On launch: bring back the open projects (unsaved changes from their backups). Without a session file: the last project.

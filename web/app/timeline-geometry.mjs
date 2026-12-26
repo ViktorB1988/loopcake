@@ -150,8 +150,7 @@ export class View {
     add('auto', right - 70, y1, 18, 16);
     add('instrument', 10, y2, w - 164, 14);
     add('arp', right - 122, y2, 24, 14); add('arpMore', right - 97, y2, 11, 14);
-    add('env', right - 84, y2, 36, 14); add('fx', right - 44, y2, 36, 14);
-    if (this.laneH(t) >= 60) add('tone', 10, top + row(40, 52), 96, 14);
+    add('sound', right - 90, y2, 42, 14);   // opens the Sound view
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
       add('laneSolo', right - 50, y + row(3, 7), 18, 16, { lane: l }); add('laneMute', right - 30, y + row(3, 7), 22, 16, { lane: l });

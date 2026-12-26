@@ -20,6 +20,10 @@ public:
     InstrumentPicker();
 
     std::function<void()> onClosed;
+    std::function<void()> onPin;   // set before open(): a button that sticks the list to the right, or lets it go again
+    bool docked = false;           // part of the window: stays open after a choice and takes the keyboard only when clicked
+    static constexpr int dockWidth = 310;
+    void focusSearch() { editor.grabKeyboardFocus(); }
     std::function<void(int id)> onHighlight;   // the row under the mouse / cursor changed (-1: none or closed)
 
     // Shows the list; onChoose gets the picked item's id. The row with currentId starts highlighted.
@@ -31,6 +35,14 @@ public:
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseMove(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        if (docked || hoverGroup >= 0)
+        {
+            hoverGroup = -1;
+            repaint();
+        }
+    }
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
@@ -62,6 +74,7 @@ private:
     bool columns = false;
     int currentChoice = -1;
     juce::String listedGroup;
+    int hoverGroup = -1;   // the type under the mouse: only a click chooses it, so the way to the right column cannot lose it
     int listLeft() const { return columns ? leftW : 0; }
     int listHeight() const { return getHeight() - headerH - 10; }
 
@@ -73,6 +86,7 @@ private:
     int highlight = 0;
     std::function<void(int)> chooseCallback;
     FilterEditor editor;
+    juce::TextButton pinButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(InstrumentPicker)
 };

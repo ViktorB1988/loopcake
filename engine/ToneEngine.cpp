@@ -121,7 +121,7 @@ void ToneVoice::prepare(double newRate)
 
 void ToneVoice::updateIncrement()
 {
-    inc = baseFreq * std::pow(2.0, bend / 12.0) / getSampleRate();
+    inc = baseFreq * pitchRatio * std::pow(2.0, bend / 12.0) / getSampleRate();
 }
 
 void ToneVoice::startNote(int midiNote, float velocity, int pitchWheel)
@@ -156,7 +156,7 @@ void ToneVoice::startNote(int midiNote, float velocity, int pitchWheel)
 
     if (kind == Instrument::pluck || kind == Instrument::harp || kind == Instrument::pluckBass)
     {
-        const double f = std::max(40.0, baseFreq);
+        const double f = std::max(40.0, baseFreq * pitchRatio);
         lineLen = std::clamp((int) std::round(getSampleRate() / f), 2, maxDelay - 1);
         for (int i = 0; i < lineLen; ++i)
             line[(size_t) i] = rng.nextFloat() * 2.0f - 1.0f;   // the noise burst that is the "pick"

@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import * as M from './model.mjs';
 import * as S from './app/sound-model.mjs';
+import * as K from './app/sound-knobs.mjs';
+import { pasteAtHeld, copyClips, copyTracks } from './app/clipboard.mjs';
+import { writeSnapshot } from './snapshot.mjs';
 
 assert.equal(S.paramText(1, 0, 0.5), '1/4');
 assert.equal(S.paramText(5, 0, 0.5), '-20 dB');
@@ -66,5 +69,66 @@ assert.equal(S.exists(song, { t: 0, clip: 5 }), false);
   Object.assign(a, { instrument: M.INSTRUMENT_VST, vstId: 'VST3-Play-8e17d52a-102d974f' });
   const play = M.pasteSound(s, M.copySound(s, 0), 1);
   assert.deepEqual([play.instrumentTaken, play.song.tracks[1].instrument, play.song.tracks[1].volume], [false, 0, 0.4]);
+}
+
+// ---- the sound patch (SoundPatch): saved as "patch" with only the values that differ, as Source/ProjectFile.cpp
+{
+  let s = M.newSong();
+  assert.equal('patch' in M.projectToObject(s).tracks[0], false);
+  s = M.changeTrack(s, 0, (tr) => { tr.patch.lfoAmt = 0.5; tr.patch.osc2Pitch = 0.75; tr.volume = 0.25; tr.cutoff = 0.1; tr.effects.push(S.newEffect(1)); }).song;
+  assert.deepEqual(M.projectToObject(s).tracks[0].patch, { lfoAmt: 0.5, osc2Pitch: 0.75 });
+  const back = M.loadProject(M.serializeProject(s)).tracks[0].patch;
+  assert.deepEqual(back, s.tracks[0].patch);
+  assert.deepEqual(M.parseProject({ tracks: [{ patch: { detune: 7, spread: -1 } }] }).tracks[0].patch, { ...M.newPatch(), detune: 1 });
+  // the engine gets all nine values (after the arpeggiator), and a change reaches the snapshot
+  assert.equal(writeSnapshot(s).length, writeSnapshot(M.newSong()).length + 5);   // (one effect)
+  assert.deepEqual([...writeSnapshot(s).slice(22, 31)], M.PATCH_KEYS.map((k) => s.tracks[0].patch[k]));
+  // copied with "Copy sound" / "Paste sound"
+  const two = M.addTrack(s).song;
+  two.tracks[1].patch = M.newPatch();
+  assert.deepEqual(M.pasteSound(two, M.copySound(two, 0), 1).song.tracks[1].patch, s.tracks[0].patch);
+  // "Revert to default": the instrument's own sound, the effects stay
+  const r = M.revertSound(s, 0).song.tracks[0];
+  assert.deepEqual([r.patch, r.env.custom, r.cutoff, r.volume, r.effects.length], [M.newPatch(), false, Math.fround(0.65), M.newTrack().volume, 1]);
+  // up to eight effects
+  assert.equal(M.MAX_EFFECTS, 8);
+  s.tracks[0].effects = Array.from({ length: 9 }, () => S.newEffect(1));
+  assert.equal(M.loadProject(M.serializeProject(s)).tracks[0].effects.length, 8);
+}
+
+// ---- the knobs of the Sound view
+{
+  const tr = M.newTrack(), knobs = K.GROUPS.flatMap((g) => g.knobs), knob = (id) => knobs.find((k) => k.id === id);
+  assert.equal(K.hasOwnSound(tr), false);
+  assert.ok(Math.abs(K.knobToTime(K.timeToKnob(0.3)) - 0.3) < 1e-9);
+  knob('env.attack').set(tr, knob('env.attack').standard(tr));
+  assert.equal(tr.env.custom, true); assert.equal(K.hasOwnSound(tr), true);
+  assert.equal(knob('patch.osc2Pitch').text(1), '+24 st'); assert.equal(knob('patch.osc2Detune').text(0), '-50 cents');
+  const drums = { ...M.newTrack(), instrument: 1 };
+  assert.deepEqual(knobs.filter((k) => k.works(drums)).map((k) => k.id), ['cutoff', 'resonance', 'volume']);
+  assert.deepEqual(knobs.filter((k) => k.works({ ...M.newTrack(), instrument: M.INSTRUMENT_VST })).map((k) => k.id), ['volume']);
+  assert.equal(K.knobName(knob('cutoff'), drums), 'Tone');
+  // the curve: dragging a point changes its own value(s)
+  const env = { attack: 0.01, decay: 0.2, sustain: 0.5, release: 0.3 }, p = K.curvePoints(env, 200, 100);
+  assert.equal(p.length, 4); assert.equal(p[1][1], 50);
+  assert.deepEqual(Object.keys(K.curveDrag(env, 1, 10, -10, 200, 100)), ['decay', 'sustain']);
+  assert.ok(K.curveDrag(env, 0, 20, 0, 200, 100).attack > env.attack);
+}
+
+// ---- making room, stopping at clips, and Ctrl+V while the position bar is held
+{
+  const s = M.newSong(), at = (start, length = 4, lane = 0) => ({ ...M.newClip(start, length), lane });
+  s.tracks[0].clips.push(at(0), at(6), at(11, 2), at(30), at(8, 4, 1));
+  assert.deepEqual(M.makeRoom(s, [[0, at(8)]]).tracks[0].clips.map((c) => c.start), [0, 12, 16, 30, 8]);
+  const g = M.newSong();
+  g.tracks[0].clips.push(at(0), at(10), at(16), at(24));
+  const sel = [[0, 1], [0, 2]];
+  assert.deepEqual([-9, -2, 9].map((d) => M.stopAtClips(g, sel, d)), [-6, -2, 4]);
+  const same = pasteAtHeld(g, copyClips(g, [[0, 0]]), 10, 0);
+  assert.equal(same.song.tracks[0].clips[same.placed[0][1]].start, 10);
+  assert.deepEqual(same.song.tracks[0].clips.map((c) => c.start), [0, 14, 18, 24, 10]);
+  const other = pasteAtHeld(g, copyClips(s, [[0, 0]]), 16, -1, copyTracks(s));
+  assert.equal(other.song.tracks[0].clips[other.placed[0][1]].start, 16);
+  assert.deepEqual(other.song.tracks[0].clips.map((c) => c.start), [0, 10, 20, 24, 16]);
 }
 console.log('sound ok');

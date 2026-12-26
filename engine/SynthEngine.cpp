@@ -19,7 +19,7 @@ void SubtractiveVoice::prepare(double newRate)
 
 void SubtractiveVoice::updateIncrement()
 {
-    const double freq = baseFreq * std::pow(2.0, bendSemitones / 12.0);
+    const double freq = baseFreq * pitchRatio * std::pow(2.0, bendSemitones / 12.0);
     increment = freq / getSampleRate();
 }
 

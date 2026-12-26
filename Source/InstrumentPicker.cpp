@@ -28,7 +28,7 @@ InstrumentPicker::InstrumentPicker()
     editor.onTextChange = [this] { refilter(); };
     editor.onKey = [this](const juce::KeyPress& k)
     {
-        if (k == juce::KeyPress::escapeKey)  { close(); return true; }
+        if (k == juce::KeyPress::escapeKey)  { if (! docked) close(); else if (onClosed) onClosed(); return true; }
         if (k == juce::KeyPress::returnKey)  { choose(highlight); return true; }
         if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
         if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
@@ -43,32 +43,52 @@ InstrumentPicker::InstrumentPicker()
         return false;
     };
     addAndMakeVisible(editor);
+    pinButton.setMouseClickGrabsKeyboardFocus(false);
+    pinButton.onClick = [this] { if (auto pin = onPin) pin(); };
+    addChildComponent(pinButton);
     setVisible(false);
 }
 
 void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::function<void(int)> onChoose,
                             const juce::String& placeholder, bool twoColumns)
 {
+    const bool update = docked && isVisible();   // the docked list shows another track or choice: keep the search and the place
+    const auto search = update ? editor.getText() : juce::String();
+    const int place = scrollY;
     columns = twoColumns;
     currentChoice = currentId;
     items = std::move(newItems);
     chooseCallback = std::move(onChoose);
     editor.setTextToShowWhenEmpty(placeholder, dim);
-    editor.setText({}, false);
+    editor.setText(search, false);
+    pinButton.setVisible(onPin != nullptr);
+    pinButton.setButtonText(docked ? "Unpin" : "Pin right");
+    pinButton.setTooltip(docked ? "Close the list on the right" : "Keep this list open on the right side of the window");
+    resized();
     refilter();
     for (int i = 0; i < (int) shown.size(); ++i)
         if (items[(size_t) shown[(size_t) i]].id == currentId)
             highlight = i;   // start on the current choice
     ensureHighlightVisible();
+    if (update)
+    {
+        scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), place);
+        ensureHighlightVisible();
+    }
     setVisible(true);
-    toFront(false);
-    editor.grabKeyboardFocus();
+    if (! docked)
+    {
+        toFront(false);
+        editor.grabKeyboardFocus();
+    }
     repaint();
 }
 
 void InstrumentPicker::notifyHighlight(bool closing)
 {
     int id = -1;
+    if (docked && ! isMouseOver(true) && ! editor.hasKeyboardFocus(true))
+        closing = true;   // nobody is browsing: no instrument is tried out
     if (!closing && highlight >= 0 && highlight < (int) shown.size())
         id = items[(size_t) shown[(size_t) highlight]].id;
     if (id == lastNotified)
@@ -84,6 +104,7 @@ void InstrumentPicker::close()
         return;
     notifyHighlight(true);
     lastNotified = -2;
+    hoverGroup = -1;
     setVisible(false);
     if (onClosed)
         onClosed();
@@ -132,8 +153,9 @@ void InstrumentPicker::refilter()
     int maxH = maxHeight;
     if (auto* p = getParentComponent())
         maxH = juce::jmin(maxHeight, juce::jmax(200, p->getHeight() - 16));
-    setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, wanted) + 10));
-    if (auto* p = getParentComponent())   // stay inside the window
+    if (! docked)   // (docked: the window decides the size)
+        setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, wanted) + 10));
+    if (auto* p = getParentComponent(); p != nullptr && ! docked)   // stay inside the window
         setTopLeftPosition(getX(), juce::jlimit(0, juce::jmax(0, p->getHeight() - getHeight()), getY()));
     repaint();
 }
@@ -246,25 +268,37 @@ void InstrumentPicker::choose(int row)
         return;
     const int id = items[(size_t) shown[(size_t) row]].id;
     auto callback = chooseCallback;
-    close();
+    if (docked)
+    {
+        currentChoice = id;
+        if (onClosed)
+            onClosed();   // the keyboard goes back to the window
+    }
+    else
+        close();
     if (callback)
         callback(id);
 }
 
 void InstrumentPicker::resized()
 {
-    editor.setBounds(12, 12, getWidth() - 24, 30);
+    const int pinW = onPin != nullptr ? 78 : 0;
+    editor.setBounds(12, 12, getWidth() - 24 - pinW, 30);
+    pinButton.setBounds(getWidth() - 12 - 72, 12, 72, 30);
+    if (docked)
+        scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }
 
 void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 {
-    if (const int g = groupAt(e.x, e.y); g >= 0)
+    const int g = groupAt(e.x, e.y);
+    if (g != hoverGroup)
     {
-        const auto all = groups();
-        if (highlight >= (int) shown.size() || groupOf(highlight) != all[(size_t) g])
-            highlightGroup(all[(size_t) g]);
-        return;
+        hoverGroup = g;
+        repaint();
     }
+    if (g >= 0)
+        return;
     const int row = rowAt(e.x, e.y);
     if (e.y >= headerH && row >= 0 && row != highlight)
     {
@@ -306,17 +340,26 @@ void InstrumentPicker::paint(juce::Graphics& g)
         const auto all = groups();
         const auto current = highlight >= 0 && highlight < (int) shown.size() ? groupOf(highlight) : juce::String();
         g.setFont(Palette::fs(12.5f));
+        juce::String activeGroup;
+        for (const auto& it : items)
+            if (it.id == currentChoice)
+                activeGroup = it.group;
         for (int i = 0; i < (int) all.size(); ++i)
         {
             const juce::Rectangle<int> r(6, headerH + i * slimH, leftW - 10, slimH - 1);
             const bool on = all[(size_t) i] == current;
-            if (on)
+            if (on || i == hoverGroup)
             {
-                g.setColour(hilite.withAlpha(0.45f));
+                g.setColour(hilite.withAlpha(on ? 0.45f : 0.18f));
                 g.fillRoundedRectangle(r.toFloat(), 4.0f);
             }
             g.setColour(on ? text : Palette::accent);
             g.drawText(all[(size_t) i], r.reduced(8, 0), juce::Justification::centredLeft);
+            if (all[(size_t) i] == activeGroup)   // the type of the instrument in use
+            {
+                g.setColour(Palette::accent);
+                g.fillEllipse((float) r.getRight() - 9.0f, (float) r.getCentreY() - 2.5f, 5.0f, 5.0f);
+            }
         }
         g.setColour(edge);
         g.drawVerticalLine(leftW - 1, (float) headerH, (float) getHeight() - 8.0f);
@@ -340,6 +383,12 @@ void InstrumentPicker::paint(juce::Graphics& g)
         {
             g.setColour(hilite);
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
+        }
+        if (item.id == currentChoice)   // the instrument in use stays marked, wherever the mouse is
+        {
+            g.setColour(Palette::accent);
+            g.drawRoundedRectangle(r.toFloat().reduced(0.75f), 5.0f, 1.5f);
+            g.fillEllipse((float) r.getRight() - 11.0f, (float) r.getCentreY() - 3.0f, 6.0f, 6.0f);
         }
         g.setColour(text);
         const float nameSize = Palette::fs(columns ? 13.0f : 15.0f);

@@ -9,11 +9,12 @@
 // read(); measured at ~0.04 ms for a typical song, versus ~6 ms for JSON parsed in wasm.
 //
 // Layout (all values are doubles; counts are exact integers; floats are stored as the double of the float):
-//   [0] version (= 2)   [1] bpm   [2] masterVolume   [3] timeSigNum   [4] timeSigDen   [5] numTracks (at most maxTracks)
+//   [0] version (= 3)   [1] bpm   [2] masterVolume   [3] timeSigNum   [4] timeSigDen   [5] numTracks (at most maxTracks)
 //   per track:
 //     instrument (enum index, see Instrument)   cutoff  resonance  volume  pan  mute(0/1)
 //     envCustom(0/1)  envA  envD  envS  envR
 //     arpOn(0/1)  arpPattern  arpRate  arpOctaves  arpGate
+//     sound patch: detune  spread  glide  lfoDelay  lfoFreq  lfoAmt  osc2Level  osc2Pitch  osc2Detune
 //     numEffects, then per effect: type (EffectType index)  bypass(0/1)  p0  p1  p2
 //     numAutoPoints, then per point: beat  value
 //     numLaneSets (at most 16), then per lane a "lane block" (below)
@@ -25,7 +26,7 @@
 // Not part of it (not needed to make sound): names, colours, collapsed, VST state, minLanes, drum order, envelope stash, markers, sections.
 namespace engine::snapshot
 {
-    constexpr double version = 2.0;
+    constexpr double version = 3.0;
 
     void write(const Song& song, std::vector<double>& out);
 

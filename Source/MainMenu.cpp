@@ -102,7 +102,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(21, "Change instrument...\tI");
             m.addItem(22, "Add effect...");
             m.addItem(56, "Arpeggiator...");
-            m.addItem(57, "Envelope...");
+            m.addItem(57, "Sound...");
             m.addItem(24, "Rename track\tF2");
             {
                 const int now = o.song.tracks[(size_t) o.armedTrack].colour;
@@ -253,7 +253,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 199: o.cloudAutoSave = !o.cloudAutoSave; return;
         case 58: o.openDemoSong(); return;
         case 56: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenArp(o.armedTrack, o.timeline.arpScreenArea(o.armedTrack)); return;
-        case 57: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenEnv(o.armedTrack, o.timeline.envScreenArea(o.armedTrack)); return;
+        case 57: o.timeline.ensureTrackVisible(o.armedTrack); o.timeline.onOpenSound(o.armedTrack); return;
         case 55: o.cloudAccount(); return;
         case 64: o.selectCloudServer(Cloud::defaultServer()); return;
         case 65: o.selectCloudServer(Cloud::qaServer()); return;

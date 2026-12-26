@@ -6,6 +6,7 @@
 #include "../engine/Mix.h"
 #include "../engine/Scheduler.h"
 #include <cstdio>
+#include <memory>
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -681,9 +682,12 @@ int main()
         s.tracks[0].laneAuto.resize(2); s.tracks[0].laneAuto[1] = { { 0.0, 0.5f }, { 4.0, 1.0f } };
         s.tracks[2].instrument = Instrument::claves; s.timeSigNum = 6; s.timeSigDen = 8;
         std::vector<double> a, b;
+        s.tracks[0].patch.glide = 0.25f;
+        s.tracks[0].patch.osc2Detune = 0.75f;
         engine::snapshot::write(s, a);
         Song back;
         CHECK(engine::snapshot::read(a.data(), a.size(), back));
+        CHECK(back.tracks[0].patch.glide == 0.25f && back.tracks[0].patch.osc2Detune == 0.75f);
         engine::snapshot::write(back, b);
         CHECK(a == b && back.tracks.size() == 3 && back.tracks[0].clips[0].notes.size() == 2 && back.tracks[1].instrument == Instrument::acidBass);
         CHECK(back.tracks[2].instrument == Instrument::claves && back.timeSigNum == 6 && back.timeSigDen == 8);
@@ -896,6 +900,105 @@ int main()
         CHECK(SongEdit::pasteSound(s, sound, 1, -1));
         CHECK(s.tracks[1].instrument == Instrument::drums && s.tracks[1].volume == 0.4f && s.tracks[1].pan == -0.5f);
         CHECK(s.tracks[1].name == "Keep" && s.tracks[1].clips.size() == 1);
+    }
+
+    // Paste at the held bar: what is in the way moves behind the new clip (and pushes on), the rest stays
+    {
+        Song s;
+        s.tracks.resize(1);
+        auto add = [&](double start, double length, int lane) { Clip c; c.start = start; c.length = length; c.lane = lane; s.tracks[0].clips.push_back(c); };
+        add(0.0, 4.0, 0);    // before: stays
+        add(6.0, 4.0, 0);    // covers the spot: moves behind the new clip
+        add(11.0, 2.0, 0);   // then in the way of that one
+        add(30.0, 4.0, 0);   // far enough: stays
+        add(8.0, 4.0, 1);    // another lane: stays
+        Clip in;
+        in.start = 8.0;
+        in.length = 4.0;
+        SongEdit::makeRoom(s, { { 0, in } });
+        const auto& c = s.tracks[0].clips;
+        CHECK(c[0].start == 0.0 && c[1].start == 12.0 && c[2].start == 16.0 && c[3].start == 30.0 && c[4].start == 8.0);
+    }
+
+    // A dragged group stops where one of its clips touches a clip that is not part of it
+    {
+        Song s;
+        s.tracks.resize(1);
+        auto add = [&](double start, double length, int lane) { Clip c; c.start = start; c.length = length; c.lane = lane; s.tracks[0].clips.push_back(c); };
+        add(0.0, 4.0, 0);
+        add(10.0, 4.0, 0);   // selected
+        add(16.0, 4.0, 0);   // selected
+        add(24.0, 4.0, 0);
+        const std::vector<std::pair<int, int>> sel { { 0, 1 }, { 0, 2 } };
+        CHECK(SongEdit::stopAtClips(s, sel, -9.0) == -6.0);
+        CHECK(SongEdit::stopAtClips(s, sel, -2.0) == -2.0);
+        CHECK(SongEdit::stopAtClips(s, sel, 9.0) == 4.0);
+    }
+
+    // The knob panel's extras change the sound, and only when turned up
+    {
+        auto play = [](engine::Core& core, const Song& s)
+        {
+            core.prepare(44100.0);
+            core.applySettings(s);
+            core.setMetronome(false);
+            std::vector<float> l(8192, 0.0f), r(8192, 0.0f);
+            float* out[] = { l.data(), r.data() };
+            const std::vector<engine::MidiEvent> on { { 0, 0x90, 60, 100 } };
+            core.render(out, 2, 8192, on, nullptr);
+            l.insert(l.end(), r.begin(), r.end());
+            return l;
+        };
+        for (const auto kind : { Instrument::synth, Instrument::bass, Instrument::piano })
+        {
+            Song s;
+            s.tracks.resize(1);
+            s.tracks[0].instrument = kind;
+            auto sound = [&] { auto core = std::make_unique<engine::Core>(); return play(*core, s); };
+            const auto plain = sound();
+            float loudest = 0.0f;
+            for (const float v : plain) loudest = std::max(loudest, std::abs(v));
+            CHECK(loudest > 0.01f);
+            s.tracks[0].patch.lfoFreq = 0.9f;   // alone it does nothing: the LFO's amount is off
+            CHECK(sound() == plain);
+            s.tracks[0].patch.lfoAmt = 0.5f;
+            CHECK(sound() != plain);
+            s.tracks[0].patch = {};
+            s.tracks[0].patch.osc2Level = 0.8f;
+            CHECK(sound() != plain);
+            s.tracks[0].patch = {};
+            s.tracks[0].patch.detune = 0.5f;
+            s.tracks[0].patch.spread = 1.0f;
+            const auto wide = sound();
+            CHECK(wide != plain && ! std::equal(wide.begin(), wide.begin() + 8192, wide.begin() + 8192));   // left differs from right
+        }
+    }
+
+    // Glide leaves a plucked string at the pitch of its own note (the string is tuned when it is struck)
+    {
+        auto play = [](float glide)
+        {
+            Song s;
+            s.tracks.resize(1);
+            s.tracks[0].instrument = Instrument::pluck;
+            s.tracks[0].patch.glide = glide;
+            auto core = std::make_unique<engine::Core>();
+            core->prepare(44100.0);
+            core->applySettings(s);
+            core->setMetronome(false);
+            std::vector<float> l(4096, 0.0f), r(4096, 0.0f);
+            float* out[] = { l.data(), r.data() };
+            core->render(out, 2, 4096, { { 0, 0x90, 48, 100 }, { 1, 0x80, 48, 0 } }, nullptr);
+            std::fill(l.begin(), l.end(), 0.0f);
+            std::fill(r.begin(), r.end(), 0.0f);
+            core->render(out, 2, 4096, { { 0, 0x90, 72, 100 } }, nullptr);
+            return l;
+        };
+        const auto plain = play(0.0f), glided = play(1.0f);
+        float worst = 0.0f;
+        for (size_t i = 0; i < plain.size(); ++i)
+            worst = std::max(worst, std::abs(plain[i] - glided[i]));
+        CHECK(worst < 1.0e-4f);
     }
 
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);

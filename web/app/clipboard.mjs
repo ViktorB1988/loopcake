@@ -51,6 +51,24 @@ export function pasteCopied(song, group, at = null) {
   return r;
 }
 
+// Ctrl+V while the position bar is held: the clips land where it is, the topmost one on track `armed` (-1: none highlighted),
+// and the clips that are there give way. `sources`: the other project's tracks, null when the clips were copied in this one.
+// Result: { song, placed } or null.
+export function pasteAtHeld(song, group, beat, armed, sources = null) {
+  if (!group) return null;
+  beat = Math.max(0, Math.round(beat * 4) / 4);
+  const top = Math.min(...group.map(([t]) => t)), lo = Math.min(...group.map(([, c]) => c.start)), valid = (t) => t >= 0 && t < song.tracks.length;
+  if (sources) {
+    const moved = group.map(([t, c]) => [t, { ...c, start: c.start + beat - lo }]);
+    const room = M.makeRoom(song, moved.map(([t, c]) => [t + (valid(armed) ? armed - top : 0), c]));
+    return pasteForeign(room, moved, sources, armed);
+  }
+  const single = group.length === 1, lane = group[0][1].lane;
+  const track = valid(armed) ? armed : valid(top) ? top : 0, at = { track, beat, lane: track === top ? lane : 0 };
+  const room = M.makeRoom(song, group.map(([t, c]) => [Math.min(song.tracks.length - 1, track + t - top), { ...c, start: beat + c.start - lo, lane: single ? at.lane : c.lane }]));
+  return pasteCopied(room, group, at);
+}
+
 // The other clips of the track that play at the same time as clip i ("keep only this take" removes them).
 export function otherTakes(song, t, i) {
   const clips = song.tracks[t]?.clips ?? [], c = clips[i];

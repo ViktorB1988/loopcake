@@ -17,8 +17,6 @@ public:
     std::function<void(int tab)> onSelect;
     bool mixerOpen = false;         // the mixer button at the right end of the strip is lit while the mixer panel is open
     std::function<void()> onMixer;
-    bool followLine = false, followClip = false;   // the two view toggles left of the mixer button
-    std::function<void()> onFollowLine, onFollowClip;
 
     void paint(juce::Graphics& g) override
     {
@@ -54,19 +52,6 @@ public:
             g.setColour(mixerOpen ? bg : text);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(16.0f), juce::Font::bold)));
             g.drawText("Mixer", mixerRect(), juce::Justification::centred);
-        }
-
-        for (int i = 0; i < 2; ++i)
-        {
-            const bool on = i == 0 ? followLine : followClip;
-            const auto b = followRect(i).reduced(2, 5).toFloat();
-            g.setColour(on ? accent : Palette::control);
-            g.fillRoundedRectangle(b, 6.0f);
-            g.setColour(on ? accent : edge.brighter(0.3f));
-            g.drawRoundedRectangle(b, 6.0f, 1.0f);
-            g.setColour(on ? bg : text);
-            g.setFont(Palette::fs(13.0f));
-            g.drawText(i == 0 ? "Follow line" : "Follow clip", followRect(i), juce::Justification::centred);
         }
 
         if (active < 0)
@@ -114,13 +99,6 @@ public:
             if (onMixer) onMixer();
             return;
         }
-        for (int i = 0; i < 2; ++i)
-            if (followRect(i).contains(e.getPosition()))
-            {
-                if (auto& fn = i == 0 ? onFollowLine : onFollowClip)
-                    fn();
-                return;
-            }
         for (int i = 0; i < 3; i += 2)
             if (tabRect(i).contains(e.getPosition()) && (i != 0 || notesEnabled) && onSelect)
                 onSelect(i);
@@ -129,7 +107,6 @@ public:
 
 private:
     juce::Rectangle<int> tabRect(int i) const { const int slot = i == 2 ? 1 : 0; return { 10 + slot * 112, handleH, 108, height - handleH }; }
-    juce::Rectangle<int> followRect(int i) const { return { mixerRect().getX() - 8 - (2 - i) * 104, handleH, 100, height - handleH }; }
     juce::Rectangle<int> mixerRect() const   { return { getWidth() - 10 - 108, handleH, 108, height - handleH }; }   // bottom right
 };
 

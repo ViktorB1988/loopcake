@@ -235,7 +235,7 @@ void TimelineComponent::paintPlayhead(juce::Graphics& g)
     g.reduceClipRegion(headerW, 0, getWidth() - headerW, getHeight());
     // Behind the clips of every audible track: two slow, very transparent waves in the track's colour. Their height follows the level.
     {
-        const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        const double now = waveMs * 0.001;   // (so the strip around the position line matches the rest of the wave)
         const float x0 = (float) headerW, x1 = (float) getWidth();
         for (int t = 0; t < numTracks() && t < maxTracks; ++t)
         {
@@ -244,7 +244,7 @@ void TimelineComponent::paintPlayhead(juce::Graphics& g)
             const auto c = Palette::trackColour(effectiveColour(song.tracks[(size_t) t]));
             for (int lane = 0; lane < laneCount(t) && lane < maxLanesShown; ++lane)
             {
-                const float pl = pulse[t][lane];
+                const float pl = drawnPulse[t][lane];
                 if (pl < 0.004f)
                     continue;
                 const float top = (float) clipTop(t, lane), h = (float) laneHeight(t), mid = top + h * 0.5f;
@@ -289,6 +289,11 @@ void TimelineComponent::tickPlayhead()
         repaint();
     }
 
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const bool waveFrame = nowMs - waveMs >= 48.0;   // (each redraw covers a track's whole width)
+    if (waveFrame)
+        waveMs = nowMs;
+
     for (int t = 0; t < numTracks() && t < maxTracks; ++t)
     {
         // Every lane has its own wave, shown while the lane still has notes to play (also in clips further ahead).
@@ -314,8 +319,13 @@ void TimelineComponent::tickPlayhead()
                 p = 0.0f;
             any = any || p > 0.0f;
         }
-        if (any)
+        waveDirty[t] = waveDirty[t] || any;
+        if (waveFrame && waveDirty[t])
+        {
+            std::copy(std::begin(pulse[t]), std::end(pulse[t]), std::begin(drawnPulse[t]));
             overlay.repaint(headerW, laneTop(t), getWidth() - headerW, blockH(t));
+            waveDirty[t] = any;   // (once more after it has died away, to wipe it)
+        }
     }
 
     {
@@ -1112,21 +1122,16 @@ void TimelineComponent::paintContent(juce::Graphics& g)
 
         if (laneHeight(t) >= 56)
         {
-            const auto er = envRect(t).toFloat();
-            const bool eon = tr.env.custom;
-            g.setColour(eon ? accent : track);
-            g.fillRoundedRectangle(er, 3.0f);
-            g.setColour(eon ? bg : dim);
+            const auto sr = soundRect(t).toFloat();
+            const SoundPatch none;
+            const auto& sp = tr.patch;
+            const bool changed = tr.env.custom || ! tr.effects.empty() || sp.detune != none.detune || sp.glide != none.glide || sp.lfoAmt != none.lfoAmt || sp.osc2Level != none.osc2Level;
+            g.setColour(changed ? accent : track);   // lit when the track has a sound of its own
+            g.fillRoundedRectangle(sr, 3.0f);
+            g.setColour(changed ? bg : dim);
             g.setFont(Palette::fs(10.5f));
-            g.drawText("ENV", er, juce::Justification::centred);
+            g.drawText("Sound", sr, juce::Justification::centred);
 
-            const auto fr = fxRect(t);
-            const bool hasFx = !tr.effects.empty();
-            g.setColour(hasFx ? accent : track);   // lit like ENV / ARP when the track has effects
-            g.fillRoundedRectangle(fr.toFloat(), 3.0f);
-            g.setColour(hasFx ? bg : dim);
-            g.setFont(Palette::fs(10.5f));
-            g.drawText(tr.effects.empty() ? juce::String("FX") : "FX " + juce::String((int) tr.effects.size()) + "x", fr, juce::Justification::centred);
         }
 
         drawSolo(t);
@@ -1136,17 +1141,6 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         g.setColour(tr.mute ? bg : dim);
         g.setFont(Palette::fs(12.0f));
         g.drawText("M", m, juce::Justification::centred);
-
-        if (showFilters(t))
-        {
-            const bool synth = tr.instrument == Instrument::synth;
-            const auto br = toneRect(t).toFloat();
-            g.setColour(track);
-            g.fillRoundedRectangle(br, 3.0f);
-            g.setColour(dim);
-            g.setFont(Palette::fs(10.5f));
-            g.drawText(synth ? "Cutoff / Res" : "Tone / Decay", br, juce::Justification::centred);
-        }
 
         // Own sound settings of the take lanes below the first: a name and four small buttons per lane.
         if (laneHeight(t) >= 56)
@@ -1441,8 +1435,9 @@ void TimelineComponent::seekTo(float x, double)
             grid = g;
     const double beat = xToBeat(x);
     const bool free = juce::ModifierKeys::currentModifiers.isCtrlDown();
+    headBeatHeld = juce::jmax(0.0, free ? beat : std::round(beat / grid) * grid);
     if (onSeek)
-        onSeek(juce::jmax(0.0, free ? beat : std::round(beat / grid) * grid));
+        onSeek(headBeatHeld);
 }
 
 bool TimelineComponent::nearPlayhead(int x, int y) const
@@ -1485,13 +1480,17 @@ void TimelineComponent::mouseMove(const juce::MouseEvent& e)
     setMouseCursor(resize ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
 }
 
-// Clicking outside of any track: no clip and no track stays highlighted.
+// Clicking outside of any track: no clip stays highlighted. The track keeps its highlight (Esc or its pad takes it away).
 void TimelineComponent::deselectEverything()
 {
     selectedClip = -1;
     extraSel.clear();
-    if (armedTrack >= 0 && onToggleTrack)
-        onToggleTrack(armedTrack);
+    if (onSelect && armedTrack >= 0)
+    {
+        deselectingClip = true;   // the highlighted track stays as it is
+        onSelect(armedTrack, -1);
+        deselectingClip = false;
+    }
     repaint();
 }
 
@@ -1769,10 +1768,10 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             return;
         }
 
-        if (!isCollapsed(t) && !e.mods.isPopupMenu() && laneHeight(t) >= 56 && envRect(t).contains(e.getPosition()))
+        if (!isCollapsed(t) && !e.mods.isPopupMenu() && laneHeight(t) >= 56 && soundRect(t).contains(e.getPosition()))
         {
-            if (onOpenEnv)
-                onOpenEnv(t, envRect(t).translated(getScreenX(), getScreenY()));
+            if (onOpenSound)
+                onOpenSound(t);
             return;
         }
 
@@ -1964,16 +1963,6 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         {
             if (onSetMute)
                 onSetMute(t, !song.tracks[(size_t) t].mute);
-        }
-        else if (showFilters(t) && toneRect(t).contains(e.getPosition()))
-        {
-            if (onOpenTone)
-                onOpenTone(t, toneRect(t).translated(getScreenX(), getScreenY()));
-        }
-        else if (laneHeight(t) >= 56 && fxRect(t).contains(e.getPosition()))
-        {
-            if (onSelect) onSelect(t, -1);
-            if (onPickEffect) onPickEffect(t);
         }
         else if (laneHeight(t) >= 56 && instrumentRect(t).contains(e.getPosition()))
         {
@@ -2406,17 +2395,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         for (const auto& sel : allSelected())
             if (sel.first < numTracks() && sel.second < (int) song.tracks[(size_t) sel.first].clips.size())
                 minStart = juce::jmin(minStart, song.tracks[(size_t) sel.first].clips[(size_t) sel.second].start);
-        groupDelta = std::round((xToBeat((float) e.x) - groupGrab) / grid()) * grid();
-        // The grabbed clip close to the start or end of a clip that stays: line up with it instead (Alt: off).
-        if (! e.mods.isAltDown() && collapseTrack >= 0 && collapseTrack < numTracks()
-            && collapseClip >= 0 && collapseClip < (int) song.tracks[(size_t) collapseTrack].clips.size())
-        {
-            const auto& held = song.tracks[(size_t) collapseTrack].clips[(size_t) collapseClip];
-            const double at = held.start + xToBeat((float) e.x) - groupGrab;
-            const double edge = SongEdit::edgeSnap(song, allSelected(), at, held.length, 8.0 / ppb);
-            if (edge != at)
-                groupDelta = edge - held.start;
-        }
+        groupDelta = xToBeat((float) e.x) - groupGrab;   // clips move freely: no grid, no pull towards other clips
         groupDelta = juce::jmax(groupDelta, -minStart);   // nothing moves before the song start
         // Vertically: to another track / take lane, as far as every clip still fits.
         const int curTrack = juce::jlimit(0, numTracks() - 1, trackAt(e.y));
@@ -2430,6 +2409,8 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
             }
         groupDTrack = dT;
         groupDLane = juce::jmax(-minLane, laneAtY(curTrack, e.y) - groupGrabLane);
+        if (groupDTrack == 0 && groupDLane == 0)   // sideways only: stop where a clip is in the way
+            groupDelta = SongEdit::stopAtClips(song, allSelected(), groupDelta);
         repaint();
         return;
     }
@@ -2437,7 +2418,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     if (dragClip >= 0 && e.mouseWasDraggedSinceMouseDown() && downPos.getDistanceFrom(e.getPosition()) > 4)
     {
         dragMoving = true;
-        ghostStart = juce::jmax(0.0, std::round((xToBeat((float) e.x) - dragGrab) / grid()) * grid());   // snaps like the piano roll
+        ghostStart = juce::jmax(0.0, xToBeat((float) e.x) - dragGrab);   // clips move freely: no grid
         ghostTrack = juce::jlimit(0, numTracks() - 1, trackAt(e.y));
         ghostLane = laneAtY(ghostTrack, e.y);   // dropping on a lower take lane moves the clip there
         if (dragTrack < numTracks() && dragClip < (int) song.tracks[(size_t) dragTrack].clips.size())
@@ -2446,14 +2427,6 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
             // Alt: a clip that fits into a bar snaps to the start of the nearest bar (its rhythm slot).
             if (e.mods.isAltDown() && dragged.length <= song.barBeats() + 1.0e-9)
                 ghostStart = juce::jmax(0.0, std::round(ghostStart / song.barBeats()) * song.barBeats());
-            // Close to another clip's start or end: line up with it instead of with the grid (Alt: off).
-            else if (! e.mods.isAltDown())
-            {
-                const double at = xToBeat((float) e.x) - dragGrab;
-                const double edge = SongEdit::edgeSnap(song, { { dragTrack, dragClip } }, at, dragged.length, 8.0 / ppb);
-                if (edge != at)
-                    ghostStart = edge;
-            }
             const double wanted = ghostStart;
             const int ignore = ghostTrack == dragTrack ? dragClip : -1;
             ghostStart = freeClipStart(song.tracks[(size_t) ghostTrack].clips, wanted, dragged.length, ignore, false, ghostLane);   // never on top of a clip of the same lane

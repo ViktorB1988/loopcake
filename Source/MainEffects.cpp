@@ -200,9 +200,8 @@ void MainComponent::layoutEffectsPopup()
         closeEffectsPopup();
         return;
     }
-    const int cards = juce::jmin(fxPanel.numEffects() + 1, maxEffects);
-    const int w = juce::jmin(getWidth() - 16, 16 + (cards - 1) * 208 + 190);
-    const int h = EffectsPanel::panelH;
+    const auto size = EffectsPanel::sizeFor(juce::jmin(fxPanel.numEffects() + 1, maxEffects), getWidth() - 16);
+    const int w = size.x, h = size.y;
     if (fxPanel.lane >= 1)   // a lane's effects open right under that lane's FX button (left edges aligned)
     {
         const auto a = timeline.getPosition() + timeline.laneFxAnchor(fxPanel.track, fxPanel.lane);
@@ -220,6 +219,11 @@ void MainComponent::toggleMixer()
     mixerOpen = !mixerOpen;
     if (mixerOpen)
     {
+        if (! soundPinned)
+        {
+            soundOpen = false;
+            soundPanel.setVisible(false);
+        }
         // The mixer and the notes / steps panel are never open together.
         stopStepRecording();
         pianoRollOpen = stepsOpen = false;
@@ -232,6 +236,33 @@ void MainComponent::toggleMixer()
     resized();
 }
 
+void MainComponent::toggleSound()
+{
+    soundOpen = ! soundOpen;
+    if (! soundOpen)
+        soundPinned = false;
+    else
+    {
+        picker.close();
+        fxOpen = false;
+        fxPanel.setVisible(false);
+    }
+    soundPanel.pinned = soundPinned;
+    soundPanel.refresh();
+    soundPanel.setVisible(soundOpen);
+    resized();
+}
+
+void MainComponent::pinSound(bool pin)
+{
+    soundPinned = pin;
+    soundOpen = true;   // (unpinned it floats on; the x closes it)
+    soundPanel.pinned = pin;
+    soundPanel.refresh();
+    soundPanel.setVisible(soundOpen);
+    resized();
+}
+
 void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel, int lane)
 {
     if (t < 0 || t >= (int) song.tracks.size() || (int) fxList(t, lane).size() >= maxEffects)
@@ -241,14 +272,14 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
     for (auto type : { EffectType::delay, EffectType::reverb, EffectType::chorus, EffectType::distortion, EffectType::compressor })
     {
         const auto& info = effectInfo(type);
-        items.push_back({ info.name, info.detail, info.keywords, (int) type });
+        items.push_back({ info.name, {}, info.keywords, (int) type });
     }
     const auto vsts = lane >= 0 ? decltype(pluginHost.effects())() : pluginHost.effects();   // (a lane has built-in effects only)
     for (size_t k = 0; k < vsts.size(); ++k)
-        items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
+        items.push_back({ vsts[k].name, {},
                           vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k });
 
-    picker.setSize(210, picker.getHeight());   // only five short entries: no need for the wide instrument list
+    picker.setSize(170, picker.getHeight());   // short names only: no need for the wide instrument list
     // The effects strip sits at the bottom, so the list opens upwards from its top edge.
     if (belowHeader)
     {
@@ -258,9 +289,15 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
     }
     else
-        picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), fxPanel.getX() + 8 + fxPanel.numEffects() * 208),   // under the "+ Add effect" card
-                                  juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), fxPanel.getBottom() + 2));
+    {
+        // next to the "+ Add effect" card of the chain that asked: the popup's or the Sound view's
+        const auto& chain = fxOpen ? fxPanel : soundChain;
+        const auto a = getLocalArea(&chain, chain.addCardRect());
+        picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.getX()),
+                                  juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.getBottom() + 8));
+    }
     picker.onHighlight = nullptr;
+    picker.onPin = nullptr;
     picker.open(std::move(items), -1, [this, t, vsts, thenShowPanel, lane](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())
@@ -292,8 +329,50 @@ void MainComponent::addEffect(int t, EffectType type, int lane)
     fx.push_back(slot);
     recordEdit();
     syncEffects();
-    fxPanel.flashSlot((int) fx.size() - 1);
+    flashEffect((int) fx.size() - 1, lane);
+    refreshChains();
+}
+
+void MainComponent::flashEffect(int slot, int lane)
+{
+    fxPanel.flashSlot(slot);
+    if (lane < 0)
+        soundChain.flashSlot(slot);
+}
+
+void MainComponent::refreshChains()
+{
     fxPanel.repaint();
+    if (soundOpen)
+        soundPanel.refresh();
+}
+
+void MainComponent::moveEffect(int t, int from, int to, int lane)
+{
+    if (t < 0 || t >= (int) song.tracks.size())
+        return;
+    auto& fx = fxList(t, lane);
+    if (from < 0 || from >= (int) fx.size() || to < 0 || to >= (int) fx.size() || from == to)
+        return;
+    if (lane < 0 && t < maxTracks)
+    {
+        captureVstStates();
+        committed = song;   // undoing the move brings back the presets as they are now
+        closePluginWindows();
+        // The plugins of the slots in between change places: they wait in the cache, so none is loaded again.
+        for (int i = juce::jmin(from, to); i <= juce::jmax(from, to); ++i)
+            if (loadedFxKey[t][i] != 0)
+            {
+                cachePlugin(fx[(size_t) i].vstId, fx[(size_t) i].vstState, sequencer.takePluginEffect(t, i));
+                loadedFxKey[t][i] = 0;
+            }
+    }
+    const auto moved = fx[(size_t) from];
+    fx.erase(fx.begin() + from);
+    fx.insert(fx.begin() + to, moved);
+    recordEdit();
+    syncEffects();
+    refreshChains();
 }
 
 void MainComponent::syncEffects()
@@ -312,15 +391,17 @@ void MainComponent::syncEffects()
                 if (loadedFxKey[t][i] != slot->key && failedFxKey[t][i] != slot->key)
                 {
                     closePluginWindows();
+                    const LoadingSpinner::Scope spinning(loadingSpinner, *this);
                     juce::PluginDescription desc;
                     juce::String error;
-                    std::unique_ptr<juce::AudioPluginInstance> plugin;
-                    if (pluginHost.find(slot->vstId, desc))
+                    auto plugin = takeCachedPlugin(slot->vstId, slot->vstState);
+                    const bool cached = plugin != nullptr;
+                    if (! cached && pluginHost.find(slot->vstId, desc))
                         plugin = pluginHost.create(desc, sequencer.getSampleRate(), error);
                     if (plugin != nullptr)
                     {
                         juce::MemoryBlock state;
-                        if (state.fromBase64Encoding(slot->vstState) && state.getSize() > 0)
+                        if (! cached && state.fromBase64Encoding(slot->vstState) && state.getSize() > 0)
                             plugin->setStateInformation(state.getData(), (int) state.getSize());
                         sequencer.setPluginEffect(t, i, std::move(plugin), slot->bypass);
                         loadedFxKey[t][i] = slot->key;
@@ -355,6 +436,126 @@ void MainComponent::syncEffects()
             }
         }
     sequencer.applyLaneEffects(song);   // take lanes with effects of their own
+}
+
+bool MainComponent::applyPluginState(juce::AudioPluginInstance* p, const std::string& saved)
+{
+    juce::MemoryBlock state, current;
+    if (p == nullptr || ! state.fromBase64Encoding(saved) || state.getSize() == 0)
+        return false;   // nothing saved: only a new instance has the plugin's default settings
+    p->getStateInformation(current);
+    if (current != state)   // (a sampler may reload its samples on every setStateInformation)
+    {
+        const LoadingSpinner::Scope spinning(loadingSpinner, *this);
+        p->setStateInformation(state.getData(), (int) state.getSize());
+    }
+    return true;
+}
+
+void MainComponent::cachePlugin(const std::string& id, const std::string& state, std::unique_ptr<juce::AudioPluginInstance> plugin)
+{
+    if (plugin == nullptr || id.empty())
+        return;
+    plugin->releaseResources();
+    pluginCache.push_back({ id, state, std::move(plugin) });
+}
+
+std::unique_ptr<juce::AudioPluginInstance> MainComponent::takeCachedPlugin(const std::string& id, const std::string& state)
+{
+    std::unique_ptr<juce::AudioPluginInstance> plugin;
+    auto found = pluginCache.end();
+    if (! state.empty())
+        for (auto it = pluginCache.begin(); it != pluginCache.end(); ++it)
+            if (it->id == id && (found == pluginCache.end() || it->state == state))   // best the one with these settings
+                found = it;
+    if (found != pluginCache.end())
+    {
+        plugin = std::move(found->plugin);
+        pluginCache.erase(found);
+        applyPluginState(plugin.get(), state);
+    }
+    else if (SongEdit::isNovationPlay(id))   // a new instance is about to be made, and there must never be two of Play
+        std::erase_if(pluginCache, [](const CachedPlugin& c) { return SongEdit::isNovationPlay(c.id); });
+    return plugin;
+}
+
+// A plugin stays loaded as long as an open project uses it: as many instances of it as the project that uses it most.
+void MainComponent::trimPluginCache()
+{
+    std::map<std::string, int> wanted;
+    for (int k = 0; k < juce::jmax(1, (int) projects.size()); ++k)
+    {
+        const bool live = k == activeProject || projects.empty();
+        std::map<std::string, int> uses;
+        for (const auto& t : (live ? song : projects[(size_t) k].song).tracks)
+        {
+            if (t.instrument == Instrument::vst)
+                ++uses[t.vstId];
+            for (const auto& fx : t.effects)
+                if (fx.type == EffectType::vst)
+                    ++uses[fx.vstId];
+        }
+        for (const auto& [id, n] : uses)
+            wanted[id] = juce::jmax(wanted[id], SongEdit::isNovationPlay(id) ? 1 : n);
+    }
+
+    // What the project on screen has loaded counts as well.
+    for (int t = 0; t < maxTracks && t < (int) song.tracks.size(); ++t)
+    {
+        const auto& tr = song.tracks[(size_t) t];
+        if (sequencer.getInstrumentPlugin(t) != nullptr)
+            --wanted[loadedInstrId[t]];
+        for (int i = 0; i < maxEffects && i < (int) tr.effects.size(); ++i)
+            if (sequencer.getEffectPlugin(t, i) != nullptr)
+                --wanted[tr.effects[(size_t) i].vstId];
+    }
+
+    // The ones used last are kept.
+    for (int k = (int) pluginCache.size(); --k >= 0;)
+        if (--wanted[pluginCache[(size_t) k].id] < 0)
+            pluginCache.erase(pluginCache.begin() + k);
+}
+
+// Loading a plugin takes long, so none is thrown away when the project changes: one that the next project uses on the same
+// track (and effect slot) stays where it is and only gets that project's settings, the others go into the cache.
+void MainComponent::reusePlugins(Song& next)
+{
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        Track* track = t < (int) next.tracks.size() ? &next.tracks[(size_t) t] : nullptr;
+        const Track* was = t < (int) song.tracks.size() ? &song.tracks[(size_t) t] : nullptr;
+        if (! (track != nullptr && track->instrument == Instrument::vst && track->vstId == loadedInstrId[t]
+               && applyPluginState(sequencer.getInstrumentPlugin(t), track->vstState)))
+        {
+            if (! loadedInstrId[t].empty())
+                cachePlugin(loadedInstrId[t], was != nullptr && was->vstId == loadedInstrId[t] ? was->vstState : std::string(),
+                            sequencer.takeInstrumentPlugin(t));
+            loadedInstrId[t].clear();
+        }
+
+        for (int i = 0; i < maxEffects; ++i)
+        {
+            if (loadedFxKey[t][i] == 0)
+                continue;
+            const EffectSlot* old = was != nullptr && i < (int) was->effects.size() ? &was->effects[(size_t) i] : nullptr;
+            EffectSlot* slot = track != nullptr && i < (int) track->effects.size() ? &track->effects[(size_t) i] : nullptr;
+            const bool known = old != nullptr && old->key == loadedFxKey[t][i];
+            if (known && slot != nullptr && slot->type == EffectType::vst && old->vstId == slot->vstId
+                && applyPluginState(sequencer.getEffectPlugin(t, i), slot->vstState))
+            {
+                if (slot->key == 0)
+                    slot->key = nextFxKey++;
+                loadedFxKey[t][i] = slot->key;
+            }
+            else
+            {
+                auto plugin = sequencer.takePluginEffect(t, i);
+                if (known)
+                    cachePlugin(old->vstId, old->vstState, std::move(plugin));
+                loadedFxKey[t][i] = 0;
+            }
+        }
+    }
 }
 
 void MainComponent::syncInstrumentPlugins()
@@ -402,15 +603,17 @@ void MainComponent::syncInstrumentPlugins()
         }
 
         closePluginWindows();
+        const LoadingSpinner::Scope spinning(loadingSpinner, *this);
         juce::PluginDescription desc;
         juce::String error;
-        std::unique_ptr<juce::AudioPluginInstance> plugin;
-        if (pluginHost.find(id, desc))
+        auto plugin = takeCachedPlugin(id, song.tracks[(size_t) t].vstState);
+        const bool cached = plugin != nullptr;
+        if (! cached && pluginHost.find(id, desc))
             plugin = pluginHost.create(desc, sequencer.getSampleRate(), error);
         if (plugin != nullptr)
         {
             juce::MemoryBlock state;
-            if (state.fromBase64Encoding(song.tracks[(size_t) t].vstState) && state.getSize() > 0)
+            if (! cached && state.fromBase64Encoding(song.tracks[(size_t) t].vstState) && state.getSize() > 0)
                 plugin->setStateInformation(state.getData(), (int) state.getSize());
             sequencer.setInstrumentPlugin(t, std::move(plugin));
             failedInstr[t] = false;
@@ -466,10 +669,10 @@ void MainComponent::addVstEffect(int t, const juce::PluginDescription& d)
     slot.vstId = PluginHost::identifierOf(d).toStdString();
     slot.vstName = d.name.toStdString();
     song.tracks[(size_t) t].effects.push_back(slot);
-    fxPanel.flashSlot((int) song.tracks[(size_t) t].effects.size() - 1);
+    flashEffect((int) song.tracks[(size_t) t].effects.size() - 1, -1);
     syncEffects();
     recordEdit();
-    fxPanel.repaint();
+    refreshChains();
     const int idx = (int) song.tracks[(size_t) t].effects.size() - 1;
     openPluginWindow(sequencer.getEffectPlugin(t, idx), "f" + juce::String(t) + "." + juce::String(idx), slot.vstName + " - " + song.tracks[(size_t) t].name);
 }

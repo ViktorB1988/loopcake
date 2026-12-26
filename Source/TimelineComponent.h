@@ -16,6 +16,7 @@ public:
     TimelineComponent(const Song& s, Sequencer& q);
     void applyColours();   // (re)sets the widget colours from the current Palette theme
 
+    std::function<void(int track)> onOpenSound;   // the "Sound" button in a track header
     std::function<void(double beat)> onSeek;
     std::function<void()> onOpenClip;                  // double-click on a clip
     std::function<void(int track, int clip)> onSelect; // a track was armed and/or a clip selected (clip -1 = none)
@@ -91,10 +92,8 @@ public:
     std::function<void(int track, bool collapsed)> onSetCollapsed;   // fold / unfold a track
     std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // ARP button clicked
-    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenEnv;   // ENV button clicked   // volume line edited
     // Where the ARP and ENV buttons of a track are on screen (the Track menu opens the same popups there).
     juce::Rectangle<int> arpScreenArea(int t) const { return arpRect(t).getUnion(arpMoreRect(t)).translated(getScreenX(), getScreenY()); }
-    juce::Rectangle<int> envScreenArea(int t) const { return envRect(t).translated(getScreenX(), getScreenY()); }
     std::function<void(float volume)> onSetMaster;
     std::function<void(int track, float pan)> onSetPan;   // -1 .. +1
     std::function<void(int track)> onDeleteTrack;
@@ -116,7 +115,6 @@ public:
     std::function<void(int marker, int times)> onRepeatSection;   // repeat the section that starts at the marker
     std::function<void(int track, int lane, bool muted)> onSetLaneMute;   // the M button of a lane below the first
     std::function<void(int track, int lane, int what)> onLaneSetting;   // 0 tone, 1 envelope, 2 pan, 3 effects, 4 back to the track's
-    std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenTone;   // TONE button clicked
     std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
     std::function<void(int track)> onPickInstrument;
     std::function<void(int track)> onPickEffect;   // opens the add-effect dropdown
@@ -200,6 +198,9 @@ public:
     bool noteLooping = false;  // single notes are looped: the others are silent and stay dark
     bool followHead = false;   // setting: while playing, the view scrolls so the position line stays in the middle
     void followPlayhead();
+    // The position bar while it is held with the mouse (dragged or just pressed): its beat, else -1.
+    double heldHeadBeat() const { return draggingHead ? headBeatHeld : -1.0; }
+    double headBeatHeld = 0.0;
     int countdown = 0;         // 3, 2, 1 during a count-in, otherwise 0 (drawn large over the lanes)
     juce::Point<int> laneFxAnchor(int t, int lane) const { const auto r = laneBtnRect(t, lane, 3); return { r.getX(), r.getBottom() + 2 }; }   // just under a lane's FX button
     juce::Point<int> effectAnchor(int t) const { return { headerW - 44, laneTop(t) + headerRow(t, 36, 44) }; }
@@ -276,6 +277,9 @@ private:
     bool headerDragging = false, headerLongFired = false, downOnEmpty = false, holdCancelled = false;   // downOnEmpty: pressed on an empty part of the track (not its header)
     int emptyPrevClip = -1;
     juce::uint32 headerDownMs = 0;
+    float drawnPulse[maxTracks][maxLanesShown] = {};   // as last drawn: the waves move 20 times a second, not on every refresh
+    double waveMs = 0.0;
+    bool waveDirty[maxTracks] = {};
     float pulse[maxTracks][maxLanesShown] = {};     // 0 .. 1: how strongly a track's background wave shows while it is audible (smoothed; drawn in the overlay)
     bool shownRec = false;
     juce::uint64 clipSoloSig = 0;   // highlighted clips + playing: when it changes the dimming / hint is redrawn
@@ -369,8 +373,8 @@ private:
     bool autoEdit(int t) const { return autoMode[t] == 2; }
     int autoDragTrack = -1, autoDragLane = -1, autoDragIdx = -1;
     juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + headerRow(t, 21, 29), headerW - 164, 14 }; }
-    juce::Rectangle<int> envRect(int t) const        { return { buttonsRight() - 84, laneTop(t) + headerRow(t, 21, 29), 36, 14 }; }   // opens the envelope popup
-    juce::Rectangle<int> fxRect(int t) const         { return { buttonsRight() - 44, laneTop(t) + headerRow(t, 21, 29), 36, 14 }; }
+    juce::Rectangle<int> soundRect(int t) const      { return { buttonsRight() - 90, laneTop(t) + headerRow(t, 21, 29), 42, 14 }; }   // opens the sound knobs
+    juce::Rectangle<int> fxRect(int t) const         { return soundRect(t); }   // where the effects popup opens (from the Sound view)
     juce::Rectangle<int> soloRect(int t) const       { return { buttonsRight() - 50, laneTop(t) + headerRow(t, 3, 6), 18, 16 }; }
     juce::Rectangle<int> muteRect(int t) const       { return { buttonsRight() - 30, laneTop(t) + headerRow(t, 3, 6), 22, 16 }; }
     juce::Rectangle<int> volumeRect(int t) const     { return { headerW - 23, laneTop(t) + 9, 16, laneHeight(t) - 22 }; }   // the track fader, upright at the right edge
@@ -378,8 +382,6 @@ private:
     static constexpr int faderColumn = 26;
     void setVolumeFromY(int track, int y);
     juce::Rectangle<int> filterRect(int t, int which) const { return { 8, laneTop(t) + headerRow(t, 40, 52) + which * 14, headerW - 16, 12 }; }
-    juce::Rectangle<int> toneRect(int t) const       { return { 10, laneTop(t) + headerRow(t, 40, 52), 96, 14 }; }   // opens the cutoff / resonance popup
-    bool showFilters(int t) const { return !isCollapsed(t) && laneH() >= 60 && song.tracks[(size_t) t].instrument != Instrument::vst; }   // plugins have their own controls
     void setFilterFromX(int t, int which, int x);
     juce::Rectangle<int> masterRect() const { return { headerW - 50, 9, 42, 10 }; }
     int filterDragTrack = -1, filterDragWhich = 0;
