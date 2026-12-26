@@ -11,7 +11,8 @@ const v = new View(); v.song = song; v.width = 1000; v.height = 500;
 // header controls
 const at = (t, key) => v.headerRects(t).find((r) => r.key === key), mid = (r) => v.hitHeader(r.x + r.w / 2, r.y + r.h / 2);
 for (const key of ['solo', 'mute', 'collapse', 'instrument', 'arp', 'arpMore', 'sound']) assert.equal(mid(at(1, key)).key, key);
-assert.equal(at(0, 'laneFX').lane, 1); assert.equal(at(1, 'laneFX'), undefined);
+assert.equal(at(0, 'laneSound').lane, 1); assert.equal(at(1, 'laneSound'), undefined);
+assert.deepEqual(v.headerRects(0).filter((r) => r.lane === 1).map((r) => r.key), ['laneSolo', 'laneMute', 'lanePan', 'laneARP', 'laneSound']);
 assert.ok(!at(0, 'sound').off && !at(0, 'arp').off);
 assert.ok(!at(0, 'env') && !at(0, 'fx') && !at(0, 'tone'), 'one Sound button instead of ENV, FX and Tone');
 const vol = v.paramRects(0)[0];
@@ -30,9 +31,9 @@ for (const h of [56, 64, 80, 160]) {   // no button lies under a fader, and a bu
   for (const r of v.headerRects(0)) assert.equal(v.hitParam(r.x + r.w / 2, r.y + r.h - 1), null);
 }
 v.trackH = 64;
-// header layout: M and Sound end at the same place, five lane buttons between the lane's name and there
+// header layout: M and Sound end at the same place, also on the lanes; their buttons lie under the track's ARP and Sound
 const end = (r) => r.x + r.w;
-assert.equal(end(at(0, 'mute')), end(at(0, 'sound'))); assert.equal(at(0, 'laneTone').x, 22); assert.equal(end(at(0, 'laneARP')), end(at(0, 'laneMute')));
+assert.equal(end(at(0, 'mute')), end(at(0, 'sound'))); assert.equal(end(at(0, 'laneSound')), end(at(0, 'laneMute'))); assert.equal(at(0, 'laneARP').x, at(0, 'arp').x);
 song.tracks[0].collapsed = true; assert.equal(v.paramRects(0).length, 0); song.tracks[0].collapsed = false;
 
 assert.equal(v.laneCount(0), 2); assert.equal(v.laneCount(1), 1);

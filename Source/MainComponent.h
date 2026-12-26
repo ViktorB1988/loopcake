@@ -419,6 +419,15 @@ private:
     MixerPanel mixer { song, sequencer };
     std::vector<std::pair<int, float>> heldAtRecStart;   // keys already down when recording started (pitch, velocity)
     SoundPanel soundPanel;
+    int soundLane = -1, soundLaneTrack = -1;   // the Sound view shows a take lane instead of the track (-1: the track)
+    Track laneSound;                            // stand-in the Sound view edits for a lane
+    int shownSoundLane() const;
+    int soundTrack = -1;                        // the Sound view follows a clicked clip to this track (-1: the highlighted one)
+    int shownSoundTrack() const;
+    void followSound(int t, int lane);
+    void openLaneSound(int t, int lane);
+    void unfollowSound() { soundTrack = soundLane = -1; }   // back to the highlighted track (numbers changed, view closed)
+    void laneSoundEdited(const juce::String& key);
     bool soundOpen = false;
     bool soundPinned = false;           // at the bottom of the window; otherwise a popup that a click outside closes
     bool soundJustOpened = false;

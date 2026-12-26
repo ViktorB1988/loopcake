@@ -498,24 +498,36 @@ void StepSequencer::paint(juce::Graphics& g)
     juce::String title = "Step sequencer";
     if (trackIndex >= 0 && trackIndex < (int) song.tracks.size())
         title += "  " + juce::String::charToString(0x00b7) + "  " + juce::String(song.tracks[(size_t) trackIndex].name);
-    g.drawText(title, 12, 0, juce::jmax(40, getWidth() - 440), toolH, juce::Justification::centredLeft);
+    // Title and hint share what the buttons leave free: the hint goes where it has no room.
+    const int freeRight = quantizeButton.getX() - 10;
+    const int titleW = juce::jlimit(0, juce::jmax(0, freeRight - 12),
+                                    juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), title)) + 4);
+    if (titleW > 30)
+        g.drawText(title, 12, 0, titleW, toolH, juce::Justification::centredLeft);
+    const int hintX = 12 + titleW + 12, hintW = freeRight - hintX;
+    const auto hint = [&](const juce::String& text)
+    {
+        if (hintW >= juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text)))
+            g.drawText(text, hintX, 0, hintW, toolH, juce::Justification::centredRight);
+    };
     if (recording)
     {
         g.setColour(Palette::recording);
         g.setFont(juce::Font(juce::FontOptions(Palette::fs(12.0f), juce::Font::bold)));
-        g.drawText("Recording steps: keys, Space = rest, Backspace = undo step, R = stop", getWidth() - 640, 0, 390, toolH, juce::Justification::centredRight);
+        if (hintW > 80)   // (long, and worth showing cut short)
+            g.drawText("Recording steps: keys, Space = rest, Backspace = undo step, R = stop", hintX, 0, hintW, toolH, juce::Justification::centredRight);
     }
     else if (c == nullptr)
     {
         g.setColour(Palette::dim);
         g.setFont(Palette::fs(12.0f));
-        g.drawText("No clip yet: click a step to start one", getWidth() - 440, 0, 190, toolH, juce::Justification::centredRight);
+        hint("No clip yet: click a step to start one");
     }
     else if (c->patternLength > 0.0)
     {
         g.setColour(Palette::dim);
         g.setFont(Palette::fs(12.0f));
-        g.drawText("looped pattern", getWidth() - 440, 0, 190, toolH, juce::Justification::centredRight);
+        hint("looped pattern");
     }
 
     // ---- ruler (bar numbers) and row labels

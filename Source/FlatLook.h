@@ -3,6 +3,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Palette.h"
 
+// A popup window is held back until it has drawn itself: Windows would show it blank and white for a moment (Main.cpp).
+void revealWhenPainted(juce::Component& window);
+
 // Flat, borderless look for the transport bar: icon buttons (component id "play" / "rec"),
 // plain buttons for the rest, and the tempo slider drawn as a big "130 BPM" number.
 class FlatLook : public juce::LookAndFeel_V4
@@ -162,6 +165,7 @@ public:
     // Shrinks a dialog to what it holds. Call it when its fields and buttons are in (`labelled`: the fields have captions).
     static void compactAlert(juce::AlertWindow& a, const juce::String& message, bool labelled = false)
     {
+        revealWhenPainted(a);
         std::vector<juce::TextEditor*> fields;
         std::vector<juce::TextButton*> buttons;
         for (auto* c : a.getChildren())

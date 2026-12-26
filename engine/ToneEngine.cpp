@@ -120,6 +120,7 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::hauntedBox: return env(0.002f, 1.5f + 2.0f * decay, 0.0f, 1.2f);
         case Instrument::whispers:   return env(0.4f, 0.2f, 0.9f, 0.8f + 1.2f * decay);
         case Instrument::glassHarmonica: return env(0.7f, 0.5f, 0.8f, 2.0f + 2.0f * decay);
+        case Instrument::paChime:    return env(0.003f, 2.2f + 2.5f * decay, 0.0f, 1.6f);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -655,6 +656,17 @@ float ToneVoice::nextSample(float tone)
             ph[2] = wrap(ph[2] + inc * 4.64);
             ph[3] = wrap(ph[3] + inc * 8.5);
             return (float) (s * 0.3);
+        }
+        case Instrument::paChime:
+        {
+            // The "ding-dong" before an announcement: a round, steady mallet tone with a short bright strike.
+            const double strike = (0.5 + 1.2 * tone) * std::exp(-age * 7.0);
+            const double s = std::sin(twoPi * ph[0] + strike * std::sin(twoPi * ph[1]))
+                           + 0.16 * std::sin(twoPi * ph[2]) * std::exp(-age * 1.8);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 4.0);
+            ph[2] = wrap(ph[2] + inc * 2.0);
+            return (float) (s * 0.6);
         }
         case Instrument::bloom:
         {

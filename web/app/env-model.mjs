@@ -36,6 +36,7 @@ const ENVS = {
   braam: (d) => [0.12, 1, 0.8, 1 + 2 * d], 'soft brass': (d) => [0.18, 0.3, 0.85, 0.4 + 0.8 * d], 'laser brass': (d) => [0.02, 0.25, 0.8, 0.2 + 0.4 * d],
   theremin: (d) => [0.25, 0.2, 0.95, 0.5 + 0.8 * d], 'ghost choir': (d) => [1.5, 0.4, 0.9, 3 + 3 * d], 'haunted music box': (d) => [0.002, 1.5 + 2 * d, 0, 1.2],
   whispers: (d) => [0.4, 0.2, 0.9, 0.8 + 1.2 * d], 'glass harmonica': (d) => [0.7, 0.5, 0.8, 2 + 2 * d],
+  'pa chime': (d) => [0.003, 2.2 + 2.5 * d, 0, 1.6],
 };
 
 // Drums, the piano and plugins have no envelope to edit.

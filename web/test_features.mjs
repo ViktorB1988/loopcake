@@ -22,6 +22,18 @@ import { loadSettings } from './app/settings.mjs';
   assert.strictEqual(M.edgeSnap(s, [[1, 0]], 20.1, 2, 0.2), null);
 }
 
+// Notes view of a track: which clip is shown, and what a click into the empty grid makes
+{
+  const clips = [M.newClip(8, 4), M.newClip(0, 4), M.newClip(16, 4)];
+  assert.deepStrictEqual([1, 5, 9, 30].map((at) => M.defaultClip(clips, at)), [1, 0, 0, 2]);   // under the line, the next, the last
+  assert.strictEqual(M.defaultClip([], 0), -1);
+  const song = M.newSong(), r = M.startClipWithNote(song, 0, 9.5, 1.3, 0.25, 64), c = r.song.tracks[0].clips[r.clip];
+  assert.deepStrictEqual([c.start, c.length, c.notes.length], [8, 4, 1]);
+  assert.deepStrictEqual([c.notes[0].start, c.notes[0].length, c.notes[0].pitch], [1.25, 0.25, 64]);
+  assert.strictEqual(song.tracks[0].clips.length, 0);
+  assert.ok(M.startClipWithNote(song, 0, 0, 4, 0.25, 60) === null && M.startClipWithNote(song, 9, 0, 0, 0.25, 60) === null);
+}
+
 // envelope: every built-in tone instrument has its own default, the slider scale is reversible, mid sits in the middle
 for (let i = 0; i < M.INSTRUMENTS.length; ++i) if (E.hasEnvelope(i)) assert.ok(E.defaultEnv(i, 0.5).attack > 0, M.INSTRUMENTS[i]);
 assert.ok(!E.hasEnvelope(M.INSTRUMENTS.indexOf('drums')) && E.hasEnvelope(0));

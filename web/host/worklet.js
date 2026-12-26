@@ -55,7 +55,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
       case 'snapshot': {
         const p = e.malloc(m.data.byteLength);
         new Float64Array(e.memory.buffer, p, m.data.length).set(m.data);
-        const tracks = e.host_load_snapshot(p, m.data.length);
+        const tracks = e.host_load_snapshot(p, m.data.length, m.keep ? 1 : 0);
         e.free(p);
         this.port.postMessage({ type: 'snapshotLoaded', id: m.id, tracks });
         break;

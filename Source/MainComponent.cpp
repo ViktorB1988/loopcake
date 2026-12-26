@@ -194,8 +194,14 @@ MainComponent::MainComponent()
         lastSelectMs = now;
         if (stepsOpen && clip >= 0 && (stepSeq.getTrack() != t || stepSeq.getClip() != clip))
             lastStepSig = -1;   // (also back from a clip "Follow clip" went to)
-        tabs.notesEnabled = clip >= 0 || pianoRollOpen || defaultClipFor(t) >= 0;
+        tabs.notesEnabled = clip >= 0 || pianoRollOpen || (t >= 0 && t < (int) song.tracks.size());
         tabs.repaint();
+        if (clip >= 0 && soundOpen && t >= 0 && t < (int) song.tracks.size() && clip < (int) song.tracks[(size_t) t].clips.size())
+        {
+            followSound(t, song.tracks[(size_t) t].clips[(size_t) clip].lane);
+            soundJustOpened = true;   // this click must not close the floating view
+            juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->soundJustOpened = false; });
+        }
         if (clip >= 0 || timeline.deselectingClip)
         {
             // Clicking a clip selects the clip only: the highlighted track (the one recording and live notes go to) stays as it is,
@@ -209,6 +215,8 @@ MainComponent::MainComponent()
                 syncEngines();
             }
             setArmedTrack(t);
+            if (soundOpen)
+                followSound(-1, -1);
         }
         if (pianoRollOpen && clip >= 0)
         {
@@ -293,7 +301,8 @@ MainComponent::MainComponent()
     {
         if (t < 0 || t >= (int) song.tracks.size())
             return;
-        const bool sameTrack = trackActive && armedTrack == t;
+        const bool sameTrack = trackActive && shownSoundTrack() == t && shownSoundLane() < 0;
+        soundTrack = soundLane = -1;
         trackActive = true;
         setArmedTrack(t);
         syncEngines();
@@ -336,6 +345,7 @@ MainComponent::MainComponent()
             closePianoRoll();   // the open clip may be on that lane
         if (!SongEdit::deleteLane(song, t, lane))
             return;
+        unfollowSound();   // lane numbers shift
         if (t < maxTracks) soloedLanes[t] = 0;   // lane numbers shift
         timeline.selectedClip = -1;
         timeline.extraSel.clear();
@@ -524,7 +534,7 @@ MainComponent::MainComponent()
     vkBar.onNoteOff = [this](int n) { handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, n)); };
     addAndMakeVisible(timeline);
 
-    pianoRoll.onChanged = [this] { publishSong(); };
+    pianoRoll.onChanged = [this] { publishSong(); timeline.repaint(); };
     pianoRoll.onAudition = [this](int pitch, bool on)
     {
         if (sequencer.isRecording())
@@ -580,6 +590,7 @@ MainComponent::MainComponent()
         return idx;
     };
     addChildComponent(stepSeq);
+    pianoRoll.onCreateClip = stepSeq.onCreateClip;   // a click into the empty note grid
 
     // The popup under a track or lane and the chain of the Sound view work alike.
     for (auto* panel : { &fxPanel, &soundChain })
@@ -678,22 +689,61 @@ MainComponent::MainComponent()
     addChildComponent(mixer);
     soundPanel.track = [this]() -> Track*
     {
-        return trackActive && ! tracksLocked() && armedTrack >= 0 && armedTrack < (int) song.tracks.size() ? &song.tracks[(size_t) armedTrack] : nullptr;
+        const int shownT = shownSoundTrack();
+        if ((! trackActive && soundTrack < 0) || tracksLocked() || shownT < 0 || shownT >= (int) song.tracks.size())
+            return nullptr;
+        auto& tr = song.tracks[(size_t) shownT];
+        const int lane = shownSoundLane();
+        soundPanel.lane = lane;
+        if (lane < 0)
+            return &tr;
+        laneSound = tr;
+        const auto& ls = laneSettingsOf(tr, lane);
+        if (ls.ownSound)
+        {
+            laneSound.cutoff = ls.cutoff;
+            laneSound.resonance = ls.resonance;
+            laneSound.env = ls.env;
+        }
+        laneSound.volume = ls.volume;
+        if (ls.ownFx)
+            laneSound.effects = ls.effects;
+        return &laneSound;
     };
     soundPanel.onEdit = [this](const juce::String& key)
     {
-        recordEdit(key + " " + juce::String(armedTrack));
+        if (shownSoundLane() >= 0)
+        {
+            laneSoundEdited(key);
+            return;
+        }
+        recordEdit(key + " " + juce::String(shownSoundTrack()));
         syncEngines();
         timeline.repaint();
     };
     soundPanel.onPin = [this] { pinSound(! soundPinned); };
     soundPanel.onClose = [this] { toggleSound(); };
-    soundPanel.onOpenPlugin = [this] { openInstrumentPluginWindow(armedTrack); };
+    soundPanel.onOpenPlugin = [this] { openInstrumentPluginWindow(shownSoundTrack()); };
     soundPanel.onRevert = [this]
     {
         auto* t = soundPanel.track();
         if (t == nullptr)
             return;
+        if (const int lane = shownSoundLane(); lane >= 0)   // "Follow track": the lane gives up its own sound and effects
+        {
+            const auto& cur = laneSettingsOf(song.tracks[(size_t) shownSoundTrack()], lane);
+            if (! cur.ownSound && ! cur.ownFx && cur.volume == 1.0f)
+                return;   // it follows the track already
+            auto& ls = laneSettingsFor(song.tracks[(size_t) shownSoundTrack()], lane);
+            ls.ownSound = ls.ownFx = false;
+            ls.effects.clear();
+            ls.volume = 1.0f;
+            publishSong();
+            syncEffects();
+            soundPanel.refresh();
+            timeline.repaint();
+            return;
+        }
         startingTone(t->instrument, t->cutoff, t->resonance);
         t->env = Env();
         t->patch = {};
@@ -703,7 +753,7 @@ MainComponent::MainComponent()
         soundPanel.refresh();
         timeline.repaint();
     };
-    soundPanel.trackIndex = [this] { return soundPanel.track() != nullptr ? armedTrack : -1; };
+    soundPanel.trackIndex = [this] { return soundPanel.track() != nullptr ? shownSoundTrack() : -1; };
     soundChain.framed = false;
     soundPanel.setChain(soundChain);
     addChildComponent(soundPanel);
@@ -1189,6 +1239,10 @@ void MainComponent::timerCallback()
         updateNotices();
         saveSettingsIfChanged();
     }
+    // The empty grid's track got a clip another way (recording, the steps, a paste): Notes shows it.
+    if (pianoRollOpen && pianoRoll.getClip() < 0 && ! pianoRoll.isMouseButtonDown (true))
+        if (const int i = defaultClipFor(pianoRoll.getTrack()); i >= 0)
+            pianoRoll.setClip(pianoRoll.getTrack(), i);
     if (pianoRollOpen && pianoRoll.inGroup() && editSerial != rollSerialSeen)
     {
         rollSerialSeen = editSerial;
@@ -1400,7 +1454,8 @@ void MainComponent::placeSoundPopup()
     int y = getHeight() - statusH - BottomTabs::height - h - 4;
     if (armedTrack >= 0 && armedTrack < (int) song.tracks.size())
     {
-        const int below = timeline.getY() + timeline.instrumentAnchor(armedTrack).y + 6;
+        const int below = timeline.getY() + (shownSoundLane() >= 0 ? timeline.laneFxAnchor(shownSoundTrack(), shownSoundLane()).y + 4
+                                                                    : timeline.instrumentAnchor(shownSoundTrack()).y + 6);
         y = below + h <= y + h ? below : juce::jmax(8, below - h - 56);
     }
     soundPanel.setBounds(8, y, w, h);
@@ -1460,7 +1515,7 @@ void MainComponent::resized()
         bottomH = juce::jlimit(minH, juce::jmax(minH, r.getHeight() * 7 / 10), bottomH);   // (strip + panel)
         tabs.active = stepsOpen ? 2 : pianoRollOpen ? 0 : -1;
         tabs.mixerOpen = mixerOpen;
-        tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen || defaultClipFor(armedTrack) >= 0;
+        tabs.notesEnabled = ! song.tracks.empty();   // a track without notes shows the empty grid
         tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
         dock.setVisible(instrumentDock && ! instrumentDockClosed && dock.isVisible());

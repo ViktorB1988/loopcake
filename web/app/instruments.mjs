@@ -89,6 +89,7 @@ Plucked and mallets|Pluck|Plucked string (Karplus-Strong)|pluck guitar string ac
 Plucked and mallets|Harp|Bright, long ringing string|harp string pluck ring
 Plucked and mallets|Bell|FM bell, rings and fades|bell chime glockenspiel fm
 Plucked and mallets|Vibraphone|Soft mallet tone with tremolo|vibraphone vibes mallet tremolo jazz
+Plucked and mallets|PA chime|The 'ding-dong' before an announcement|pa chime announcement mall airport station ding dong gong
 Plucked and mallets|Marimba|Short, woody mallet|marimba xylophone mallet wood
 Plucked and mallets|Kalimba|Plinky thumb piano|kalimba thumb piano mbira pluck`;
 

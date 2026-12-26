@@ -46,6 +46,54 @@ namespace
 }
 #endif
 
+namespace
+{
+   #if JUCE_WINDOWS
+    void cloak(juce::Component& c, bool hidden)
+    {
+        if (auto* peer = c.getPeer())
+        {
+            const BOOL on = hidden ? TRUE : FALSE;
+            DwmSetWindowAttribute((HWND) peer->getNativeHandle(), 13 /* DWMWA_CLOAK */, &on, sizeof(on));
+        }
+    }
+
+    // Cloaked (there, but not on the screen) from the start; shown once it is visible and has painted.
+    struct PaintedReveal : juce::ComponentListener
+    {
+        void componentParentHierarchyChanged(juce::Component& c) override { hold(c); }   // a new native window
+        void componentVisibilityChanged(juce::Component& c) override      { hold(c); }
+
+        static void hold(juce::Component& c)
+        {
+            cloak(c, true);
+            if (! c.isVisible())
+                return;
+            juce::Component::SafePointer<juce::Component> safe(&c);
+            juce::Timer::callAfterDelay(60, [safe]
+            {
+                if (safe == nullptr)
+                    return;
+                if (auto* peer = safe->getPeer())
+                    peer->performAnyPendingRepaintsNow();
+                cloak(*safe, false);
+            });
+        }
+    };
+   #endif
+}
+
+void revealWhenPainted(juce::Component& window)
+{
+   #if JUCE_WINDOWS
+    static PaintedReveal reveal;
+    window.addComponentListener(&reveal);
+    PaintedReveal::hold(window);
+   #else
+    juce::ignoreUnused(window);
+   #endif
+}
+
 class CustomDAWApplication : public juce::JUCEApplication
 {
 public:

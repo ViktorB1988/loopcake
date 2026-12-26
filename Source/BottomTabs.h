@@ -11,7 +11,7 @@ public:
     static constexpr int height = 42, handleH = 6;
 
     int active = 0;                 // 0 = Notes, 2 = Steps (1 was the mixer, which is now a panel of its own)
-    bool notesEnabled = true;       // Notes needs a selected clip
+    bool notesEnabled = true;       // Notes needs a track
     juce::String editing;           // piano roll open: what is being edited (shown as a pink bar), empty = none
 
     std::function<void(int tab)> onSelect;

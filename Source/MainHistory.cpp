@@ -107,6 +107,12 @@ void MainComponent::restoreSnapshot(Song s)
     if (s.pasteSerial != song.pasteSerial)
         releaseTrackPlugins(s.pasteSerial > song.pasteSerial ? s.pasteTrack : song.pasteTrack);
 
+    // A followed clip or lane in the Sound view is known by number: it stays only while that still means the same.
+    if (const int shown = shownSoundTrack(); soundTrack >= 0 || soundLane >= 0)
+        if (s.tracks.size() != song.tracks.size() || shown >= (int) s.tracks.size() || s.tracks[(size_t) shown].name != song.tracks[(size_t) shown].name
+            || s.tracks[(size_t) shown].instrument != song.tracks[(size_t) shown].instrument
+            || laneCountOf(s.tracks[(size_t) shown]) != laneCountOf(song.tracks[(size_t) shown]))
+            unfollowSound();
     song = std::move(s);
 
     // Keep the selection and the open piano roll if their clip still exists after the undo.
@@ -122,7 +128,8 @@ void MainComponent::restoreSnapshot(Song s)
     }
     if (pianoRollOpen)
     {
-        if (clipExists(pianoRoll.getTrack(), pianoRoll.getClip()))
+        if (clipExists(pianoRoll.getTrack(), pianoRoll.getClip())
+            || (pianoRoll.getClip() < 0 && pianoRoll.getTrack() < (int) song.tracks.size()))   // (the empty grid stays)
             pianoRoll.reload();
         else
             closePianoRoll();

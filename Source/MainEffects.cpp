@@ -110,6 +110,8 @@ void MainComponent::laneSetting(int t, int lane, int what)
     }
     else if (what == 3)
         showEffectsPopup(t, lane);
+    else if (what == 6)
+        openLaneSound(t, lane);
     else if (what == 5)
     {
         auto panel = std::make_unique<ArpPanel>(cur.ownArp ? cur.arp : tr.arp);
@@ -159,6 +161,7 @@ std::vector<EffectSlot>& MainComponent::fxList(int t, int lane)
         for (const auto& e : tr.effects)
             if (e.type != EffectType::vst)
                 ls.effects.push_back(e);
+        sequencer.setSong(playbackSong(), true);   // the lane now needs effects of its own in playback
     }
     return ls.effects;
 }
@@ -225,6 +228,7 @@ void MainComponent::toggleMixer()
         {
             soundOpen = false;
             soundPanel.setVisible(false);
+            unfollowSound();
         }
         // The mixer and the notes / steps panel are never open together.
         stopStepRecording();
@@ -238,9 +242,88 @@ void MainComponent::toggleMixer()
     resized();
 }
 
+// The lane the Sound view shows: only while its track is still the highlighted one and the lane is still there.
+int MainComponent::shownSoundLane() const
+{
+    const int t = shownSoundTrack();
+    return soundLane >= 1 && soundLaneTrack == t && t >= 0 && t < (int) song.tracks.size() && soundLane < laneCountOf(song.tracks[(size_t) t])
+               ? soundLane : -1;
+}
+
+int MainComponent::shownSoundTrack() const
+{
+    return soundTrack >= 0 && soundTrack < (int) song.tracks.size() ? soundTrack : armedTrack;
+}
+
+// An open Sound view shows the sound of the clicked clip (its track, or its take lane); the highlighted track stays.
+void MainComponent::followSound(int t, int lane)
+{
+    soundTrack = t;
+    soundLane = lane >= 1 ? lane : -1;
+    soundLaneTrack = t;
+    if (! soundOpen)
+        return;
+    soundPanel.lane = shownSoundLane();
+    soundPanel.refresh();
+    resized();   // (the popup sits under its track or lane)
+}
+
+void MainComponent::openLaneSound(int t, int lane)
+{
+    const bool same = trackActive && shownSoundTrack() == t && shownSoundLane() == lane;
+    soundTrack = -1;
+    trackActive = true;
+    setArmedTrack(t);
+    syncEngines();
+    soundLane = lane;
+    soundLaneTrack = t;
+    if (soundOpen && ! soundPinned && same)
+        toggleSound();
+    else if (! soundOpen)
+        toggleSound();
+    else
+        resized();
+    soundPanel.lane = shownSoundLane();
+    soundPanel.refresh();
+    soundJustOpened = true;
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->soundJustOpened = false; });
+}
+
+// The Sound view changed the lane's stand-in: only what differs from what the lane plays now becomes its own.
+void MainComponent::laneSoundEdited(const juce::String& key)
+{
+    const int lane = shownSoundLane();
+    if (lane < 0)
+        return;
+    const int t = shownSoundTrack();
+    auto& tr = song.tracks[(size_t) t];
+    const auto& now = laneSettingsOf(tr, lane);
+    const float cutoff = now.ownSound ? now.cutoff : tr.cutoff, resonance = now.ownSound ? now.resonance : tr.resonance;
+    const Env env = now.ownSound ? now.env : tr.env, edited = laneSound.env;
+    const bool sound = laneSound.cutoff != cutoff || laneSound.resonance != resonance || edited.custom != env.custom
+                       || edited.attack != env.attack || edited.decay != env.decay || edited.sustain != env.sustain || edited.release != env.release;
+    const bool volume = laneSound.volume != now.volume;
+    if (! sound && ! volume)
+        return;
+    auto& ls = laneSettingsFor(tr, lane);
+    if (sound)
+    {
+        ls.ownSound = true;
+        ls.cutoff = laneSound.cutoff;
+        ls.resonance = laneSound.resonance;
+        ls.env = edited;
+    }
+    ls.volume = laneSound.volume;
+    publishSong("lanesound" + juce::String(t * 100 + lane) + key, true);
+    syncEngines();
+    timeline.repaint();
+}
+
 void MainComponent::toggleSound()
 {
     soundOpen = ! soundOpen;
+    if (! soundOpen)
+        soundTrack = soundLane = -1;
     if (soundOpen)   // (closing keeps where it was: docked or under the track header)
     {
         picker.close();

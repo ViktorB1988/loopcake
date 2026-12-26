@@ -57,7 +57,7 @@ else {
     check(body.some((b) => b !== 0), it.label + ' can be heard');
     sounds.add(Buffer.from(body).toString('base64'));
   }
-  check(sounds.size === 20, 'twenty different sounds');
+  check(sounds.size === 21, 'twenty-one different sounds');
 }
 const bass = M.setTrackInstrument(song, 0, at('bass')).song;
 check(bass.tracks[0].instrument === at('bass') && bass.tracks[0].cutoff === Math.fround(0.45), 'instrument and its starting sound');

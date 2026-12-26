@@ -215,7 +215,7 @@ public:
     double heldHeadBeat() const { return draggingHead ? headBeatHeld : -1.0; }
     double headBeatHeld = 0.0;
     int countdown = 0;         // 3, 2, 1 during a count-in, otherwise 0 (drawn large over the lanes)
-    juce::Point<int> laneFxAnchor(int t, int lane) const { const auto r = laneBtnRect(t, lane, 3); return { r.getX(), r.getBottom() + 2 }; }   // just under a lane's FX button
+    juce::Point<int> laneFxAnchor(int t, int lane) const { const auto r = laneBtnRect(t, lane, 2); return { r.getX(), r.getBottom() + 2 }; }   // just under a lane's FX button
     juce::Point<int> effectAnchor(int t) const { return { headerW - 44, laneTop(t) + headerRow(t, 36, 44) }; }
     juce::Point<int> instrumentAnchor(int t) const { return { 8, laneTop(t) + (laneHeight(t) >= 56 ? headerRow(t, 36, 44) : 24) }; }   // just under the instrument name
     void startRename(int t) { beginRename(t); }   // F2 / menu
@@ -364,14 +364,13 @@ private:
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + headerRow(t, 4, 7), 16, 16 }; }
 
     juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + headerRow(t, 4, 7), headerW - 96, 18 }; }
-    // Take lanes below the first have their own small button row in the header: Tone, ENV, Pan, FX (lit when the lane has its own).
+    // Take lanes below the first have their own small button row in the header: Pan, ARP, Sound (lit when the lane has its own).
     juce::Rectangle<int> laneSoloRect(int t, int lane) const { return { buttonsRight() - 50, clipTop(t, lane) + headerRow(t, 3, 7), 18, 16 }; }
     juce::Rectangle<int> laneMuteRect(int t, int lane) const { return { buttonsRight() - 30, clipTop(t, lane) + headerRow(t, 3, 7), 22, 16 }; }
-    juce::Rectangle<int> laneBtnRect(int t, int lane, int k) const
+    juce::Rectangle<int> laneBtnRect(int t, int lane, int k) const   // 0 Pan, 1 ARP, 2 Sound: under the track's ARP and Sound
     {
-        const int step = headerW - 27;   // five buttons from the lane's name to the right edge of M
-        const int x0 = 22 + k * step / 5, x1 = 22 + (k + 1) * step / 5 - 3;
-        return { x0, clipTop(t, lane) + headerRow(t, 22, 32), x1 - x0, 14 };
+        static constexpr int fromRight[3] = { 129, 90, 50 }, width[3] = { 35, 35, 42 };
+        return { buttonsRight() - fromRight[k], clipTop(t, lane) + headerRow(t, 22, 32), width[k], 14 };
     }
     juce::Rectangle<int> arpRect(int t) const        { return { buttonsRight() - 90, laneTop(t) + headerRow(t, 21, 29), 24, 14 }; }   // arpeggiator on / off
     juce::Rectangle<int> arpMoreRect(int t) const    { return { buttonsRight() - 65, laneTop(t) + headerRow(t, 21, 29), 11, 14 }; }    // little arrow: opens the arpeggiator popup

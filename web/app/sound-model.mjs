@@ -74,3 +74,36 @@ export function setOwn(song, at, part, on) {
 
 // The effect list that is edited: the track's, or the target's own.
 export const effectList = (block, tr) => (block ? block.effects : tr.effects);
+
+// ---- a take lane in the Sound view: it edits a stand-in of the track that carries the values the lane plays
+export function laneStandIn(tr, lane) {
+  const ls = tr.laneSet[lane], out = { ...tr, patch: { ...tr.patch } };
+  if (ls?.ownSound) Object.assign(out, { cutoff: ls.cutoff, resonance: ls.resonance, env: ls.env });
+  out.env = { ...out.env };
+  out.volume = ls?.volume ?? 1;
+  out.effects = structuredClone(ls?.ownFx ? ls.effects : tr.effects.filter((e) => e.type !== M.EFFECT_VST));
+  return out;
+}
+
+// Runs fn(stand-in); only what it changed becomes the lane's own (envelope and tone together, the effects, the volume).
+// Returns the new song, or null when nothing changed.
+export function editLane(song, t, lane, fn) {
+  const now = laneStandIn(song.tracks[t], lane), next = laneStandIn(song.tracks[t], lane);
+  fn(next);
+  const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  const sound = next.cutoff !== now.cutoff || next.resonance !== now.resonance || differs(next.env, now.env);
+  const fx = differs(next.effects, now.effects), volume = next.volume !== now.volume;
+  if (!sound && !fx && !volume) return null;
+  return changeBlock(song, { t, lane }, (b) => {
+    if (sound) Object.assign(b, { ownSound: true, cutoff: next.cutoff, resonance: next.resonance, env: structuredClone(next.env) });
+    if (fx) Object.assign(b, { ownFx: true, effects: next.effects });
+    b.volume = next.volume;
+  });
+}
+
+// "Follow track": the lane gives up its own sound, effects and volume. Null when it has none.
+export function followTrack(song, t, lane) {
+  const ls = song.tracks[t].laneSet[lane];
+  if (!ls || (!ls.ownSound && !ls.ownFx && ls.volume === 1)) return null;
+  return changeBlock(song, { t, lane }, (b) => { Object.assign(b, { ownSound: false, ownFx: false, effects: [], volume: 1 }); });
+}

@@ -91,8 +91,19 @@ private:
         static const std::vector<EffectSlot> none;
         if (track < 0 || track >= (int) song.tracks.size())
             return none;
-        return lane >= 0 ? laneSettingsOf(song.tracks[(size_t) track], lane).effects : song.tracks[(size_t) track].effects;
+        const auto& tr = song.tracks[(size_t) track];
+        if (lane < 0)
+            return tr.effects;
+        const auto& own = laneSettingsOf(tr, lane);
+        if (own.ownFx)
+            return own.effects;
+        inherited.clear();   // the track's built-in effects: what the lane gets a copy of when one of them is changed
+        for (const auto& e : tr.effects)
+            if (e.type != EffectType::vst)
+                inherited.push_back(e);
+        return inherited;
     }
+    mutable std::vector<EffectSlot> inherited;
     int effectCount() const { return (int) list().size(); }
     Hit hitTest(juce::Point<int> p) const;
     void setParamFromX(int slot, int param, int x);

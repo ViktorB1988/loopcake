@@ -43,12 +43,13 @@ extern "C"
     }
 
     // --- song
-    int host_load_snapshot(const double* data, int count)   // number of tracks, or -1 if the data is invalid
+    // keep_voices: only the sound changed, so what is sounding plays on. Returns the number of tracks, or -1 if the data is invalid.
+    int host_load_snapshot(const double* data, int count, int keep_voices)
     {
         auto song = std::make_shared<Song>();
         if (!engine::snapshot::read(data, (size_t) count, *song)) return -1;
         core->applySettings(*song);
-        core->setSong(song);
+        core->setSong(song, keep_voices != 0);
         return (int) song->tracks.size();
     }
 

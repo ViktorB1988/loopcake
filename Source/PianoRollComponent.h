@@ -38,6 +38,7 @@ public:
     void applyColours();   // (re)sets the widget colours from the current Palette theme
 
     std::function<void()> onChanged;                    // song edited: publish it
+    std::function<int(int track)> onCreateClip;         // a click into the empty grid: a new clip for the track (-1: not now)
     std::function<void(double beat, int what)> onLoopMark;   // beat-number menu (song position): 0 = loop starts here, 1 = ends here, 2 = clear
     double loopFrom = -1.0, loopTo = -1.0;                   // the loop range set that way (song position, -1: not set)
     std::function<void(int track, int clip, std::vector<int> notes)> onLoopNotes;   // "Loop selected note"
@@ -102,6 +103,12 @@ private:
     double heardBeat() const;
     Clip* clip();
     const Clip* clip() const;
+    // Without a clip the grid is shown all the same: `blank` stands for the clip a click would start, while painting
+    // and while working out where a click went (and only then).
+    bool prepareBlank();
+    Clip blank;
+    bool showBlank = false;
+    juce::uint32 startedClipMs = 0;   // the second click of a double-click must not delete the note just made
     double ppb() const;
     bool isDrumTrack() const { return trackIndex >= 0 && trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums; }
     int keyW() const { return isDrumTrack() ? 112 : 44; }   // label gutter; drum names (with a colour swatch) need more room

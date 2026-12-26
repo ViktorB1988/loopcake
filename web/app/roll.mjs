@@ -23,11 +23,18 @@ export class Roll {
     this.attach();
   }
   get isOpen() { return !!this.ref; }
+  // A track without any clip (ref.i = -1) shows the empty grid.
+  get blank() { return !!this.ref && this.ref.i < 0; }
   song() { return this.preview ?? this.app.history.current; }
   // The clip being edited. With several highlighted clips (`group`: their [track, clip] pairs) it is the temporary clip that holds all their
   // notes; it is kept per song, so that note numbers stay the same across the roll's own edits.
   clip(song = this.song()) {
     if (!this.ref) return null;
+    if (this.blank) {   // stands for the clip a click would start
+      if (!song.tracks[this.ref.t]) return undefined;
+      const bar = M.barBeats(song);
+      return { start: Math.floor(this.app.position() / bar) * bar, length: bar, loop: 0, notes: [] };
+    }
     if (!this.group) return song.tracks[this.ref.t]?.clips[this.ref.i];
     let merged = this.merged.get(song);
     if (!merged && validRefs(song, this.group).length === this.group.length) this.merged.set(song, merged = buildGroup(song, this.group));
@@ -44,6 +51,8 @@ export class Roll {
   close() { this.ref = null; this.drag = null; this.preview = null; this.tools.reset(); this.app.rollChanged?.(); }
   // call after the song changed (undo, edits elsewhere): closes when the clip is gone
   sync(fit = false) {
+    const clips = this.blank && this.app.history.current.tracks[this.ref.t]?.clips;
+    if (clips?.length) { this.ref.i = M.defaultClip(clips, this.app.position()); this.app.rollChanged?.(); }   // it has one now
     if (this.group) {
       if (validRefs(this.app.history.current, this.group).length < this.group.length) { this.group = null; this.sel = []; this.app.rollChanged?.(); }
       else if (!fit && this.app.history.current !== this.expected) this.sel = [];   // changed elsewhere (undo ...): the numbers may differ
@@ -130,6 +139,14 @@ export class Roll {
     }
     if (this.tools.hint) { ctx.fillStyle = C.text; ctx.textAlign = 'center'; ctx.fillText(this.tools.hint, (v.width + KEY_W) / 2, RULER_H + 12); ctx.textAlign = 'left'; }
     ctx.restore();
+    if (this.blank) {
+      const text = 'No clip here yet: click to add a note, or press R to record';
+      ctx.font = '13px system-ui, sans-serif';
+      const room = v.width - KEY_W - 20, w = Math.min(room, ctx.measureText(text).width + 24), x = KEY_W + (v.width - KEY_W - w) / 2, y = (RULER_H + gb) / 2 - 15;
+      ROUND(ctx, x, y, w, 30, 6); ctx.fillStyle = alpha(C.rollBg, 0.92); ctx.fill();
+      ctx.fillStyle = C.dim; ctx.textAlign = 'center'; ctx.fillText(text, x + w / 2, y + 16, w - 16); ctx.textAlign = 'left';
+      ctx.font = '11px system-ui, sans-serif';
+    }
     this.drawKeys(ctx);
     this.drawRuler(ctx, c, bb);
     this.drawVelocity(ctx, c, col);
@@ -250,6 +267,8 @@ export class Roll {
       return;
     }
     if (y < RULER_H && x >= KEY_W) { this.drag = { kind: 'seek' }; return this.app.seek(c.start + v.snap(v.xToBeat(x), e.altKey)); }
+    if (x < KEY_W && y >= RULER_H && y < v.gridBottom()) return this.app.audition(this.ref.t, v.yToPitch(y));   // the keys play the track
+    if (this.blank) return this.addNote(x, y, true);
     const vk = v.hitVel(c.notes, x, y);
     if (vk >= 0 || (y > v.height - VEL_H - SB && y < v.height - SB && x >= KEY_W)) {
       if (vk < 0) return;
@@ -276,7 +295,7 @@ export class Roll {
   // Right click or long press at a point of the canvas (page position for the popup).
   menu(x, y, px, py) {
     const c = this.clip(this.app.history.current), v = this.view;
-    if (!c || this.tools.cancelPick()) return;
+    if (!c || this.blank || this.tools.cancelPick()) return;
     if (y < RULER_H) { if (x >= KEY_W && !this.group) this.tools.rulerMenu(px, py, v.xToBeat(x)); return; }
     const k = v.hitNote(c.notes, x, y);
     if (k >= 0 && !this.sel.includes(k)) { this.sel = [k]; this.redraw(); }
@@ -366,6 +385,7 @@ export class Roll {
   addNote(x, y, commit) {
     const v = this.view, c = this.clip(this.app.history.current);
     if (!c || x < KEY_W || y < RULER_H || y > v.gridBottom()) return -1;
+    if (this.blank) return commit ? this.startClip(x, y) : -1;
     const extent = c.loop > 0 ? c.loop : c.length, start = Math.max(0, Math.floor((v.xToBeat(x) + c.start) / v.snapStep + 1e-9) * v.snapStep - c.start);
     if (start >= extent || (this.group && inGap(c, start))) return -1;
     const len = Math.min(this.lastLen || v.snapStep, extent - start), pitch = Math.max(0, Math.min(127, v.yToPitch(y)));
@@ -374,6 +394,21 @@ export class Roll {
     const k = this.clip(s).notes.length - 1;
     if (commit) { this.commit(s, 'Add note'); this.sel = [k]; this.redraw(); } else this.preview = s;
     return k;
+  }
+
+  // The first note on a track without a clip: makes the clip too (one undo step). The view stays where the click was.
+  startClip(x, y) {
+    const v = this.view, t = this.ref.t, pitch = v.yToPitch(y);
+    if (this.app.locked()) return -1;
+    const r = M.startClipWithNote(this.app.history.current, t, this.app.position(), v.xToBeat(x), v.snapStep, pitch);
+    if (!r) return -1;
+    this.ref.i = r.clip;
+    this.commit(r.song, 'Add note');
+    this.sel = [0];
+    this.app.clipStarted(t, r.clip);
+    this.app.audition(t, pitch);
+    this.redraw();
+    return 0;
   }
 
   wheel(e) {
@@ -390,6 +425,7 @@ export class Roll {
     if (!this.ref) return false;
     const song = this.app.history.current, c = this.clip(song), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, v = this.view;
     if (!c) return false;
+    if (this.blank) { if (k === 'escape') this.close(); return k === 'escape'; }   // (nothing to work on: the keys go to the clips)
     const sel = this.sel.filter((q) => q < c.notes.length), all = ctrl && k === 'a';
     const apply = (label, fn) => { const s = this.withClip(song, fn); if (!s) return false; if (JSON.stringify(this.clip(s).notes) === JSON.stringify(c.notes)) return true; this.commit(s, label); return true; };
     if (k === 'escape') { if (!this.tools.cancelPick()) this.close(); return true; }

@@ -64,7 +64,7 @@ export class CloudPanel {
       if (pass.value !== again.value) throw new Error('The two passwords differ.');
       await this.api.accept(token, pass.value);
       if (!still()) return;
-      this.close(); this.host.status(`Signed in as ${user}. File > Save to cloud stores the open song.`);
+      this.close(); this.host.status(`Signed in as ${user}. File > Save as > In cloud stores the open song.`);
     }), el('small', { textContent: 'At least 10 characters. Your projects are stored on this server, visible only to you.' }));
     pass.focus();
   }
@@ -116,7 +116,7 @@ export class CloudPanel {
       return el('div', { className: 'row' }, el('span', { textContent: p.name }), el('small', { textContent: when(p.modified) }),
         this.button('Open', (still) => this.load(p, null, still)), this.button('Versions', (still) => this.versions(p, still)), remove);
     });
-    this.show('Open from cloud', ...(rows.length ? rows : [el('p', { textContent: 'Nothing stored yet. File > Save to cloud stores the open song.' })]));
+    this.show('Open from cloud', ...(rows.length ? rows : [el('p', { textContent: 'Nothing stored yet. File > Save as > In cloud stores the open song.' })]));
   }
   async versions(p, still) {
     const list = await this.api.versions(p.id);

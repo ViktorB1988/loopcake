@@ -59,10 +59,11 @@ export class EngineClient {
   #send(m, transfer) { this.node.port.postMessage(m, transfer ?? []); }
 
   // Hands a song snapshot (web/snapshot.mjs writeSnapshot) to the engine; resolves with the track count (-1 if it was rejected).
-  loadSong(snapshot) {
+  // keepVoices: only the sound changed, so what is sounding plays on.
+  loadSong(snapshot, keepVoices = false) {
     const id = this.#nextId++;
     const data = snapshot.slice();   // keep the caller's array usable
-    return new Promise((resolve) => { this.#pending.set(id, resolve); this.#send({ type: 'snapshot', id, data }, [data.buffer]); });
+    return new Promise((resolve) => { this.#pending.set(id, resolve); this.#send({ type: 'snapshot', id, data, keep: keepVoices }, [data.buffer]); });
   }
 
   setPlaying(on) { this.#send({ type: 'set', playing: !!on }); }

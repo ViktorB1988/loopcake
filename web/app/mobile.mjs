@@ -60,11 +60,10 @@ export function initMobile(h) {
     if (tab !== 'pads') { view.releaseAll(); pads = false; }
     if (tab === 'song') { roll.close(); h.closeSteps(); }
     if (tab === 'notes' && !roll.isOpen) {
-      // the selected clip, else the armed track's clip at the position line, else its first one
-      const song = app.history.current, t = current(), clips = song.tracks[t].clips, at = app.position();
+      // the selected clip, else the armed track's clip at (or next to) the position line, else the empty grid
+      const song = app.history.current, t = current();
       const sel = timeline.sel.find(([a, b]) => song.tracks[a]?.clips[b]);
-      let i = clips.findIndex((c) => at >= c.start && at < c.start + c.length); if (i < 0) i = clips.length ? 0 : -1;
-      if (sel) app.openRoll(...sel); else if (i >= 0) app.openRoll(t, i); else h.status('No clip on this track yet: long press an empty spot to make one.');
+      if (sel) app.openRoll(...sel); else app.openRoll(t, M.defaultClip(song.tracks[t].clips, app.position()));
     }
     if (tab === 'steps' && !steps.isOpen) h.toggleSteps();
     if (tab === 'pads') { roll.close(); h.closeSteps(); app.arm(current()); pads = true; }
@@ -91,7 +90,8 @@ export function initMobile(h) {
     const link = (url) => () => window.open(url, '_blank', 'noopener');
     popupMenu(0, 0, [
       ['Songs...', songMenu], ['Open file...', () => $('open').click()], ['Save file', () => $('save').click()],
-      ['Open from cloud...', () => h.cloud.openList()], ['Save to cloud', () => h.cloud.save()], ['Cloud account...', () => h.cloud.account()],
+      ['Save as', { sub: [['On this device...', () => h.saveAs()], ['In cloud', () => h.cloud.save()]] }],
+      ['Open from cloud...', () => h.cloud.openList()], ['Cloud account...', () => h.cloud.account()],
       ['Auto-save cloud projects', h.autoSave.toggle, { checked: h.autoSave.on() }], null,
       ['Export MIDI...', () => h.exportSong('mid')], ['Export WAV...', () => h.exportSong('wav')], ['Demo song', () => $('demo').click()], null,
       ['Undo', () => $('undo').click(), { enabled: app.history.canUndo }], ['Redo', () => $('redo').click(), { enabled: app.history.canRedo }],

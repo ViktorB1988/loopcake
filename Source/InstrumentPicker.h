@@ -51,14 +51,7 @@ public:
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseMove(const juce::MouseEvent&) override;
-    void mouseExit(const juce::MouseEvent&) override
-    {
-        if (docked || hoverGroup >= 0)
-        {
-            hoverGroup = -1;
-            repaint();
-        }
-    }
+    void mouseExit(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
@@ -116,6 +109,7 @@ private:
     std::vector<Item> items;
     std::vector<int> shown;   // indices into items
     int highlight = 0;
+    bool rowLit = false;   // is that entry drawn as marked?
     std::function<void(int)> chooseCallback;
     FilterEditor editor;
     juce::TextButton pinButton, closeButton;

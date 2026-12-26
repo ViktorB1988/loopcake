@@ -27,7 +27,7 @@ export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', '
   'xylophone', 'wood block', 'temple block', 'log drum', 'claves', 'bloom',
   'neon brass', 'sync lead', 'chrome bass', 'hologram', 'megacity drone', 'air raid siren', 'broken radio', 'doom bell', 'iron clang', 'reactor hum',
   'analog brass', 'brass stab', 'braam', 'soft brass', 'laser brass',
-  'theremin', 'ghost choir', 'haunted music box', 'whispers', 'glass harmonica'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
+  'theremin', 'ghost choir', 'haunted music box', 'whispers', 'glass harmonica', 'pa chime'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
 export const INSTRUMENT_VST = 3;
 export const EFFECTS = ['none', 'delay', 'reverb', 'chorus', 'distortion', 'compressor', 'plugin'];   // EffectType order; the file says "plugin" for a VST
 export const EFFECT_VST = 6;
@@ -76,6 +76,29 @@ export function copyClip(c) {
   return copy;
 }
 export const newClip = (start = 0, length = 4) => ({ start, length, loop: 0, lane: 0, name: '', muted: false, arp: false, over: newLane(), notes: [] });
+// The clip of a track that the Notes view shows when only the track is chosen: the one under the position line, else the
+// next one after it, else the last one (-1: the track has none).
+export function defaultClip(clips, at) {
+  let next = -1, last = -1;
+  for (let i = 0; i < clips.length; ++i) {
+    const c = clips[i];
+    if (at >= c.start && at < c.start + c.length) return i;
+    if (c.start >= at && (next < 0 || c.start < clips[next].start)) next = i;
+    if (last < 0 || c.start > clips[last].start) last = i;
+  }
+  return next >= 0 ? next : last;
+}
+// A click into the empty note grid: a one-bar clip in the bar of the position `at`, with a note of length `step` where the
+// click was (`beat` from the clip's start). Returns { song, clip } (its index), or null.
+export function startClipWithNote(song, t, at, beat, step, pitch) {
+  const tr = song.tracks[t], bar = barBeats(song);
+  if (!tr || beat < 0 || beat >= bar) return null;
+  const s = structuredClone(song), clips = s.tracks[t].clips;
+  const c = newClip(freeClipStart(clips, Math.floor(at / bar) * bar, bar, -1, true, 0), bar);
+  c.notes.push(newNote(Math.max(0, Math.floor((c.start + beat) / step + 1e-9) * step - c.start), step, Math.max(0, Math.min(127, pitch)), f(0.8)));
+  clips.push(c);
+  return { song: s, clip: clips.length - 1 };
+}
 export const newTrack = (name = 'Track 1') => ({
   name, instrument: 0, vstId: '', vstName: '', vstState: '', cutoff: f(0.65), resonance: f(0.1), volume: f(0.8), pan: 0, mute: false,
   effects: [], clips: [], volumeAuto: [], laneSet: [], laneAuto: [], arp: newArp(),

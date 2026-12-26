@@ -652,7 +652,7 @@ int main()
                              Instrument::neonBrass, Instrument::syncLead, Instrument::chromeBass, Instrument::hologram, Instrument::megacity,
                              Instrument::airRaid, Instrument::brokenRadio, Instrument::doomBell, Instrument::ironClang, Instrument::reactorHum,
                              Instrument::analogBrass, Instrument::brassStab, Instrument::braam, Instrument::softBrass, Instrument::laserBrass,
-                             Instrument::theremin, Instrument::ghostChoir, Instrument::hauntedBox, Instrument::whispers, Instrument::glassHarmonica })
+                             Instrument::theremin, Instrument::ghostChoir, Instrument::hauntedBox, Instrument::whispers, Instrument::glassHarmonica, Instrument::paChime })
     {
         engine::Core core;
         core.prepare(44100.0);

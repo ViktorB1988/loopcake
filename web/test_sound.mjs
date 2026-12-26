@@ -160,6 +160,29 @@ console.log('sound ok');
   assert.equal(M.revertSound(s, 0).song.tracks[0].patch.extraFor, -1);
 }
 
+// ---- a take lane in the Sound view
+{
+  let s = M.newSong(); s.tracks[0].minLanes = 2; s.tracks[0].effects.push(S.newEffect(2));
+  const shown = S.laneStandIn(s.tracks[0], 1);
+  assert.deepEqual([shown.cutoff, shown.volume, shown.effects.length], [s.tracks[0].cutoff, 1, 1]);   // what it plays: the track's
+  assert.equal(S.editLane(s, 0, 1, () => {}), null);
+  // only what is changed becomes the lane's own
+  const loud = S.editLane(s, 0, 1, (t) => { t.volume = 0.5; }).tracks[0].laneSet[1];
+  assert.deepEqual([loud.volume, loud.ownSound, loud.ownFx], [0.5, false, false]);
+  s = S.editLane(s, 0, 1, (t) => { K.setEnv(t, { attack: 0.5 }); });
+  let l = s.tracks[0].laneSet[1];
+  assert.deepEqual([l.ownSound, l.ownFx, l.env.attack, l.cutoff], [true, false, 0.5, s.tracks[0].cutoff]);
+  assert.equal(s.tracks[0].env.custom, false);
+  s = S.editLane(s, 0, 1, (t) => { t.effects[0].p[2] = 1; });
+  l = s.tracks[0].laneSet[1];
+  assert.deepEqual([l.ownFx, l.effects[0].p[2], s.tracks[0].effects[0].p[2]], [true, 1, S.newEffect(2).p[2]]);
+  // "Follow track" gives up sound, effects and volume, not the pan
+  s = S.changeBlock(s, { t: 0, lane: 1 }, (b) => { b.ownPan = true; b.pan = 0.5; b.volume = 0.5; });
+  l = S.followTrack(s, 0, 1).tracks[0].laneSet[1];
+  assert.deepEqual([l.ownSound, l.ownFx, l.effects.length, l.volume, l.ownPan], [false, false, 0, 1, true]);
+  assert.equal(S.followTrack(M.newSong(), 0, 1), null);
+}
+
 // ---- the lane's own fader
 {
   let s = M.newSong(); s.tracks[0].minLanes = 3;

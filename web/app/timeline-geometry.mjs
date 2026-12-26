@@ -160,12 +160,10 @@ export class View {
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
       add('laneSolo', right - 50, y + row(3, 7), 18, 16, { lane: l }); add('laneMute', right - 30, y + row(3, 7), 22, 16, { lane: l });
-      // five buttons from the lane's name to the right edge of M
-      const step = w - 27;
-      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => {
-        const x0 = 22 + Math.floor(k * step / 5), x1 = 22 + Math.floor((k + 1) * step / 5) - 3;
-        add('lane' + label, x0, y + row(22, 32), x1 - x0, 14, { lane: l });
-      });
+      // under the track's ARP and Sound
+      add('lanePan', right - 129, y + row(22, 32), 35, 14, { lane: l });
+      add('laneARP', right - 90, y + row(22, 32), 35, 14, { lane: l });
+      add('laneSound', right - 50, y + row(22, 32), 42, 14, { lane: l });
     }
     return out;
   }

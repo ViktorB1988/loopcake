@@ -45,8 +45,8 @@ void MainComponent::openPianoRoll()
     {
         // Only a track is selected: open the notes of its clip under (or next to) the position line.
         t = armedTrack;
-        i = defaultClipFor(t);
-        if (i < 0)
+        i = defaultClipFor(t);   // (-1: no notes yet, the empty grid is shown)
+        if (t < 0 || t >= (int) song.tracks.size())
             return;
     }
     if (!autoSwitch && t < maxTracks)
@@ -63,6 +63,7 @@ void MainComponent::openPianoRoll()
     {
         soundOpen = false;
         soundPanel.setVisible(false);
+        unfollowSound();
     }
     stopStepRecording();
     stepsOpen = false;
@@ -98,6 +99,7 @@ void MainComponent::openSteps()
     {
         soundOpen = false;
         soundPanel.setVisible(false);
+        unfollowSound();
     }
     pianoRollOpen = false;
     pianoRoll.setVisible(false);
@@ -176,8 +178,10 @@ void MainComponent::endInstrumentTrial()
 
 void MainComponent::setArmedTrack(int t)
 {
+    soundTrack = -1;   // picking a track brings the Sound view back to it
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size() || t == armedTrack)
         return;
+    unfollowSound();   // (nor does a lane view of an earlier visit come back)
     endInstrumentTrial();
     armedTrack = t;
     trackActive = true;   // choosing another track highlights it
@@ -444,6 +448,7 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
         { "Harp", "Bright, long ringing string", "harp string pluck ring", (int) Instrument::harp, "Plucked and mallets" },
         { "Bell", "FM bell, rings and fades", "bell chime glockenspiel fm", (int) Instrument::bell, "Plucked and mallets" },
         { "Vibraphone", "Soft mallet tone with tremolo", "vibraphone vibes mallet tremolo jazz", (int) Instrument::vibes, "Plucked and mallets" },
+        { "PA chime", "The 'ding-dong' before an announcement", "pa chime announcement mall airport station ding dong gong", (int) Instrument::paChime, "Plucked and mallets" },
         { "Marimba", "Short, woody mallet", "marimba xylophone mallet wood", (int) Instrument::marimba, "Plucked and mallets" },
         { "Kalimba", "Plinky thumb piano", "kalimba thumb piano mbira pluck", (int) Instrument::kalimba, "Plucked and mallets" },
     };
@@ -716,6 +721,7 @@ void MainComponent::addTrack()
         return;
     captureVstStates();   // so that a plugin's preset is copied as it is now
     SongEdit::copyInstrument(song, from, t);
+    unfollowSound();
     armedTrack = t;
     publishSong();
     syncEngines();
@@ -759,6 +765,7 @@ void MainComponent::moveTrack(int from, int to)
     captureVstStates();
     closePluginWindows();
     SongEdit::moveTrack(song, from, to);
+    unfollowSound();
 
     // The per-track settings that are not part of the song follow the track.
     auto follow = [&](auto* arr)
@@ -796,6 +803,7 @@ void MainComponent::deleteTrack(int t)
     captureVstStates();
     closePluginWindows();
     SongEdit::removeTrack(song, t);
+    unfollowSound();
     for (int k = t; k < maxTracks; ++k)
         loadedInstrId[k].clear();   // tracks after the deleted one move up: reload their plugins from the captured state
     timeline.selectedClip = -1;

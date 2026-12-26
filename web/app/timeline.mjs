@@ -165,9 +165,9 @@ export class Timeline {
       const on = r.key === 'mute' ? tr.mute : r.key === 'solo' ? this.app.solo === t : r.key === 'arp' ? tr.arp.on
         : r.key === 'sound' ? hasOwnSound(tr) : r.key === 'auto' ? this.autoModes[t] === AUTO.EDIT
         : r.key === 'laneSolo' ? solos.has(t + ':' + r.lane)
-        : !!lane && ((r.key === 'laneFX' && lane.ownFx) || (r.key === 'laneARP' && lane.ownArp && lane.arp.on) || (r.key === 'laneMute' && lane.muted)
-          || (r.key === 'laneTone' && lane.ownSound) || (r.key === 'lanePan' && lane.ownPan) || (r.key === 'laneENV' && lane.ownSound && lane.env.custom));
-      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', sound: 'Sound' }[r.key] ?? r.key.replace('lane', '');
+        : !!lane && ((r.key === 'laneSound' && (lane.ownSound || lane.ownFx)) || (r.key === 'laneARP' && lane.ownArp && lane.arp.on)
+          || (r.key === 'laneMute' && lane.muted) || (r.key === 'lanePan' && lane.ownPan));
+      const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', sound: 'Sound', laneSound: 'Sound' }[r.key] ?? r.key.replace('lane', '');
       ctx.globalAlpha = r.off ? 0.45 : 1;
       ROUND(ctx, r.x, r.y, r.w, r.h, 4); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
       ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
@@ -442,15 +442,19 @@ export class Timeline {
     const { t, i } = hit, edge = v.edgeOf(t, i, x);
     if (e.shiftKey) {
       this.sel = this.isSel(t, i) ? this.sel.filter(([a, b]) => !(a === t && b === i)) : [...this.sel, [t, i]];
-      this.app.selectionChanged?.(); return this.redraw();
+      this.app.selectionChanged?.(); if (this.isSel(t, i)) this.app.clipClicked(t, i); return this.redraw();
     }
     if (!this.isSel(t, i)) this.sel = [[t, i]];
     this.app.selectionChanged?.();
+    this.app.clipClicked(t, i);
     const c = song.tracks[t].clips[i];
     if (edge) this.drag = { kind: 'trim', edge, t, i, song, start: c.start, end: c.start + c.length, moved: false };
     else this.drag = { kind: 'move', song, sel: this.sel.map((p) => [...p]), x0: x, y0: y, beat0: v.xToBeat(x), t, i, moved: false, track0: t };
     this.redraw();
   }
+
+  // Is this press (on the page) on a clip?
+  clipUnder(e) { if (e.target !== this.canvas) return false; const { x, y } = this.pos(e); return !!this.view.hitClip(x, y); }
 
   rightClick(e, x, y) {
     const v = this.view;
@@ -464,6 +468,7 @@ export class Timeline {
     if (x < v.headerW) return this.menus.track(e, t);
     if (this.autoDown(e, x, y)) return;
     const hit = v.hitClip(x, y);
+    if (hit) this.app.clipClicked(hit.t, hit.i);
     return hit ? this.menus.clip(e, hit.t, hit.i) : this.menus.lane(e, t, v.laneAt(t, y), v.xToBeat(x));
   }
 
@@ -493,17 +498,17 @@ export class Timeline {
     if (t < 0) return;
     const r = v.hitHeader(x, y), edit = (change, label) => this.app.edit(M.changeTrack(this.app.history.current, t, change), label);
     const below = this.canvas.getBoundingClientRect().top + (r ? r.y + r.h + 2 : 0) * uiScale;
-    if (!r) return this.app.arm(t);
+    if (!r) return this.app.selectTrack(t);
     if (r.off) return;
     if (r.key === 'laneMute') return edit((tr) => { this.ownLane(tr, r.lane).muted = !tr.laneSet[r.lane]?.muted; }, 'Mute lane');
     if (r.key === 'laneSolo') return this.app.toggleLaneSolo(t, r.lane);
     if (r.key === 'sound') return this.app.openSoundView(t);
-    if (r.lane !== undefined) return this.app.openSound({ t, lane: r.lane }, this.canvas.getBoundingClientRect().left + r.x * uiScale, below, r.key.replace('lane', '').toLowerCase());
+    if (r.key === 'laneSound') return this.app.openSoundView(t, r.lane);
+    if (r.lane !== undefined) return this.app.openSound({ t, lane: r.lane, part: r.key.replace('lane', '').toLowerCase() });   // Pan or ARP
     if (r.key === 'mute') return edit((tr) => { tr.mute = !tr.mute; }, 'Mute');
     if (r.key === 'collapse') return edit((tr) => { tr.collapsed = !tr.collapsed; }, 'Collapse');
     if (r.key === 'solo') return this.app.toggleSolo(t);
     if (r.key === 'auto') { this.autoModes[t] = ((this.autoModes[t] ?? AUTO.HIDDEN) + 1) % 3; return this.redraw(); }
-    if (r.key === 'laneENV') return this.app.openEnv({ t, lane: r.lane }, below);
     if (r.key === 'arp') return this.app.toggleArp(t);
     if (r.key === 'arpMore') return this.app.openArp(t, below);
     if (r.key === 'instrument') return this.app.pickInstrument(t, below);

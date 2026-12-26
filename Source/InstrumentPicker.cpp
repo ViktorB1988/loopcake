@@ -30,15 +30,16 @@ InstrumentPicker::InstrumentPicker()
     editor.onKey = [this](const juce::KeyPress& k)
     {
         if (k == juce::KeyPress::escapeKey)  { if (! docked) close(); else if (onClosed) onClosed(); return true; }
-        if (k == juce::KeyPress::returnKey)  { choose(highlight); return true; }
-        if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
-        if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
+        if (k == juce::KeyPress::returnKey)  { if (rowLit) choose(highlight); return true; }   // only what is seen to be marked
+        if (k == juce::KeyPress::downKey)    { if (!shown.empty() && rowLit) highlight = (highlight + 1) % (int) shown.size(); rowLit = true; ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
+        if (k == juce::KeyPress::upKey)      { if (!shown.empty() && rowLit) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); rowLit = true; ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
         if (columns && editor.isEmpty() && !shown.empty() && (k == juce::KeyPress::leftKey || k == juce::KeyPress::rightKey))
         {
             const auto all = groups();
             const int at = (int) (std::find(all.begin(), all.end(), groupOf(highlight)) - all.begin());
             const int step = k == juce::KeyPress::rightKey ? 1 : (int) all.size() - 1;
             highlightGroup(all[(size_t) ((at + step) % (int) all.size())]);
+            rowLit = true;
             return true;
         }
         return false;
@@ -193,6 +194,7 @@ void InstrumentPicker::refilter()
     });
 
     highlight = 0;
+    rowLit = ! editor.isEmpty();   // a search marks its first hit (Enter takes it); otherwise only the mouse or the keys do
     scrollY = 0;
     listedGroup = {};
     layoutLines();
@@ -280,7 +282,8 @@ void InstrumentPicker::highlightGroup(const juce::String& group)
             to = i;
     if (to < 0)
         return;
-    highlight = to;
+    highlight = to;   // (it only says which type is listed)
+    rowLit = false;
     ensureHighlightVisible();
     repaint();
 }
@@ -367,9 +370,22 @@ void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
     if (g >= 0)
         return;
     const int row = rowAt(e.x, e.y);
-    if (e.y >= headerH && row >= 0 && row != highlight)
+    const bool on = e.y >= headerH && row >= 0;
+    if (on ? row != highlight || ! rowLit : rowLit)
     {
-        highlight = row;
+        if (on)
+            highlight = row;
+        rowLit = on;
+        repaint();
+    }
+}
+
+void InstrumentPicker::mouseExit(const juce::MouseEvent&)
+{
+    if (docked || rowLit || hoverGroup >= 0)   // (docked: the repaint also ends what was being tried out)
+    {
+        rowLit = false;
+        hoverGroup = -1;
         repaint();
     }
 }
@@ -411,7 +427,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
     notifyHighlight();   // (called here so that every way of moving the highlight is covered)
     g.setColour(juce::Colours::black.withAlpha(0.35f));
     g.fillRoundedRectangle(getLocalBounds().toFloat().translated(0.0f, 3.0f), 8.0f);
-    g.setColour(panel);
+    g.setColour(Palette::rowWhite);   // the lighter of the note grid's row colours
     g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f);
     g.setColour(edge);
     g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f, 1.0f);
@@ -476,7 +492,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
         }
         const auto& item = items[(size_t) shown[(size_t) l.item]];
         const juce::Rectangle<int> r(listLeft() + 6, y, getWidth() - listLeft() - 12, l.h - (columns ? 1 : 2));
-        if (l.item == highlight)
+        if (l.item == highlight && rowLit)
         {
             g.setColour(auditions ? hilite.withAlpha(0.45f) : hilite);   // (where a click tries out, the full colour is the clicked one's)
             g.fillRoundedRectangle(r.toFloat(), 5.0f);

@@ -140,6 +140,8 @@ void PianoRollComponent::applyColours()
 
 Clip* PianoRollComponent::clip()
 {
+    if (showBlank)
+        return &blank;
     if (group.active)
         return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
@@ -148,8 +150,20 @@ Clip* PianoRollComponent::clip()
     return clipIndex >= 0 && clipIndex < (int) clips.size() ? &clips[(size_t) clipIndex] : nullptr;
 }
 
+bool PianoRollComponent::prepareBlank()
+{
+    if (clip() != nullptr || trackIndex < 0 || trackIndex >= (int) song.tracks.size())
+        return false;
+    blank = Clip();
+    blank.length = song.barBeats();
+    blank.start = std::floor(sequencer.getPositionBeats() / song.barBeats()) * song.barBeats();
+    return true;
+}
+
 const Clip* PianoRollComponent::clip() const
 {
+    if (showBlank)
+        return &blank;
     if (group.active)
         return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
@@ -933,6 +947,10 @@ int PianoRollComponent::hitNote(float x, float y) const
 void PianoRollComponent::paint(juce::Graphics& g)
 {
     g.fillAll(rollBg);
+    const bool empty = prepareBlank();
+    const juce::ScopedValueSetter<bool> preview(showBlank, empty);
+    for (auto* b : std::initializer_list<juce::Button*> { &barsLess, &barsMore, &quantizeNotesButton, &gapButton, &equalButton })
+        b->setEnabled(! empty);   // nothing to work on yet
     auto* c = clip();
     if (c == nullptr)
         return;
@@ -1262,6 +1280,15 @@ void PianoRollComponent::paint(juce::Graphics& g)
     g.setColour(gridBar.withAlpha(0.6f));
     g.drawVerticalLine(keyW() - 1, (float) rulerH, (float) h);
     paintVelocity(g);
+    if (empty)
+    {
+        const auto box = juce::Rectangle<int>(keyW(), rulerH, getWidth() - keyW(), velTop() - rulerH).withSizeKeepingCentre(430, 30);
+        g.setColour(rollBg.withAlpha(0.92f));
+        g.fillRoundedRectangle(box.toFloat(), 6.0f);
+        g.setColour(Palette::dim);
+        g.setFont(Palette::fs(13.0f));
+        g.drawFittedText("No clip here yet: click to add a note, or press R to record", box.reduced(8, 0), juce::Justification::centred, 1);
+    }
 }
 
 bool PianoRollComponent::onNoteStart(const Note& n, float x) const
@@ -1380,7 +1407,47 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
     }
     auto* c = clip();
     if (c == nullptr)
+    {
+        // The empty grid: the keys on the left play the track, a click into the grid starts a clip with that note.
+        double beat = -1.0;
+        int pitch = -1;
+        if (prepareBlank())
+        {
+            const juce::ScopedValueSetter<bool> preview(showBlank, true);
+            if (e.y >= rulerH && e.y < velTop())
+            {
+                pitch = juce::jlimit(0, 127, pitchAt((float) e.y));
+                if (e.x >= keyW())
+                    beat = beatAt((float) e.x);
+                else
+                    audition(pitch);
+            }
+        }
+        if (beat < 0.0 || beat >= blank.length || e.mods.isPopupMenu() || onCreateClip == nullptr)
+            return;
+        const int made = onCreateClip(trackIndex);
+        if (made < 0)
+            return;
+        const int top = topPitch;
+        setClip(trackIndex, made);
+        needsCentre = false;   // the rows stay where the click was
+        topPitch = top;
+        if (auto* fresh = clip())
+        {
+            Note n;
+            n.start = juce::jmax(0.0, std::floor((fresh->start + beat) / snap() + 1.0e-9) * snap() - fresh->start);
+            n.length = snap();
+            n.pitch = pitch;
+            n.velocity = 0.8f;
+            fresh->notes.push_back(n);
+            selection = { 0 };
+            audition(pitch);
+            startedClipMs = juce::Time::getMillisecondCounter();
+            finishEdit();
+        }
+        repaint();
         return;
+    }
 
     if (e.mods.isPopupMenu() && !pickingTemplate && !pickingGap)
     {
@@ -1799,6 +1866,8 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& e)
 
 void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& e)
 {
+    if (startedClipMs != 0 && juce::Time::getMillisecondCounter() - startedClipMs < 700)
+        return;
     auto* c = clip();
     if (c == nullptr || e.x < keyW() || e.y < rulerH || e.y >= velTop())
         return;
@@ -1835,6 +1904,8 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& e)
 
 void PianoRollComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
+    const bool empty = prepareBlank();
+    const juce::ScopedValueSetter<bool> preview(showBlank, empty);
     if (e.mods.isCtrlDown() && e.mods.isShiftDown())
         zoomYBy(wheel.deltaY > 0 ? 1.15 : 1.0 / 1.15);                          // taller / shorter rows
     else if (e.mods.isCtrlDown())

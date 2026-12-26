@@ -23,7 +23,12 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(26, "Close project\tCtrl+W");
             m.addSeparator();
             m.addItem(3, "Save\tCtrl+S");
-            m.addItem(4, "Save as...\tCtrl+Shift+S");
+            {
+                juce::PopupMenu saveAs;
+                saveAs.addItem(4, "On this computer...\tCtrl+Shift+S");
+                saveAs.addItem(54, "In cloud (" + Cloud::serverName(cloudServer()) + ")");
+                m.addSubMenu("Save as", saveAs);
+            }
             m.addSeparator();
             {
                 const auto server = cloudServer();
@@ -31,7 +36,6 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                 const bool own = server != Cloud::defaultServer() && server != Cloud::qaServer();
                 juce::PopupMenu cloud, servers;
                 cloud.addItem(53, "Open...");
-                cloud.addItem(54, "Save");
                 cloud.addItem(199, "Auto-save", true, o.cloudAutoSave);
                 cloud.addSeparator();
                 servers.addItem(64, "LIVE", true, server == Cloud::defaultServer());

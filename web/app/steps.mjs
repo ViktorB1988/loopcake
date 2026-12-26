@@ -135,6 +135,8 @@ export class Steps {
     this.clampScroll();
     this.els.title.textContent = `Step sequencer \u00b7 ${tr.name}`;
     this.els.hint.textContent = !c ? 'No clip yet: hold a cell to start one' : c.loop > 0 ? 'looped pattern' : 'Hold a cell to add a step, drag to paint';
+    // (shown whole or not at all: it must not crowd the title and the buttons)
+    this.els.hint.style.visibility = this.els.hint.scrollWidth > this.els.hint.clientWidth ? 'hidden' : '';
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, W, H);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';

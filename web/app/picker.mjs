@@ -39,6 +39,9 @@ export class Picker {
     if (pin) pin.onclick = () => hooks.pin();
     const shut = this.el.querySelector('.shut');
     if (shut) shut.onclick = () => hooks.shut();
+    this.list.tabIndex = -1;   // (keys arrive without a row being marked)
+    this.list.onpointerleave = () => this.unlight();
+    this.list.onpointermove = (e) => { if (e.target === this.list) this.unlight(); };
     // room for the longest type, so the panel keeps its size while the types are browsed
     const all = categories(this.items);
     this.el.style.setProperty('--rows', Math.max(all.length, ...all.map((c) => this.items.filter((it) => it.category === c).length)));
@@ -51,15 +54,16 @@ export class Picker {
     this.el.style.maxHeight = viewHeight() - 140 + 'px';   // (the on-screen keyboard at the bottom stays usable)
     this.fill();
     this.el.style.top = Math.max(8, Math.min(local(y), viewHeight() - this.el.offsetHeight - 110)) + 'px';
-    const row = this.row();
-    row?.scrollIntoView({ block: 'center' }); row?.focus({ preventScroll: true });
+    this.row()?.scrollIntoView({ block: 'center' }); this.list.focus({ preventScroll: true });
     // (opened by a mouse press, the browser gives the canvas the focus right after this: take it back)
-    setTimeout(() => { if (this.hooks === hooks) this.row()?.focus({ preventScroll: true }); });
+    setTimeout(() => { if (this.hooks === hooks) this.list.focus({ preventScroll: true }); });
   }
   fill() {
     const searching = !!this.input.value;
     this.shown = searching ? search(this.input.value, this.items) : this.items;
+    // `lit` says which entry and type are listed; `rowLit` whether that entry is drawn as marked (a search marks its first hit)
     this.lit = searching ? 0 : Math.max(0, this.shown.findIndex((it) => it.index === this.current));
+    this.rowLit = searching;
     this.types.textContent = '';
     for (const category of categories(this.shown)) {
       const b = button('type' + (this.items.some((it) => it.category === category && it.index === this.current) ? ' active' : ''), category);
@@ -78,8 +82,8 @@ export class Picker {
         if (group && it.category !== group) return;
         const b = button('item' + (it.index === this.current ? ' current' : ''), it.label);
         b.title = it.detail; b.dataset.index = it.index; b.dataset.at = k;
-        b.onpointermove = () => { if (this.lit !== k) { this.lit = k; this.render(); } };
-        b.onfocus = () => { this.lit = k; this.render(); this.preview(); };
+        b.onpointermove = () => { if (this.lit !== k || !this.rowLit) { this.lit = k; this.rowLit = true; this.render(); } };
+        b.onfocus = () => { this.lit = k; this.rowLit = true; this.render(); this.preview(); };
         // a mouse click or tap tries it; "Use", the second click of a double click and Enter (detail 0) choose it
         b.onclick = (e) => {
           if (this.held) return;
@@ -92,10 +96,11 @@ export class Picker {
       });
       if (!this.list.firstChild) this.list.textContent = 'Nothing found';
     }
-    for (const b of this.list.children) b.classList.toggle('lit', +b.dataset.at === this.lit);
+    for (const b of this.list.children) b.classList.toggle('lit', this.rowLit && +b.dataset.at === this.lit);
     this.mark();
     for (const b of this.types.children) b.classList.toggle('on', b.textContent === at?.category);
   }
+  unlight() { if (this.rowLit) { this.rowLit = false; this.render(); } }
   // A row's own menu: right click, or a finger resting on it (not every browser turns that into a right click).
   menuOn(b, index) {
     const open = (x, y) => this.hooks?.menu?.(index, x, y);
@@ -149,7 +154,7 @@ export class Picker {
     const focused = this.list.contains(document.activeElement);
     let k = this.shown.findIndex((it) => it.category === category && it.index === this.current);
     if (k < 0) k = this.shown.findIndex((it) => it.category === category);
-    this.lit = k; this.render();
+    this.lit = k; this.rowLit = false; this.render();
     this.row()?.scrollIntoView({ block: 'nearest' });
     // (the focused row may just have been replaced: keys must keep arriving here)
     if (focused && !this.list.contains(document.activeElement)) [...this.types.children].find((b) => b.textContent === category)?.focus({ preventScroll: true });
@@ -157,7 +162,7 @@ export class Picker {
   // Keyboard: moves the highlight to an entry; the focus goes along, except out of the search box.
   moveTo(k) {
     const typing = document.activeElement === this.input;
-    this.lit = k; this.render();
+    this.lit = k; this.rowLit = true; this.render();
     const row = this.row();
     row?.scrollIntoView({ block: 'nearest' });
     if (!typing) row?.focus({ preventScroll: true });
@@ -168,14 +173,16 @@ export class Picker {
     if (e.key === 'Escape') { e.stopPropagation(); if (!this.docked) return this.cancel(); this.restore(); return this.hooks?.leave?.(); }
     const n = this.shown.length, on = document.activeElement;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault(); if (n) this.moveTo((this.lit + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+      e.preventDefault(); if (n) this.moveTo(this.rowLit ? (this.lit + (e.key === 'ArrowDown' ? 1 : n - 1)) % n : this.lit);
     } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !this.input.value) {
       e.preventDefault();
       const all = categories(this.shown), c = all[(all.indexOf(this.shown[this.lit].category) + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
       const own = this.shown.findIndex((it) => it.category === c && it.index === this.current);
       this.moveTo(own >= 0 ? own : this.shown.findIndex((it) => it.category === c));
     } else if (e.key === 'Enter' && !on.classList.contains('item')) {   // (a focused row is clicked by the browser)
-      e.preventDefault(); if (n) this.pick(this.shown[this.lit].index);
+      e.preventDefault(); if (n && this.rowLit) this.pick(this.shown[this.lit].index);   // only what is seen to be marked
+    } else if (e.key === 'Enter' && !on.classList.contains('lit')) {
+      e.preventDefault();
     } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && on !== this.input) this.input.focus();   // typing searches
     e.stopPropagation();   // Space, Delete and the like must not reach the timeline
   }

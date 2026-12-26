@@ -43,11 +43,13 @@ export class SoundPanel {
   render() {
     const at = this.at, song = this.song, tr = song.tracks[at.t], own = at.lane !== undefined || at.clip !== undefined;
     const now = own ? S.inherited(song, at) : null, block = own ? S.ownBlock(song, at) : null;
-    const what = at.clip !== undefined ? `Sound of clip "${tr.clips[at.clip].name || 'Clip ' + (at.clip + 1)}"` : at.lane !== undefined ? `Sound of lane ${at.lane + 1}` : 'Effects';
+    const what = at.clip !== undefined ? `Sound of clip "${tr.clips[at.clip].name || 'Clip ' + (at.clip + 1)}"`
+      : at.lane !== undefined ? `${{ pan: 'Pan', arp: 'Arpeggiator' }[at.part] ?? 'Sound'} of lane ${at.lane + 1}` : 'Effects';
     const scroll = this.box.scrollTop;
     this.box.replaceChildren(el('div', { className: 'head' }, el('b', { textContent: `${what} \u00b7 ${tr.name}` }),
       el('button', { type: 'button', textContent: '\u00d7', title: 'Close (Esc)', onclick: () => this.close() })));
     const section = (title, part, body) => {
+      if (at.part && at.part !== part) return;
       const on = !!block?.[{ sound: 'ownSound', pan: 'ownPan', arp: 'ownArp', fx: 'ownFx' }[part]];
       const check = el('input', { type: 'checkbox', checked: on });
       check.onchange = () => this.apply(S.setOwn(this.song, at, part, check.checked));

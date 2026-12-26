@@ -36,9 +36,10 @@ enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugi
                         neonBrass, syncLead, chromeBass, hologram, megacity,   // cyberpunk
                         airRaid, brokenRadio, doomBell, ironClang, reactorHum,   // dystopian
                         analogBrass, brassStab, braam, softBrass, laserBrass,   // synth brass
-                        theremin, ghostChoir, hauntedBox, whispers, glassHarmonica };   // eerie   // (new sounds go at the end; the last one is `lastInstrument`)
+                        theremin, ghostChoir, hauntedBox, whispers, glassHarmonica,   // eerie
+                        paChime };   // (new sounds go at the end; the last one is `lastInstrument`)
 
-constexpr Instrument lastInstrument = Instrument::glassHarmonica;
+constexpr Instrument lastInstrument = Instrument::paChime;
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -135,6 +136,7 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::hauntedBox: return "Haunted music box";
         case Instrument::whispers:   return "Whispers";
         case Instrument::glassHarmonica: return "Glass harmonica";
+        case Instrument::paChime:    return "PA chime";
     }
     return "Synth";
 }

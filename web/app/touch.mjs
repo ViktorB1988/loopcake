@@ -78,7 +78,7 @@ export class TimelineTouch extends Fingers {
     if (g.on === 'clip') {
       const { t, i } = g.hit;
       if (!tl.isSel(t, i)) tl.sel = [[t, i]];
-      tl.app.selectionChanged?.(); tl.redraw(); menus.clip(e, t, i);
+      tl.app.selectionChanged?.(); tl.app.clipClicked(t, i); tl.redraw(); menus.clip(e, t, i);
     } else if (g.on === 'empty') { if (g.t >= 0) menus.lane(e, g.t, v.laneAt(g.t, y), v.xToBeat(x)); }
     else if (g.on === 'ruler') menus.ruler(e, v.xToBeat(x));
     else if (g.on === 'marker') menus.marker(e, g.k);
@@ -124,7 +124,7 @@ export class TimelineTouch extends Fingers {
         return tl.setParamAt(g.param, x, ++tl.drags);
       }
       if (v.hitHeader(x, y)) return tl.headerDown(x, y);
-      app.arm(g.t); return app.trackTapped?.(g.t);
+      app.selectTrack(g.t); return app.trackTapped?.(g.t);
     } else if (g.on === 'clip') {
       const { t, i } = g.hit, key = t + ':' + i;
       if (this.last?.key === key && e.timeStamp - this.last.at < DOUBLE_MS) { this.last = null; tl.sel = [[t, i]]; app.selectionChanged?.(); return app.openRoll(t, i); }
@@ -133,6 +133,7 @@ export class TimelineTouch extends Fingers {
       tl.sel = tl.isSel(t, i) ? tl.sel.filter(([a, b]) => !(a === t && b === i)) : [...tl.sel, [t, i]];
     } else tl.sel = [];
     app.selectionChanged?.(); tl.redraw();
+    if (g.on === 'clip' && tl.isSel(g.hit.t, g.hit.i)) app.clipClicked(g.hit.t, g.hit.i);
   }
   startPinch(a, b) { const v = this.owner.view, s = spread(a, b); return { ...s, ppb: v.ppb, anchor: v.viewStart + (s.x - v.headerW) / v.ppb, scroll: v.scrollY }; }
   doPinch(p, a, b) {
@@ -154,6 +155,7 @@ export class RollTouch extends Fingers {
     if (y < ROLL_RULER && x >= KEY_W) { g.on = 'seek'; long(); return r.down(g.e); }
     if (y > v.height - VEL_H - SB) { g.on = 'vel'; return r.down(g.e); }
     if (x < KEY_W) { g.on = 'keys'; return; }
+    if (r.blank) { g.on = 'empty'; return; }   // (no clip yet: a tap starts one)
     g.k = v.hitNote(c.notes, x, y);
     g.on = this.mode === 'erase' && !r.tools.pick ? 'erase' : g.k >= 0 ? 'note' : 'empty';   // (picking a template erases nothing)
     if (g.on === 'erase') this.erase(x, y);
@@ -165,7 +167,7 @@ export class RollTouch extends Fingers {
     if (g.on === 'seek' || g.on === 'vel') return r.move(e);
     if (g.on === 'erase') return this.erase(x, y);
     if (g.on === 'keys') { v.topPitch = g.pitch + Math.round((y - g.y0) / v.rowH); v.clamp(); return r.redraw(); }
-    if (r.tools.pick) return;   // a swipe while picking a template draws nothing
+    if (r.tools.pick || r.blank) return;   // a swipe while picking a template (or on a track without a clip) draws nothing
     if (!g.dragging) {
       g.dragging = true;
       if (g.on === 'note') {
@@ -190,6 +192,7 @@ export class RollTouch extends Fingers {
     if (g.on === 'erase') { const s = r.preview; r.preview = null; if (s) r.commit(s, 'Delete notes'); r.sel = []; return r.redraw(); }
     if (g.dragging) return r.up();
     if (g.moved) return;
+    if (g.on === 'keys') return r.app.audition(r.ref.t, r.view.yToPitch(y));
     if (r.tools.pick) { r.tools.pickNote(g.on === 'note' ? g.k : -1); return; }
     if (g.on === 'note') {
       r.sel = this.mode === 'select' ? (r.sel.includes(g.k) ? r.sel.filter((q) => q !== g.k) : [...r.sel, g.k]) : [g.k];

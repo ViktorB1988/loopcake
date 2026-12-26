@@ -26,6 +26,7 @@ public:
     std::function<void()> onClose;                          // the x of the pinned panel
     std::function<int()> trackIndex;                        // of the highlighted track (-1: none)
     bool pinned = false;
+    int lane = -1;   // >= 1: the sound of this take lane (`track` then hands out a stand-in carrying the lane's values)
 
     SoundPanel()
     {
@@ -99,12 +100,14 @@ public:
         auto* t = track ? track() : nullptr;
         revert.setEnabled(t != nullptr);
         pin.setButtonText(pinned ? "Undock" : "Dock bottom");
+        revert.setButtonText(lane >= 1 ? "Follow track" : "Revert to default");
         close.setVisible(pinned);
         for (auto* b : { &revert, &pin, &close })
             colour(*b, Palette::control);
         if (chain != nullptr)
         {
             chain->track = trackIndex ? trackIndex() : -1;
+            chain->lane = lane >= 1 ? lane : -1;
             fitChain();
         }
         bool changed = false;
@@ -133,7 +136,9 @@ public:
         }
         for (auto& k : knobs)
         {
-            const bool on = t != nullptr && k->works(*t);
+            // A lane has its own envelope, tone and volume (and effects); everything else comes from the track.
+            const bool laneHasIt = lane < 1 || k->group == "AMP ENVELOPE" || k->group == "OUTPUT" || (k->group == "FILTER" && k->name != "Glide");
+            const bool on = t != nullptr && laneHasIt && k->works(*t);
             if (on != k->slider.isEnabled())
             {
                 k->slider.setEnabled(on);
@@ -179,7 +184,7 @@ public:
         const auto* t = track ? track() : nullptr;
         g.setColour(Palette::dim);
         g.setFont(Palette::fs(11.5f));
-        g.drawText("Instrument", 10, headerH - 12, 120, 14, juce::Justification::left);
+        g.drawText(lane >= 1 ? "Lane " + juce::String(lane + 1) : juce::String("Instrument"), 10, headerH - 12, 120, 14, juce::Justification::left);
         g.setColour(Palette::control);
         g.fillRect(divider, 8, 1, getHeight() - 16);
         if (pluginTrack)   // one box in the place of all the others: the plugin's name, its window and the volume
@@ -684,7 +689,7 @@ private:
         auto& volume = add("Volume");
         volume.works = [](const Track&) { return true; };
         volume.get = [](const Track& t) { return gainToFader(t.volume); };
-        volume.standard = [](const Track&) { return gainToFader(Track().volume); };
+        volume.standard = [this](const Track&) { return gainToFader(lane >= 1 ? 1.0f : Track().volume); };
         volume.text = [](float v)
         {
             const float gain = faderToGain(v);

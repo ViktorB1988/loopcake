@@ -1,6 +1,8 @@
 // The Sound view (as Source/SoundPanel.h): the sound of the highlighted track in one place. The instrument part stands at the
 // left (envelope, filter, glide, pitch LFO, second oscillator, unison, volume), its effect chain right of the divider. It floats
 // next to the track (a click outside or Esc closes it) or is docked at the bottom of the window.
+// A take lane's "Sound" button shows the same for that lane: its envelope, tone, volume and effects; the rest is the track's.
+// While it is open it follows a clicked clip (to its track or lane) without changing the highlighted track.
 import { local, viewWidth, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './sound-model.mjs';
@@ -9,30 +11,49 @@ import { C, alpha } from './palette.mjs';
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const button = (textContent, title, onclick) => el('button', { type: 'button', textContent, title, onclick: (e) => { const b = e.currentTarget; onclick(e); b.blur(); } });
+// what a lane can have of its own
+const laneHas = (knob) => knob.id.startsWith('env.') || ['cutoff', 'resonance', 'volume'].includes(knob.id);
 const paint = (input, centred) => {   // the filled part of a bar: from the left, or from the middle for one with a plus and a minus side
   const at = (input.value - input.min) / (input.max - input.min) * 100, from = centred ? 50 : 0;
   input.style.setProperty('--from', Math.min(from, at) + '%'); input.style.setProperty('--to', Math.max(from, at) + '%');
 };
 
 export class SoundView {
-  // app: { history, armed, soundEdit(song, mergeKey), locked() }; hooks: { anchor(t) -> y of the track's name, pinned(on), shown(open), phone(), resized() }
+  // app: { history, armed, soundEdit(song, mergeKey), locked() }; hooks: { onClip(e) (the press is on a clip), anchor(t, lane) -> y of the track's (lane's) name, pinned(on), shown(open), phone(), resized() }
   constructor(box, app, hooks) {
     this.box = box; this.app = app; this.hooks = hooks;
-    this.isOpen = false; this.pinned = false; this.docked = false; this.drags = 0; this.held = null; this.closedNow = -1; this.chainSig = null; this.flash = -1;
+    this.isOpen = false; this.pinned = false; this.docked = false; this.drags = 0; this.held = null; this.closedNow = ''; this.lane = -1; this.laneTrack = -1; this.followed = -1; this.chainSig = null; this.flash = -1;
     this.build();
     // capture phase: seen before the timeline's own handler, so the "Sound" button of the same track closes instead of reopening
     window.addEventListener('pointerdown', (e) => {
-      if (!this.isOpen || this.pinned || box.contains(e.target) || e.target.closest('#kbwrap, .menu')) return;
-      this.closedNow = this.app.armed; this.close();
-      window.addEventListener('pointerup', () => setTimeout(() => { this.closedNow = -1; }), { once: true, capture: true });   // (a finger acts on release)
+      if (!this.isOpen || this.pinned || box.contains(e.target) || e.target.closest('#kbwrap, .menu') || this.hooks.onClip(e)) return;
+      this.closedNow = this.shownTrack() + ':' + this.shownLane(); this.close();
+      window.addEventListener('pointerup', () => setTimeout(() => { this.closedNow = ''; }), { once: true, capture: true });   // (a finger acts on release)
     }, true);
   }
-  // The highlighted track, or null (none, or recording: nothing can be changed).
-  track() { return this.app.locked() ? null : this.app.history.current.tracks[this.app.armed] ?? null; }
+  // The highlighted track (for a lane: a stand-in with the lane's values), or null (none, or recording: nothing can be changed).
+  track() {
+    const tr = this.app.locked() ? null : this.app.history.current.tracks[this.shownTrack()] ?? null, lane = this.shownLane();
+    return tr && lane >= 0 ? S.laneStandIn(tr, lane) : tr;
+  }
+  // The track shown: the one of a clicked clip, else the highlighted one.
+  shownTrack() { return this.app.history.current.tracks[this.followed] ? this.followed : this.app.armed; }
+  // Shows the sound of a clicked clip (track t, its lane), or again the highlighted track (t = -1).
+  follow(t, lane = -1) {
+    this.followed = t; this.lane = lane >= 1 ? lane : -1; this.laneTrack = t; this.held = null;
+    if (!this.isOpen) return;
+    this.refresh(); this.place();   // (floating, it sits under its track or lane)
+  }
+  // The lane shown: only while its track is still the highlighted one and the lane is still there.
+  shownLane() {
+    const t = this.shownTrack(), tr = this.app.history.current.tracks[t];
+    return tr && this.lane >= 1 && this.laneTrack === t && this.lane < M.laneCountOf(tr) ? this.lane : -1;
+  }
 
-  // The "Sound" button of track t (already highlighted). `same`: it was highlighted before.
-  toggle(t, same) {
-    if (this.closedNow === t) return;
+  // The "Sound" button of track t (already highlighted) or of its lane. `same`: this view of it was what it would show.
+  toggle(t, same, lane = -1) {
+    if (this.closedNow === t + ':' + lane) return;
+    this.followed = -1; this.lane = lane; this.laneTrack = t;
     if (this.isOpen && !this.pinned && same) return this.close();
     this.open(t);
   }
@@ -44,6 +65,7 @@ export class SoundView {
   close() {
     if (!this.isOpen) return;
     this.pinned = false; this.box.classList.remove('pinned');   // (`docked` stays: it reopens where it was)
+    this.followed = -1; this.lane = -1;
     this.hooks.shown(false);
     this.isOpen = false; this.held = null; this.box.style.display = 'none'; this.hooks.resized();
   }
@@ -51,31 +73,33 @@ export class SoundView {
   dismiss() { if (!this.pinned) this.close(); }
   pin(on) {
     this.docked = on; this.hooks.pinned(on);
-    this.open(this.app.armed);   // (undocked it floats on; a click outside closes it)
+    this.open(this.shownTrack());   // (undocked it floats on; a click outside closes it)
   }
   // Not docked, it floats next to the track it belongs to.
-  place(t = this.app.armed) {
+  place(t = this.shownTrack()) {
     const s = this.box.style;
     if (this.pinned || !this.isOpen) { s.left = s.top = s.width = ''; return; }
     s.left = '8px'; s.width = Math.min(viewWidth() - 16, 1700) + 'px';
     const h = this.box.offsetHeight, limit = viewHeight() - 60;
     let y = limit - h;
-    if (this.app.history.current.tracks[t]) { const below = local(this.hooks.anchor(t)) + 6; y = below + h <= limit ? below : Math.max(8, below - h - 56); }
+    if (this.app.history.current.tracks[t]) { const below = local(this.hooks.anchor(t, this.shownLane())) + 6; y = below + h <= limit ? below : Math.max(8, below - h - 56); }
     s.top = Math.max(8, y) + 'px';
   }
 
   change(fn, key) {
     if (!this.track()) return;
-    const r = M.changeTrack(this.app.history.current, this.app.armed, fn);
-    if (r) this.app.soundEdit(r.song, key);
+    const song = this.app.history.current, t = this.shownTrack(), lane = this.shownLane();
+    const next = lane >= 0 ? S.editLane(song, t, lane, fn) : M.changeTrack(song, t, fn)?.song;
+    if (next) this.app.soundEdit(next, key, true);   // (what is sounding plays on)
   }
 
   // ---- the parts that stay
   build() {
     this.revert = button('Revert to default', "Back to the instrument's own sound: envelope, tone, LFO, oscillators and volume reset; effects stay (Ctrl+Z undoes it)", () => {
       if (!this.track()) return;
-      const r = M.revertSound(this.app.history.current, this.app.armed);
-      if (r) this.app.soundEdit(r.song, null);
+      const song = this.app.history.current, t = this.shownTrack(), lane = this.shownLane();
+      const next = lane >= 0 ? S.followTrack(song, t, lane) : M.revertSound(song, t)?.song;
+      if (next) this.app.soundEdit(next, null, true);
     });
     this.pinButton = button('', '', () => this.pin(!this.pinned));
     this.closeButton = button('\u00d7', 'Close', () => this.close());
@@ -84,7 +108,10 @@ export class SoundView {
     this.groups = K.GROUPS.map((group) => {
       const title = el('h4'), list = el('div', { className: 'sv-list' });
       for (const knob of group.knobs) {
-        const k = this.slider(knob.centred, (v, key) => this.change((tr) => knob.set(tr, v), key), () => { const tr = this.track(); return tr && knob.standard(tr); });
+        const k = this.slider(knob.centred, (v, key) => this.change((tr) => knob.set(tr, v), key), () => {
+          const tr = this.track();
+          return tr && (this.shownLane() >= 0 && knob.id === 'volume' ? M.gainToFader(1) : knob.standard(tr));
+        });
         k.knob = knob; list.append(k.row); this.knobs.push(k);
       }
       const body = el('div', { className: 'sv-body' }, list);
@@ -99,7 +126,8 @@ export class SoundView {
     this.pluginBox = el('section', { className: 'sv-box sv-plugin' }, this.pluginName,
       el('p', { textContent: 'This plugin has its own sound controls. VST plugins only play in the desktop app.' }), this.pluginBody);
     this.rows = el('div', { className: 'sv-rows' }, ...rows);
-    this.instrument = el('div', { className: 'sv-instrument' }, el('div', { className: 'sv-head' }, el('span', { textContent: 'Instrument' }), this.revert), this.rows, this.pluginBox);
+    this.partTitle = el('span');
+    this.instrument = el('div', { className: 'sv-instrument' }, el('div', { className: 'sv-head' }, this.partTitle, this.revert), this.rows, this.pluginBox);
     this.chainTitle = el('span');
     this.cards = el('div', { className: 'sv-cards' });
     const chain = el('div', { className: 'sv-chain' }, el('div', { className: 'sv-head' }, this.chainTitle, this.pinButton, this.closeButton), this.cards);
@@ -125,11 +153,15 @@ export class SoundView {
 
   refresh() {
     if (!this.isOpen) return;
-    const tr = this.track(), plugin = !!tr && K.isPlugin(tr);
+    const tr = this.track(), plugin = !!tr && K.isPlugin(tr), lane = this.shownLane();
+    this.partTitle.textContent = lane >= 0 ? 'Lane ' + (lane + 1) : 'Instrument';
+    this.revert.textContent = lane >= 0 ? 'Follow track' : 'Revert to default';
+    this.revert.title = lane >= 0 ? "The lane plays the track's sound, effects and volume again (Ctrl+Z undoes it)"
+      : "Back to the instrument's own sound: envelope, tone, LFO, oscillators and volume reset; effects stay (Ctrl+Z undoes it)";
     this.pinButton.textContent = this.pinned ? 'Undock' : 'Dock bottom';
     this.pinButton.title = this.pinned ? 'Let the sound view float next to the track again' : 'Keep the sound view at the bottom of the window';
     this.closeButton.hidden = !this.pinned;
-    this.revert.disabled = !tr; this.revert.hidden = plugin;
+    this.revert.disabled = !tr; this.revert.hidden = plugin && lane < 0;
     this.rows.hidden = plugin; this.pluginBox.hidden = !plugin;
     for (const g of this.groups) {
       g.title.textContent = K.groupTitle(g.group, tr);
@@ -140,7 +172,7 @@ export class SoundView {
       if (output) (plugin ? this.pluginBody : this.groups[this.groups.length - 1].root.querySelector('.sv-list')).append(k.row);
       k.name.textContent = K.knobName(k.knob, tr);
       if (k.knob.extra !== undefined) k.row.hidden = k.knob.extra >= K.extrasOf(tr).length;
-      const on = !!tr && k.knob.works(tr), value = tr ? k.knob.get(tr) : 0;
+      const on = !!tr && (lane < 0 || laneHas(k.knob)) && k.knob.works(tr), value = tr ? k.knob.get(tr) : 0;
       this.show(k, value, on ? k.knob.text(value, tr) : '', on);
     }
     if (plugin) this.pluginName.textContent = tr.vstName || 'Plugin';
@@ -155,8 +187,9 @@ export class SoundView {
   edit(fn, key) { this.change((tr) => fn(tr.effects), key); }
   refreshChain(tr) {
     const list = tr?.effects ?? [];
-    this.chainTitle.textContent = tr ? `Effects on ${tr.name}` + (list.length > 1 ? '  -  drag a card to change the order' : '') : 'No track is highlighted';
-    const sig = tr ? JSON.stringify([this.app.armed, list.map((e) => [e.type, e.bypass, e.vstName])]) : '';
+    const lane = this.shownLane();
+    this.chainTitle.textContent = tr ? `Effects on ${tr.name}` + (lane >= 0 ? `, lane ${lane + 1}` : '') + (list.length > 1 ? '  -  drag a card to change the order' : '') : 'No track is highlighted';
+    const sig = tr ? JSON.stringify([this.shownTrack(), lane, list.map((e) => [e.type, e.bypass, e.vstName])]) : '';
     if (sig !== this.chainSig) {
       this.chainSig = sig; this.held = null;
       this.effects = list.map((slot, i) => this.card(slot, i));

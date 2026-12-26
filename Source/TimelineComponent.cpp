@@ -1171,14 +1171,14 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                     g.setColour(mu ? bg : dim);
                     g.drawText("M", mr, juce::Justification::centred);
                 }
-                static const char* names[5] = { "Tone", "ENV", "Pan", "FX", "ARP" };
-                const bool on[5] = { ls.ownSound, ls.ownSound && ls.env.custom, ls.ownPan, ls.ownFx, ls.ownArp && ls.arp.on };
-                for (int k = 0; k < 5; ++k)
+                static const char* names[3] = { "Pan", "ARP", "Sound" };
+                const bool on[3] = { ls.ownPan, ls.ownArp && ls.arp.on, ls.ownSound || ls.ownFx };
+                for (int k = 0; k < 3; ++k)
                 {
                     const auto br = laneBtnRect(t, l, k).toFloat();
                     g.setColour(on[k] ? accent : track);
                     g.fillRoundedRectangle(br, 3.0f);
-                    if (k == 4 && !on[k])
+                    if (k == 1 && !on[k])
                     {
                         bool clipArp = false;   // a clip of this lane has ARP: half filled
                         for (const auto& c : tr.clips)
@@ -1761,11 +1761,11 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 return;
             }
             if (l >= 1)
-                for (int k = 0; k < 5; ++k)
+                for (int k = 0; k < 3; ++k)
                     if (laneBtnRect(t, l, k).expanded(1).contains(e.getPosition()))
                     {
                         if (onLaneSetting)
-                            onLaneSetting(t, l, k == 4 ? 5 : k);   // Tone, envelope, pan, effects of that lane
+                            onLaneSetting(t, l, k == 0 ? 2 : k == 1 ? 5 : 6);   // pan, arpeggiator, sound of that lane
                         return;
                     }
         }

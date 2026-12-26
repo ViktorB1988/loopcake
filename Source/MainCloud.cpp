@@ -240,7 +240,7 @@ Cloud::Link MainComponent::cloudLinkOf(const juce::File& f)
 
 void MainComponent::cloudSave(bool quiet, std::function<void()> then)
 {
-    // Ctrl+S stays with the server the project is stored on; "Save to cloud" goes to the selected one.
+    // Ctrl+S stays with the server the project is stored on; "Save as > In cloud" goes to the selected one.
     const auto s = Cloud::load(cloudFile(), quiet && cloudLink.id.isNotEmpty() ? cloudLink.server : juce::String());
     if (s.token.isEmpty())
     {
