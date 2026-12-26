@@ -62,9 +62,13 @@ namespace engine
             std::unique_ptr<Effect> fx[maxEffects];   // own insert effects (when the lane overrides the track's)
             EffectType fxType[maxEffects] {};          // message thread only
             std::int64_t idle = 0;   // samples since it last had a line to follow (tails still ring for a while)
+            float lastVolume = -1.0f;   // lane fader in the last block (for a click-free ramp)
             LaneSet() { drum.setParams(&synth.params); piano.setParams(&synth.params); tone.setParams(&synth.params); }
         };
 
+        float levelNow[maxTracks] = {}, panNow[maxTracks] = {}, masterNow = 0.0f;   // faders as last rendered (see glide)
+        bool fadersKnown[maxTracks] = {}, masterKnown = false;
+        unsigned prevLaneMask[maxTracks] = {};   // which lanes had engines of their own in the last block
         SpinLock fxLock;   // guards swapping effect objects and hosted instruments
 
         // --- control side (message thread)

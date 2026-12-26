@@ -35,6 +35,8 @@ public:
 
 private:
     float nextSample(float tone);
+    float extra(int k) const;   // setting k of the instrument (InstrumentExtras.h)
+    float shaped(float s);      // noise and steam: the settings applied to the raw noise
     void updateIncrement();
 
     const ToneEngine& engine;
@@ -56,6 +58,10 @@ private:
     float lastOut = 0.0f;
     double pk[3] {};            // pink noise filter state
     double brown = 0.0;         // brown noise integrator
+    double lfo = 0.0;           // cycles of the slow movement (gusts, waves, pulses, wobble), so a new speed does not jump
+    TptFilter band;             // noise: the "Focus" band
+    float gust = 0.0f, gustFrom = 0.0f, gustTo = 0.0f, held = 0.0f;   // noise: "Random" volume (dB) and "Grain" hold
+    int gustLeft = 0, gustPos = 0, holdLeft = 0;
 };
 
 class ToneEngine

@@ -430,6 +430,8 @@ namespace SongEdit
             tr.laneAuto.erase(tr.laneAuto.begin() + lane);   // the lanes below move up with their lines
         if (lane < (int) tr.laneSet.size())
             tr.laneSet.erase(tr.laneSet.begin() + lane);
+        if (!tr.laneSet.empty())
+            tr.laneSet.front().volume = 1.0f;   // (lane 1 has no fader of its own: it is the track's row)
         return true;
     }
 

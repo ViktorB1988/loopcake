@@ -241,6 +241,19 @@ MainComponent::MainComponent()
         timeline.repaintMeters();   // the header fader follows (also when the Mixer moved it)
         recordEdit("vol" + juce::String(t));
     };
+    timeline.onSetLaneVolume = [this](int t, int lane, float volume)
+    {
+        if (t < 0 || t >= (int) song.tracks.size() || lane < 0 || lane >= 16 || laneSettingsOf(song.tracks[(size_t) t], lane).volume == volume)
+            return;
+        auto& tk = song.tracks[(size_t) t];
+        laneSettingsFor(tk, lane).volume = volume;
+        while (!tk.laneSet.empty() && tk.laneSet.back().isDefault())
+            tk.laneSet.pop_back();
+        syncEngines();
+        publishSong();
+        timeline.repaintMeters();
+        recordEdit("lanevol" + juce::String(t) + "_" + juce::String(lane));
+    };
     timeline.onSetAutomation = [this](int t, int lane, std::vector<AutoPoint> pts)
     {
         auto& tr = song.tracks[(size_t) t];
@@ -365,6 +378,8 @@ MainComponent::MainComponent()
     pianoRoll.onLoopMark = [this](double beat, int what) { setLoopMark(beat, what); };
     pianoRoll.onLoopNotes = [this](int t, int clip, std::vector<int> notes) { startNoteLoop(t, clip, notes); };
     pianoRoll.onStopNoteLoop = [this] { stopNoteLoop(); };
+    pianoRoll.onClose = [this] { closePianoRoll(); };
+    stepSeq.onClose = [this] { closeSteps(); };
     auto removeSpan = [this](double from, double to)
     {
         if (tracksLocked() || !SongEdit::removeRange(song, from, to))
@@ -735,6 +750,11 @@ MainComponent::MainComponent()
     picker.onClosed = [this] { grabKeyboardFocus(); };
     addChildComponent(picker);
     dock.docked = true;
+    dock.onResize = [this](int width)
+    {
+        dockW = juce::jlimit(InstrumentPicker::minDockWidth, InstrumentPicker::maxDockWidth, width);
+        resized();
+    };
     dock.onPin = [this] { setInstrumentDock(false); };
     dock.onCloseButton = [this] { closeInstrumentDock(); };
     dock.onClosed = [this] { grabKeyboardFocus(); };
@@ -1419,7 +1439,7 @@ void MainComponent::resized()
         tabs.repaint();
         dock.setVisible(instrumentDock && ! instrumentDockClosed && dock.isVisible());
         if (instrumentDock && ! instrumentDockClosed)
-            dock.setBounds(r.removeFromRight(InstrumentPicker::dockWidth));   // (the track view and the open panel make room)
+            dock.setBounds(r.removeFromRight(juce::jmin(dockW, juce::jmax(InstrumentPicker::minDockWidth, getWidth() / 2))));   // (the track view and the open panel make room)
         {
             if (soundOpen && soundPinned)
                 soundPanel.setBounds(r.removeFromBottom(SoundPanel::height));   // (notes, steps and mixer open above it)

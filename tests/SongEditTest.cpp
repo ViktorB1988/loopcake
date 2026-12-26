@@ -32,6 +32,7 @@ static Song twoTracks()
 #include "../engine/SongSnapshot.h"
 #include "../engine/SynthEngine.h"
 #include "../engine/ToneEngine.h"
+#include "../engine/InstrumentExtras.h"
 #include "../Source/ClipGroup.h"
 
 // Renders one note through an engine and returns the peak (0 = silence).
@@ -513,6 +514,68 @@ int main()
         peaks(false, true, false, true, pl, pr);
         CHECK(pl > 0.01f && pr > 0.01f);                   // own (empty) effects: the dry lane still plays
     }
+    // Faders glide instead of jumping (a jump once per block crackles while dragging) and still arrive.
+    {
+        float level = 0.0f, biggest = 0.0f;
+        for (int b = 0; b < 100; ++b)
+        {
+            const float next = engine::glide(level, 1.0f, 64, 44100.0);
+            biggest = std::max(biggest, next - level);
+            level = next;
+        }
+        CHECK(biggest < 0.12f && level > 0.999f);
+    }
+    // A take lane's own fader: real level on its own engines; by note velocity where the lane has none.
+    {
+        auto peak = [](float volume)
+        {
+            engine::Core core;
+            core.prepare(44100.0);
+            auto song = std::make_shared<Song>();
+            song->bpm = 120.0; song->tracks.resize(1);
+            Note note; note.start = 0; note.length = 2; note.pitch = 60; note.velocity = 0.8f;
+            Clip c; c.start = 0; c.length = 4; c.lane = 1; c.notes.push_back(note);
+            song->tracks[0].clips.push_back(c);
+            laneSettingsFor(song->tracks[0], 1).volume = volume;
+            core.setSong(song);
+            core.applyEffects(*song);
+            core.setInstrument(0, Instrument::synth);
+            core.setMetronome(false);
+            core.setPlaying(true);
+            std::vector<float> l(441), r(441);
+            float* ch[2] = { l.data(), r.data() };
+            std::vector<engine::MidiEvent> none;
+            float p = 0.0f;
+            for (int b = 0; b < 40; ++b)
+            {
+                core.render(ch, 2, 441, none, nullptr);
+                for (float x : l) p = std::max(p, std::abs(x));
+            }
+            return p;
+        };
+        const float full = peak(1.0f), half = peak(0.5f);
+        CHECK(half > 0.3f * full && half < 0.7f * full);
+        CHECK(peak(0.0f) < 1.0e-6f);
+
+        Song s; s.tracks.resize(1);
+        Note note; note.start = 0; note.length = 1; note.pitch = 60; note.velocity = 1.0f;
+        Clip c; c.start = 0; c.length = 4; c.notes.push_back(note);
+        s.tracks[0].clips.push_back(c);
+        laneSettingsFor(s.tracks[0], 0).volume = 0.5f;
+        std::vector<engine::MidiEvent> out;
+        engine::scheduleTrack(s, 0, engine::PlaybackFilter(), 0.0, 0.5, 22050.0, 11025, false, out, ~0u, true);
+        CHECK(out.size() == 1 && out[0].isNoteOn() && out[0].velocity() == 64);
+    }
+    {   // the lane that becomes lane 1 has no fader, so it must not keep a lowered level
+        Song s; s.tracks.resize(1);
+        s.tracks[0].minLanes = 3;
+        laneSettingsFor(s.tracks[0], 1).volume = 0.25f;
+        laneSettingsFor(s.tracks[0], 1).muted = true;
+        laneSettingsFor(s.tracks[0], 2).volume = 0.5f;
+        CHECK(SongEdit::deleteLane(s, 0, 0));
+        CHECK(laneSettingsOf(s.tracks[0], 0).volume == 1.0f && laneSettingsOf(s.tracks[0], 0).muted);
+        CHECK(laneSettingsOf(s.tracks[0], 1).volume == 0.5f);
+    }
     // A single clip with sound settings of its own (clip override): own engine slot, the other clips follow the track.
     {
         auto run = [](bool overridePan, bool secondClipOnly, float& pl, float& pr)
@@ -684,10 +747,12 @@ int main()
         std::vector<double> a, b;
         s.tracks[0].patch.glide = 0.25f;
         s.tracks[0].patch.osc2Detune = 0.75f;
+        s.tracks[0].patch.extraFor = (int) Instrument::wind; s.tracks[0].patch.extra[2] = 0.25f;
         engine::snapshot::write(s, a);
         Song back;
         CHECK(engine::snapshot::read(a.data(), a.size(), back));
         CHECK(back.tracks[0].patch.glide == 0.25f && back.tracks[0].patch.osc2Detune == 0.75f);
+        CHECK(back.tracks[0].patch.extraFor == (int) Instrument::wind && back.tracks[0].patch.extra[2] == 0.25f && back.tracks[0].patch.extra[0] == -1.0f);
         engine::snapshot::write(back, b);
         CHECK(a == b && back.tracks.size() == 3 && back.tracks[0].clips[0].notes.size() == 2 && back.tracks[1].instrument == Instrument::acidBass);
         CHECK(back.tracks[2].instrument == Instrument::claves && back.timeSigNum == 6 && back.timeSigDen == 8);
@@ -999,6 +1064,85 @@ int main()
         for (size_t i = 0; i < plain.size(); ++i)
             worst = std::max(worst, std::abs(plain[i] - glided[i]));
         CHECK(worst < 1.0e-4f);
+    }
+
+    {   // every instrument setting changes the sound; left alone (or at its standard) it does not
+        for (int id = 0; id <= (int) lastInstrument; ++id)
+        {
+            engine::extras::Spec specs[numSoundExtras] {};
+            const int n = engine::extras::of((Instrument) id, specs);
+            if (n == 0)
+                continue;
+            auto play = [&](int k, float value)
+            {
+                engine::SynthParams p; p.cutoff = 0.65f;
+                if (k >= 0) p.extra[k] = value;
+                engine::ToneEngine tone; tone.setKind((Instrument) id); tone.setParams(&p); tone.prepare(44100.0);
+                std::vector<float> l(44100, 0.0f), r(44100, 0.0f);
+                engine::AudioView v; v.numChannels = 2; v.numSamples = 44100; v.channel[0] = l.data(); v.channel[1] = r.data();
+                for (int at = 0; at < 44100; at += 441)   // short blocks, as the app renders: the filters follow their movement
+                    tone.render(v, at == 0 ? std::vector<engine::MidiEvent> { engine::MidiEvent::noteOn(1, 60, 100, 0) } : std::vector<engine::MidiEvent> {}, at, 441);
+                return l;
+            };
+            const auto plain = play(-1, 0.0f);
+            for (int k = 0; k < n; ++k)
+            {
+                CHECK(play(k, specs[k].standard) == plain);
+                const float other = specs[k].standard < 0.5f ? 1.0f : 0.0f;
+                auto changed = play(k, other);
+                // (the noise "Freq" only says where "Focus" works, so it is tried together with it)
+                if (std::string(specs[k].name) == "Smooth" || (k == 0 && (std::string(specs[0].name) == "Freq" || (Instrument) id == Instrument::steam)))   // (Steam: "Speed" is that of "Pulse"; "Smooth" needs "Random")
+                    continue;
+                if (changed == plain) std::printf("no effect: %s %s\n", instrumentLabel((Instrument) id), specs[k].name);
+                CHECK(changed != plain);
+            }
+        }
+    }
+
+    {   // "Random" moves the volume of a noise by a clearly audible amount
+        for (auto kind : { Instrument::whiteNoise, Instrument::pinkNoise, Instrument::brownNoise })
+        {
+            auto spread = [kind](float random)
+            {
+                engine::SynthParams p; p.cutoff = 1.0f; p.extra[2] = random;
+                engine::ToneEngine tone; tone.setKind(kind); tone.setParams(&p); tone.prepare(44100.0);
+                const int total = 44100 * 4;
+                std::vector<float> l(total, 0.0f), r(total, 0.0f);
+                engine::AudioView v; v.numChannels = 2; v.numSamples = total; v.channel[0] = l.data(); v.channel[1] = r.data();
+                tone.render(v, { engine::MidiEvent::noteOn(1, 60, 100, 0) }, 0, total);
+                double low = 1.0e9, high = 0.0;
+                for (int at = 22050; at + 4410 <= total; at += 4410)   // the loudness of every tenth of a second
+                {
+                    double sum = 0.0;
+                    for (int i = 0; i < 4410; ++i)
+                        sum += (double) l[(size_t) (at + i)] * l[(size_t) (at + i)];
+                    low = std::min(low, sum); high = std::max(high, sum);
+                }
+                return 10.0 * std::log10(high / low);   // dB
+            };
+            std::printf("noise loudness range: %.1f dB without Random, %.1f dB with\n", spread(0.0f), spread(1.0f));
+            CHECK(spread(1.0f) > 12.0);
+        }
+        // "Smooth" all the way up: no tenth of a second is far from the one before it
+        engine::SynthParams p; p.cutoff = 1.0f; p.extra[2] = 1.0f; p.extra[4] = 1.0f;
+        engine::ToneEngine tone; tone.setKind(Instrument::whiteNoise); tone.setParams(&p); tone.prepare(44100.0);
+        const int total = 44100 * 20;
+        std::vector<float> l(total, 0.0f), r(total, 0.0f);
+        engine::AudioView v; v.numChannels = 2; v.numSamples = total; v.channel[0] = l.data(); v.channel[1] = r.data();
+        tone.render(v, { engine::MidiEvent::noteOn(1, 60, 100, 0) }, 0, total);
+        double before = 0.0, jump = 0.0;
+        for (int at = 22050; at + 4410 <= total; at += 4410)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < 4410; ++i)
+                sum += (double) l[(size_t) (at + i)] * l[(size_t) (at + i)];
+            const double db = 10.0 * std::log10(sum);
+            if (at > 22050)
+                jump = std::max(jump, std::abs(db - before));
+            before = db;
+        }
+        std::printf("fully smooth: at most %.1f dB from one tenth of a second to the next\n", jump);
+        CHECK(jump < 4.0);
     }
 
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURES\n", failures);

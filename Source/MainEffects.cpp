@@ -130,7 +130,9 @@ void MainComponent::laneSetting(int t, int lane, int what)
         if (lane < (int) tk.laneSet.size())
         {
             const bool wasMuted = tk.laneSet[(size_t) lane].muted;   // (a mute is not a sound setting: it stays)
+            const float volume = tk.laneSet[(size_t) lane].volume;          // (nor is the fader)
             tk.laneSet[(size_t) lane] = LaneSettings();
+            tk.laneSet[(size_t) lane].volume = volume;
             tk.laneSet[(size_t) lane].muted = wasMuted;
             while (!tk.laneSet.empty() && tk.laneSet.back().isDefault())
                 tk.laneSet.pop_back();

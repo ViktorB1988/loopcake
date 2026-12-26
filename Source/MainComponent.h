@@ -328,6 +328,7 @@ private:
     juce::String lastSettings;
     void openAudioSettings();
     void openMidiSettings();
+    void choosePlugins();   // Settings > VST3 plugins > Enable or disable...
     void scanPlugins(bool full);
     bool manualScan = false;   // a scan the user asked for: report the result when it ends
 
@@ -403,6 +404,7 @@ private:
     std::map<juce::String, std::unique_ptr<PluginWindow>> pluginWindows;   // declared after the sequencer: destroyed before it
     InstrumentPicker picker;
     InstrumentPicker dock;            // the same list, docked
+    int dockW = InstrumentPicker::dockWidth;   // dragged at its left edge
     bool instrumentDock = false;
     bool instrumentDockClosed = false;   // docked, but closed with its x: the instrument name or I brings it back
     void closeInstrumentDock();

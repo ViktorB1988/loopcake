@@ -1,7 +1,28 @@
 // Tracks: arming, instruments, picker, add / delete, syncing track settings to the engines, piano roll open / close
 #include "MainComponent.h"
+#include "PluginToggles.h"
 #include "MainCommon.h"
 #include "../engine/SongEdit.h"
+
+void MainComponent::choosePlugins()
+{
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned(new PluginToggles(pluginHost, [safe = juce::Component::SafePointer<MainComponent>(this)]
+    {
+        if (safe != nullptr)
+        {
+            safe->refreshInstrumentDock();
+            safe->resized();
+        }
+    }));
+    options.dialogTitle = "VST3 plugins";
+    options.dialogBackgroundColour = Palette::card;
+    options.componentToCentreAround = this;
+    options.escapeKeyTriggersCloseButton = true;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    options.launchAsync();
+}
 
 void MainComponent::scanPlugins(bool full)
 {
@@ -315,7 +336,7 @@ void MainComponent::refreshInstrumentDock()
         return;
     const auto& tr = song.tracks[(size_t) armedTrack];
     const auto now = juce::String(activeProject) + "/" + juce::String(armedTrack) + "/" + juce::String((int) tr.instrument) + "/" + juce::String(tr.vstId)
-                     + "/" + juce::String((int) pluginHost.isScanning()) + "/" + juce::String((int) tr.env.custom) + "/" + juce::String(Palette::currentTheme) + "/" + juce::String(favouritesRevision);
+                     + "/" + juce::String((int) pluginHost.isScanning()) + "/" + juce::String((int) tr.env.custom) + "/" + juce::String(Palette::currentTheme) + "/" + juce::String(favouritesRevision) + "/" + juce::String(pluginHost.disabledRevision);
     if (now == dockShown && dock.isVisible())
         return;
     dockShown = now;
@@ -365,6 +386,7 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
         { "Claves", "Two hard sticks: a very short tick", "claves sticks wood tick percussion wooden", (int) Instrument::claves, "Wooden percussion" },
         { "Strings", "Warm detuned pad with a slow attack", "strings pad ensemble warm ambient orchestra", (int) Instrument::strings, "Pads and strings" },
         { "Warm pad", "Slow, dark and wide pad", "pad warm ambient soft atmosphere", (int) Instrument::warmPad, "Pads and strings" },
+        { "Bloom", "Soft pad that swells and slowly opens up", "bloom pad ambient swell open evolving soft flower", (int) Instrument::bloom, "Ambient" },
         { "Drone", "Deep, slowly breathing low drone", "drone ambient dark low sustain atmosphere", (int) Instrument::drone, "Ambient" },
         { "Glass pad", "Pure, glassy pad with slow shimmer", "glass pad ambient pure crystal atmosphere", (int) Instrument::glassPad, "Ambient" },
         { "Choir pad", "Soft, airy vocal-like pad", "choir pad voice vocal ambient aah", (int) Instrument::choirPad, "Ambient" },

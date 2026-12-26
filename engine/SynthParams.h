@@ -18,6 +18,7 @@ namespace engine
         std::atomic<float> detune { 0.0f }, spread { 0.0f }, glide { 0.0f };
         std::atomic<float> lfoDelay { 0.0f }, lfoFreq { 0.4f }, lfoAmt { 0.0f };
         std::atomic<float> osc2Level { 0.0f }, osc2Pitch { 0.5f }, osc2Detune { 0.5f };
+        std::atomic<float> extra[5] { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };   // InstrumentExtras.h; -1 = the instrument's standard
         mutable std::atomic<float> lastNote { -1.0f };   // audio thread: where a glide starts from
     };
 }

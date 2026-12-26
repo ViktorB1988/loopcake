@@ -132,13 +132,17 @@ export class SoundView {
     this.closeButton.hidden = !this.pinned;
     this.revert.disabled = !tr; this.revert.hidden = plugin;
     this.rows.hidden = plugin; this.pluginBox.hidden = !plugin;
-    for (const g of this.groups) g.title.textContent = K.groupTitle(g.group, tr);
+    for (const g of this.groups) {
+      g.title.textContent = K.groupTitle(g.group, tr);
+      if (g.group.special) g.root.hidden = !K.extrasOf(tr).length;
+    }
     for (const k of this.knobs) {
       const output = k.knob.id === 'volume';
       if (output) (plugin ? this.pluginBody : this.groups[this.groups.length - 1].root.querySelector('.sv-list')).append(k.row);
       k.name.textContent = K.knobName(k.knob, tr);
+      if (k.knob.extra !== undefined) k.row.hidden = k.knob.extra >= K.extrasOf(tr).length;
       const on = !!tr && k.knob.works(tr), value = tr ? k.knob.get(tr) : 0;
-      this.show(k, value, on ? k.knob.text(value) : '', on);
+      this.show(k, value, on ? k.knob.text(value, tr) : '', on);
     }
     if (plugin) this.pluginName.textContent = tr.vstName || 'Plugin';
     this.refreshChain(tr);

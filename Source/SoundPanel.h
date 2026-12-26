@@ -6,6 +6,7 @@
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Song.h"
+#include "../engine/InstrumentExtras.h"
 #include "Palette.h"
 #include "EffectsPanel.h"
 
@@ -15,7 +16,7 @@
 class SoundPanel : public juce::Component
 {
 public:
-    static constexpr int height = 256;
+    static constexpr int height = 270;
 
     std::function<Track*()> track;                          // the highlighted track (nullptr: none)
     std::function<void(const juce::String& key)> onEdit;    // a knob changed it
@@ -107,6 +108,12 @@ public:
             fitChain();
         }
         bool changed = false;
+        if (t != nullptr && (int) t->instrument != extrasFor)
+        {
+            extrasFor = (int) t->instrument;
+            showExtras(*t);
+            changed = true;
+        }
         // A plugin instrument has its own controls: only the volume stays here, with a way to the plugin's window.
         const bool isPlugin = t != nullptr && t->instrument == Instrument::vst;
         const juce::String name = isPlugin ? juce::String(t->vstName) : juce::String();
@@ -116,7 +123,7 @@ public:
             pluginTrack = isPlugin;
             pluginName = name;
             for (auto& k : knobs)
-                k->slider.setVisible(! isPlugin || k->group == "OUTPUT");
+                k->slider.setVisible(! isPlugin ? k->extra < extraCount : k->group == "OUTPUT");
             curve.setVisible(! isPlugin);
             pad.setVisible(! isPlugin);
             revert.setVisible(! isPlugin);
@@ -154,6 +161,8 @@ public:
         }
         if (changed || now != shown)
         {
+            if (changed)
+                resized();
             shown = now;
             repaint();
         }
@@ -193,6 +202,8 @@ public:
         {
             if (pluginTrack)
                 break;
+            if (group.title == extraTitle && extraCount == 0)
+                continue;
             const auto r = group.area.toFloat().reduced(3.0f);
             g.setColour(Palette::bg.withAlpha(0.55f));
             g.fillRoundedRectangle(r, 7.0f);
@@ -201,6 +212,8 @@ public:
             g.setColour(Palette::text);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
             auto title = group.title;
+            if (title == extraTitle && t != nullptr)
+                title = juce::String(instrumentLabel(t->instrument)).toUpperCase();
             if (title == "FILTER" && t != nullptr && t->instrument != Instrument::synth)
                 title = "TONE";
             g.drawText(title, r.withHeight(20.0f).toNearestInt(), juce::Justification::centred);
@@ -254,26 +267,36 @@ public:
         int y = headerH;
         for (int row = 0; row < 2; ++row)
         {
-            int total = 0, lines = 0;
+            int total = 0;
             for (const auto& group : groups)
-                if (group.row == row)
+                if (group.row == row && shownGroup(group))
                 {
                     total += boxW + group.extra;
-                    lines = juce::jmax(lines, group.count);
                 }
             const float stretch = (float) width / (float) juce::jmax(1, total);   // both rows end at the same place
             float x = 8.0f;
-            const int h = 30 + lines * lineH;
+            // Five settings of an instrument sit a little closer, so that the view does not grow for them.
+            const int extraStep = extraCount > 4 ? 18 : lineH;
+            int h = 30;
+            for (const auto& group : groups)
+                if (group.row == row && shownGroup(group))
+                    h = juce::jmax(h, 30 + (group.title == extraTitle ? extraCount * extraStep : group.count * lineH));
             for (auto& group : groups)
             {
                 if (group.row != row)
                     continue;
+                if (! shownGroup(group))
+                {
+                    group.area = {};
+                    continue;
+                }
                 const float w = stretch * (float) (boxW + group.extra);
                 group.area = { juce::roundToInt(x), y, juce::roundToInt(x + w) - juce::roundToInt(x), h };
                 const int listW = group.extra > 0 ? juce::roundToInt(w * (float) boxW / (float) (boxW + group.extra)) : group.area.getWidth();
+                const int step = group.title == extraTitle ? extraStep : lineH;
                 for (int i = 0; i < group.count; ++i)
-                    knobs[(size_t) (group.first + i)]->slider.setBounds(group.area.getX() + 10 + labelW, y + 26 + i * lineH,
-                                                                        juce::jmax(20, listW - 20 - labelW - valueW), lineH);
+                    knobs[(size_t) (group.first + i)]->slider.setBounds(group.area.getX() + 10 + labelW, y + 26 + i * step,
+                                                                        juce::jmax(20, listW - 20 - labelW - valueW), step);
                 const auto spare = juce::Rectangle<int>(group.area.getX() + listW, y + 25, group.area.getWidth() - listW - 9, h - 31);
                 if (group.title == "AMP ENVELOPE")
                     curve.setBounds(spare);
@@ -470,6 +493,7 @@ private:
         std::function<bool(const Track&)> works;
         std::function<juce::String(float)> text;
         juce::Slider slider;
+        int extra = -1;   // >= 0: the instrument's own setting with this number (shown only if it has that many)
     };
     struct Group
     {
@@ -478,6 +502,34 @@ private:
         juce::Rectangle<int> area;
         int extra = 0;   // more width, for a graphic
     };
+
+    static constexpr const char* extraTitle = "SPECIAL";
+    bool shownGroup(const Group& g) const { return g.title != extraTitle || extraCount > 0; }
+
+    // Names the instrument's own knobs after it and shows as many as it has.
+    void showExtras(const Track& t)
+    {
+        engine::extras::Spec specs[numSoundExtras] {};
+        extraCount = engine::extras::of(t.instrument, specs);
+        for (auto& k : knobs)
+        {
+            if (k->extra < 0)
+                continue;
+            if (k->extra < extraCount)
+            {
+                const auto spec = specs[k->extra];
+                k->name = spec.name;
+                k->text = nullptr;
+                if (spec.hz != nullptr)
+                    k->text = [hz = spec.hz](float v)
+                    {
+                        const float f = hz(v);
+                        return f >= 1000.0f ? juce::String(f / 1000.0f, 1) + " kHz" : juce::String(f, f < 10.0f ? 2 : 0) + " Hz";
+                    };
+            }
+            k->slider.setVisible(k->extra < extraCount && t.instrument != Instrument::vst);
+        }
+    }
 
     static bool builtIn(const Track& t)  { return t.instrument != Instrument::vst; }
     static bool pitched(const Track& t)  { return builtIn(t) && t.instrument != Instrument::drums; }
@@ -613,6 +665,21 @@ private:
         patchKnob("Detune", &SoundPatch::detune);
         patchKnob("Spread", &SoundPatch::spread);
 
+        group(extraTitle, 1);
+        for (int i = 0; i < numSoundExtras; ++i)
+        {
+            auto& k = add("Special " + juce::String(i + 1));
+            k.extra = i;
+            k.works = builtIn;
+            k.get = [i](const Track& t) { return engine::extras::value(t, i); };
+            k.standard = [i](const Track& t)
+            {
+                engine::extras::Spec specs[numSoundExtras] {};
+                return i < engine::extras::of(t.instrument, specs) ? specs[i].standard : 0.0f;
+            };
+            k.set = [i](Track& t, float v) { engine::extras::set(t, i, v); };
+        }
+
         group("OUTPUT", 1);
         auto& volume = add("Volume");
         volume.works = [](const Track&) { return true; };
@@ -626,6 +693,7 @@ private:
     static constexpr int instrumentW = 3 * boxW + 130 + 100, minChainW = 430;
     int divider = 0;
     bool pluginTrack = false;
+    int extraCount = 0, extrasFor = -1;
     juce::Rectangle<int> pluginBox;
     juce::String pluginName;
     juce::TextButton openPlugin { "Open plugin" };

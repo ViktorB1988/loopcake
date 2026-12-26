@@ -54,40 +54,6 @@ public:
             g.drawText("Mixer", mixerRect(), juce::Justification::centred);
         }
 
-        if (active < 0)
-        {
-            // "Click a clip, then press [Enter] to edit its notes   [G] step sequencer", the keys drawn as little key caps
-            const int y = handleH, h = height - handleH;
-            int x = tabRect(2).getRight() + 20;
-            auto textPart = [&](const juce::String& t)
-            {
-                g.setColour(text);
-                g.setFont(Palette::fs(15.5f));
-                const int w = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), t) + 2;
-                g.drawText(t, x, y, w, h, juce::Justification::centredLeft);
-                x += w;
-            };
-            auto keyCap = [&](const juce::String& k)
-            {
-                g.setFont(juce::Font(juce::FontOptions(Palette::fs(14.5f), juce::Font::bold)));
-                const int w = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), k) + 18;
-                const auto cap = juce::Rectangle<int>(x + 3, y + 6, w, h - 12).toFloat();
-                g.setColour(Palette::control);
-                g.fillRoundedRectangle(cap, 4.0f);
-                g.setColour(accent.withAlpha(0.8f));
-                g.drawRoundedRectangle(cap, 4.0f, 1.0f);
-                g.setColour(text);
-                g.drawText(k, cap.toNearestInt(), juce::Justification::centred);
-                x += w + 6;
-            };
-            textPart("Click a clip, then press ");
-            keyCap("Enter");
-            textPart("to edit its notes");
-            x += 22;
-            keyCap("G");
-            textPart("step sequencer");
-        }
-
         g.setColour(dim);
         g.setFont(Palette::fs(15.0f));
     }

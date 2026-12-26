@@ -17,6 +17,7 @@ public:
     StepSequencer(Song& s, Sequencer& q);
 
     std::function<void()> onChanged;                  // song edited: publish it
+    std::function<void()> onClose;                    // the × at the top right
     std::function<void(int pitch, bool on)> onAudition;
     std::function<int()> keyMask;                     // key lock mask (0 = off)
     std::function<double()> latencySeconds;           // audio output delay: the display waits for the sound
@@ -140,5 +141,6 @@ private:
     juce::VBlankAttachment vblank { this, [this] { tick(); } };
 
     juce::TextButton lengthButton, quantizeButton, clearButton, barsLess, barsMore;
+    juce::TextButton closeButton { juce::String::charToString(0x00d7) };
     juce::ScrollBar hScroll { false };
 };

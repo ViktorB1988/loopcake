@@ -42,6 +42,7 @@ public:
     double loopFrom = -1.0, loopTo = -1.0;                   // the loop range set that way (song position, -1: not set)
     std::function<void(int track, int clip, std::vector<int> notes)> onLoopNotes;   // "Loop selected note"
     std::function<void()> onStopNoteLoop;
+    std::function<void()> onClose;                      // the × at the top right
     bool noteLooping = false;
     std::function<void(int pitch, bool on)> onAudition; // preview a note
     std::function<void(int track)> onToggleArp;                                  // ARP button: arpeggiator on / off
@@ -189,6 +190,7 @@ private:
     void removeBeat(double from);   // takes one beat (starting at 'from', clip-relative) out of the clip; the later notes move left
     void changeBars(int delta);   // the clip gets one bar longer / shorter
     juce::TextButton snapButton, quantizeNotesButton { "Quantize" }, equalButton { "Equal length" }, gapButton { "Even gaps" }, arpButton { "ARP" }, arpMoreButton { juce::String::fromUTF8("\xE2\x96\xBE") }, othersButton { "Show other clips" };
+    juce::TextButton closeButton { juce::String::charToString(0x00d7) };
     int contextMode = 1;   // 0 = nothing faint behind the notes, 1 = the track's other clips, 2 = other clips and the other tracks
     void updateContextButton();
     RippleToggle closeGapToggle { "Ripple" };   // deleting a note pulls the later notes back

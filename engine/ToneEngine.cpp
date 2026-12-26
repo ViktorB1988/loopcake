@@ -1,4 +1,5 @@
 #include "ToneEngine.h"
+#include "InstrumentExtras.h"
 #include <algorithm>
 #include <cmath>
 
@@ -98,6 +99,7 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::templeBlock:return env(0.001f, 0.18f + 0.5f * decay, 0.0f, 0.05f);
         case Instrument::logDrum:    return env(0.001f, 0.4f + 1.0f * decay, 0.0f, 0.15f);
         case Instrument::claves:     return env(0.001f, 0.05f + 0.15f * decay, 0.0f, 0.02f);
+        case Instrument::bloom:      return env(0.7f, 0.5f, 0.9f, 2.0f + 2.5f * decay);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -143,6 +145,12 @@ void ToneVoice::startNote(int midiNote, float velocity, int pitchWheel)
     lastOut = 0.0f;
     pk[0] = pk[1] = pk[2] = 0.0;
     brown = 0.0;
+    lfo = 0.0;
+    band.reset();
+    band.setType(TptFilter::Type::bandpass);
+    gust = gustFrom = gustTo = 0.0f;
+    held = 0.0f;
+    gustLeft = gustPos = holdLeft = 0;
     updateIncrement();
     (void) tone;
 
@@ -312,6 +320,7 @@ float ToneVoice::nextSample(float tone)
             const double sq = sawOf(ph[1], inc * 0.5) - sawOf(wrap(ph[1] + 0.5), inc * 0.5);
             ph[0] = wrap(ph[0] + inc);
             ph[1] = wrap(ph[1] + inc * 0.5);
+            lfo += extras::wobbleHz(extra(0)) / sr;   // the filter's wobble (see renderNextBlock)
             return (float) (0.6 * saw + 0.5 * sq);
         }
         case Instrument::rumbleBass:
@@ -383,6 +392,23 @@ float ToneVoice::nextSample(float tone)
             const double pulse = sawOf(ph[0], inc) - sawOf(wrap(ph[0] + 0.25), inc);   // 25 % pulse
             ph[0] = wrap(ph[0] + inc);
             return (float) (pulse * 0.6);
+        }
+        case Instrument::bloom:
+        {
+            // Detuned saws, and an octave and a twelfth above that unfold one after the other while the note is held.
+            static const double detune[4] = { 0.993, 0.998, 1.002, 1.007 };
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k)
+            {
+                const double i = inc * detune[k];
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            const double octave = std::sin(twoPi * ph[4]) * (1.0 - std::exp(-age * 0.8));
+            const double twelfth = std::sin(twoPi * ph[5]) * (1.0 - std::exp(-age * 0.35));
+            ph[4] = wrap(ph[4] + inc * 2.003);
+            ph[5] = wrap(ph[5] + inc * 2.997);
+            return (float) (0.22 * s + 0.28 * octave + 0.18 * twelfth);
         }
         case Instrument::warmPad:
         {
@@ -475,7 +501,7 @@ float ToneVoice::nextSample(float tone)
         {
             static const double amp[2] = { 1.0, 0.1 };
             const double vib = 1.0 + 0.003 * std::sin(twoPi * 4.6 * age) * std::min(1.0, age);
-            const double breath = (rng.nextFloat() * 2.0f - 1.0f) * (0.05 + 0.08 * tone) * (1.0 + 3.0 * std::exp(-age * 6.0));   // airy
+            const double breath = (rng.nextFloat() * 2.0f - 1.0f) * (0.012 + 0.03 * tone) * (1.0 + 1.5 * std::exp(-age * 6.0));   // airy
             return (float) (additive(ph[0], inc * vib, amp, 2) * 0.65 + breath);
         }
         case Instrument::xylophone:
@@ -702,36 +728,46 @@ float ToneVoice::nextSample(float tone)
             return (float) (s * 0.6);
         }
         case Instrument::whiteNoise:
+            return shaped((rng.nextFloat() * 2.0f - 1.0f) * 0.7f);
         case Instrument::steam:
-            return (rng.nextFloat() * 2.0f - 1.0f) * 0.7f;
+        {
+            const float s = shaped((rng.nextFloat() * 2.0f - 1.0f) * 0.7f);
+            lfo += extras::pulseHz(extra(0)) / sr;
+            return s * (1.0f - extra(1) * (float) (0.5 - 0.5 * std::cos(twoPi * lfo)));
+        }
         case Instrument::pinkNoise:
         {
             const double w = rng.nextFloat() * 2.0f - 1.0f;   // Paul Kellet's economy filter
             pk[0] = 0.99765 * pk[0] + w * 0.0990460;
             pk[1] = 0.96300 * pk[1] + w * 0.2965164;
             pk[2] = 0.57000 * pk[2] + w * 1.0526913;
-            return (float) ((pk[0] + pk[1] + pk[2] + w * 0.1848) * 0.25);
+            return shaped((float) ((pk[0] + pk[1] + pk[2] + w * 0.1848) * 0.25));
         }
         case Instrument::brownNoise:
         {
             const double w = rng.nextFloat() * 2.0f - 1.0f;
             brown = (brown + 0.02 * w) / 1.02;
-            return (float) (brown * 3.5);
+            return shaped((float) (brown * 3.5));
         }
         case Instrument::wind:
-            return (rng.nextFloat() * 2.0f - 1.0f) * 2.2f;   // the band-pass at the played pitch does the rest
+        {
+            lfo += extras::gustHz(extra(0)) / sr;
+            return shaped((rng.nextFloat() * 2.0f - 1.0f) * 2.2f);   // the band-pass at the played pitch does the rest
+        }
         case Instrument::waves:
         {
             const double w = rng.nextFloat() * 2.0f - 1.0f;
             brown = (brown + 0.02 * w) / 1.02;
-            const double swell = 0.15 + 0.85 * std::pow(0.5 + 0.5 * std::sin(twoPi * 0.12 * age - 1.2), 1.5);
+            const double depth = extra(1);
+            lfo += extras::waveHz(extra(0)) / sr;
+            const double swell = (1.0 - depth) + depth * std::pow(std::max(0.0, 0.5 + 0.5 * std::sin(twoPi * lfo - 1.2)), 1.5);
             return (float) (brown * 3.5 * swell);
         }
         case Instrument::crackle:
         {
-            if (rng.nextFloat() < 0.0012f + 0.0015f * decay)
+            if (rng.nextFloat() < (0.0012f + 0.0015f * decay) * std::pow(8.0f, 2.0f * extra(0) - 1.0f))
                 ph[0] = 0.4 + 0.6 * rng.nextFloat();
-            ph[0] *= 0.992;
+            ph[0] *= 1.0 - 0.008 * std::pow(8.0, 1.0 - 2.0 * extra(1));
             return (float) ((rng.nextFloat() * 2.0f - 1.0f) * ph[0] * 1.5);
         }
         default:
@@ -739,6 +775,57 @@ float ToneVoice::nextSample(float tone)
     }
     (void) sr;
     return 0.0f;
+}
+
+float ToneVoice::extra(int k) const
+{
+    const auto* p = engine.getParams();
+    const float own = p != nullptr ? p->extra[k].load() : -1.0f;
+    if (own >= 0.0f)
+        return own;
+    extras::Spec specs[numSoundExtras] {};
+    return k < extras::of(kind, specs) ? specs[k].standard : 0.0f;
+}
+
+float ToneVoice::shaped(float s)
+{
+    const bool noise = kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise;
+    const float random = extra(noise || kind == Instrument::steam ? 2 : 3);
+    const float grain = noise || kind == Instrument::steam ? extra(3) : 0.0f;
+    if (grain > 0.0f)   // the value is held for a while: coarser, down to a crunch
+    {
+        if (--holdLeft <= 0)
+        {
+            held = s;
+            holdLeft = 1 + (int) (grain * grain * getSampleRate() / 800.0);
+        }
+        s = held;
+    }
+    if (noise)
+    {
+        const float focus = extra(1);
+        if (focus > 0.0f)
+            s += focus * (2.5f * band.processSample(s) - s);
+    }
+    if (random > 0.0f)   // the volume wanders from one random level to the next; "Smooth" says how it gets there
+    {
+        const double smooth = noise ? 2.0 * extra(4) - 1.0 : 0.0;   // -1 hard steps .. 0 as designed .. +1 one long, soft fade
+        const double step = 0.15 * std::pow(16.0, std::max(0.0, smooth));                        // to 2.4 s
+        const double ramp = smooth > 0.0 ? step * (0.6 + 0.4 * smooth) : 0.09 * std::pow(90.0, smooth);   // all of the step at +1
+        const int stepLen = (int) (step * getSampleRate());
+        if (gustLeft <= 0)
+        {
+            gustFrom = gust;
+            gustTo = -36.0f * random * rng.nextFloat();
+            gustLeft = stepLen;
+            gustPos = 0;
+        }
+        gustLeft = std::min(gustLeft, stepLen) - 1;   // (turning "Smooth" down takes effect at once)
+        const double at = std::min(1.0, ++gustPos / std::max(1.0, ramp * getSampleRate()));
+        gust = (float) (gustFrom + (gustTo - gustFrom) * (0.5 - 0.5 * std::cos(0.5 * twoPi * at)));   // no corners at either end
+        s *= (1.0f + 0.8f * random) * std::pow(10.0f, gust / 20.0f);
+    }
+    return s;
 }
 
 void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
@@ -753,7 +840,7 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
     // The tone control is a low-pass cutoff (not for the pluck/organ/bell, which shape their own tone).
     const bool filtered = kind == Instrument::bass || kind == Instrument::strings || kind == Instrument::lead
                        || kind == Instrument::acidBass || kind == Instrument::brass || kind == Instrument::sawLead
-                       || kind == Instrument::warmPad || kind == Instrument::chip
+                       || kind == Instrument::warmPad || kind == Instrument::chip || kind == Instrument::bloom
                        || kind == Instrument::drone || kind == Instrument::choirPad || kind == Instrument::darkPad
                        || kind == Instrument::airPad || kind == Instrument::bowed
                        || kind == Instrument::acidSquare || kind == Instrument::acidLead || kind == Instrument::squelch
@@ -823,8 +910,9 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
         }
         else if (kind == Instrument::wobbleBass)
         {
-            const float lfo = 0.5f + 0.5f * (float) std::sin(twoPi * 2.5 * age - 1.57);   // starts closed, 2.5 wobbles per second
-            cutoff *= 0.12f + 1.1f * lfo;
+            const float depth = extra(1);
+            const float swing = 0.5f + 0.5f * (float) std::sin(twoPi * lfo - 1.57);   // starts closed
+            cutoff *= 0.12f + 1.1f * (swing * depth + 0.5f * (1.0f - depth));
             q = 3.0f + 2.5f * tone;
         }
         else if (kind == Instrument::rumbleBass)
@@ -849,6 +937,8 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
             cutoff = std::min(cutoff, 3500.0f);
         else if (kind == Instrument::drone)
             cutoff = std::min(cutoff, 1400.0f) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.08 * age + 1.0));   // slow breathing
+        else if (kind == Instrument::bloom)   // starts nearly closed and opens up; a longer "decay" opens more slowly
+            cutoff = jlimit(400.0f, 7000.0f, cutoff) * (0.12f + 0.88f * (1.0f - (float) std::exp(-age * (0.5 + 1.8 * (1.0 - decay)))));
         else if (kind == Instrument::darkPad)
             cutoff = std::min(cutoff, 1100.0f);
         else if (kind == Instrument::choirPad)
@@ -862,11 +952,11 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
         else if (kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise || kind == Instrument::crackle)
             cutoff = 400.0f * std::pow(45.0f, tone);
         else if (kind == Instrument::waves)
-            cutoff = jlimit(150.0f, 4000.0f, 300.0f * std::pow(14.0f, tone)) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.12 * age - 1.2));
+            cutoff = jlimit(150.0f, 4000.0f, 300.0f * std::pow(14.0f, tone)) * (0.6f + 0.4f * (float) std::sin(twoPi * lfo - 1.2));
         else if (kind == Instrument::wind)
         {
-            cutoff = jlimit(150.0f, 9000.0f, (float) baseFreq * 2.0f * (1.0f + 0.25f * (float) std::sin(twoPi * 0.17 * age)));
-            q = 2.5f + 4.0f * tone;
+            cutoff = jlimit(150.0f, 9000.0f, (float) baseFreq * 2.0f * (1.0f + 0.5f * extra(1) * (float) std::sin(twoPi * lfo)));
+            q = (2.5f + 4.0f * tone) * std::pow(4.0f, 2.0f * extra(2) - 1.0f);
         }
         else if (kind == Instrument::steam)
             cutoff = 2500.0f + 9000.0f * tone;
@@ -874,6 +964,11 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
             cutoff = std::min(cutoff, 5000.0f) * (0.4f + 0.6f * (1.0f - (float) std::exp(-age * 1.5)));
         filter.setCutoffFrequency(jlimit(40.0f, 18000.0f, cutoff));
         filter.setResonance(q);
+    }
+    if (kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise)
+    {
+        band.setCutoffFrequency(jlimit(40.0f, 18000.0f, extras::noiseHz(extra(0))));
+        band.setResonance(0.7f + 5.0f * extra(1));
     }
 
     for (int i = 0; i < num; ++i)

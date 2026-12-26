@@ -17,8 +17,13 @@ public:
     bool isScanning() const { return isThreadRunning(); }
     std::function<void()> onScanFinished;              // called on the message thread
 
-    std::vector<juce::PluginDescription> instruments() const;   // sorted by name
+    std::vector<juce::PluginDescription> instruments() const;   // the enabled ones, sorted by name
     std::vector<juce::PluginDescription> effects() const;
+    std::vector<juce::PluginDescription> allOf(bool instrument) const;   // disabled ones included
+    // Disabled plugins are not offered any more (find() still knows them: projects that use one keep playing it). Saved between runs.
+    bool isDisabled(const juce::String& identifier) const { return disabled.contains(identifier); }
+    void setDisabled(const juce::String& identifier, bool off);
+    int disabledRevision = 0;   // counts changes, so that open lists know to rebuild
     bool find(const juce::String& identifier, juce::PluginDescription& result) const;
 
     // Message thread only. Returns nullptr (and fills `error`) if the plugin cannot be loaded.
@@ -33,6 +38,7 @@ private:
 
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList list;
+    juce::StringArray disabled;   // identifiers
 };
 
 // A floating window with a plugin's own editor.

@@ -24,7 +24,11 @@ public:
     std::function<void()> onPin;   // set before open(): a button that docks the list at the right, or undocks it again
     std::function<void()> onCloseButton;   // set before open(): an x next to it
     bool docked = false;           // part of the window: stays open after a choice and takes the keyboard only when clicked
-    static constexpr int dockWidth = 310;
+    static constexpr int dockWidth = 310, minDockWidth = 260, maxDockWidth = 640;
+    std::function<void(int width)> onResize;   // docked: the left edge was dragged to make the list this wide
+    bool onResizeEdge(int x) const { return docked && x < 8; }
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override { resizeFrom = 0; }
     void focusSearch() { editor.grabKeyboardFocus(); }
     std::function<void(int id)> onHighlight;   // the row under the mouse / cursor changed (-1: none or closed)
 
@@ -74,6 +78,7 @@ private:
     // Two columns: the types on the left, the entries of the highlighted entry's type on the right.
     static constexpr int slimH = 20, leftW = 136;
     bool columns = false;
+    int resizeFrom = 0;   // > 0 while the left edge is dragged: the width at the start
     int currentChoice = -1;
     juce::String listedGroup;
     int hoverGroup = -1;   // the type under the mouse: only a click chooses it, so the way to the right column cannot lose it

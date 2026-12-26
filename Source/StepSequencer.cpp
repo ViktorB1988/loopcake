@@ -18,7 +18,7 @@ namespace
 
 StepSequencer::StepSequencer(Song& s, Sequencer& q) : song(s), sequencer(q)
 {
-    for (auto* b : { &lengthButton, &quantizeButton, &clearButton, &barsLess, &barsMore })
+    for (auto* b : { &lengthButton, &quantizeButton, &clearButton, &barsLess, &barsMore, &closeButton })
     {
         b->setWantsKeyboardFocus(false);
         b->setMouseClickGrabsKeyboardFocus(false);
@@ -78,6 +78,8 @@ StepSequencer::StepSequencer(Song& s, Sequencer& q) : song(s), sequencer(q)
             repaint();
         }
     };
+    closeButton.setTooltip("Close");
+    closeButton.onClick = [this] { if (onClose) onClose(); };
     barsLess.setButtonText("- bar");
     barsLess.setTooltip("Make the clip one bar shorter");
     barsLess.onClick = [this] { changeBars(-1); };
@@ -96,7 +98,7 @@ double StepSequencer::newStepLength() const { return unit(); }
 
 void StepSequencer::applyColours()
 {
-    for (auto* b : { &lengthButton, &quantizeButton, &clearButton, &barsLess, &barsMore })
+    for (auto* b : { &lengthButton, &quantizeButton, &clearButton, &barsLess, &barsMore, &closeButton })
     {
         b->setComponentID("tool");   // the same outlined look as the piano roll's buttons
         b->setColour(juce::TextButton::textColourOffId, Palette::toolButton);
@@ -430,9 +432,9 @@ void StepSequencer::changeBars(int delta)
 void StepSequencer::resized()
 {
     int x = getWidth() - 8;
-    for (auto* b : { &barsMore, &barsLess, &clearButton, &lengthButton, &quantizeButton })
+    for (auto* b : { &closeButton, &barsMore, &barsLess, &clearButton, &lengthButton, &quantizeButton })
     {
-        const int w = b == &lengthButton ? 84 : b == &quantizeButton ? 76 : 62;
+        const int w = b == &closeButton ? 22 : b == &lengthButton ? 84 : b == &quantizeButton ? 76 : 62;
         x -= w;
         b->setBounds(x, 3, w, toolH - 6);
         x -= 6;

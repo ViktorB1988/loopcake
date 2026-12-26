@@ -132,3 +132,46 @@ assert.equal(S.exists(song, { t: 0, clip: 5 }), false);
   assert.deepEqual(other.song.tracks[0].clips.map((c) => c.start), [0, 10, 20, 24, 16]);
 }
 console.log('sound ok');
+
+// ---- the settings only some instruments have (engine/InstrumentExtras.h)
+{
+  const at = (name) => ({ ...M.newTrack(), instrument: M.INSTRUMENTS.indexOf(name) });
+  const special = K.GROUPS.find((g) => g.special);
+  const shown = (tr) => special.knobs.filter((k) => k.works(tr)).map((k) => K.knobName(k, tr));
+  assert.deepEqual(shown(at('white noise')), ['Freq', 'Focus', 'Random', 'Grain', 'Smooth']);
+  assert.deepEqual(shown(at('wind')), ['Speed', 'Gusts', 'Whistle', 'Random']);
+  assert.deepEqual(shown(at('crackle')), ['Density', 'Length']);
+  assert.deepEqual(shown(at('synth')), []); assert.deepEqual(shown(at('bloom')), []); assert.deepEqual(shown(at('drums')), []);
+  assert.equal(K.groupTitle(special, at('white noise')), 'White noise');
+  const noise = at('white noise'), [freq, , random] = special.knobs;
+  assert.equal(freq.get(noise), 0.5); assert.equal(freq.standard(noise), 0.5);
+  assert.equal(freq.text(0, noise), '60 Hz'); assert.equal(freq.text(1, noise), '15.0 kHz'); assert.equal(random.text(0.25, noise), '25 %');
+  assert.equal(special.knobs[0].text(0.5, at('wind')), '0.17 Hz');
+  random.set(noise, 0.75);
+  assert.deepEqual([noise.patch.extraFor, noise.patch.extra0, noise.patch.extra2], [noise.instrument, -1, 0.75]);
+  noise.instrument = M.INSTRUMENTS.indexOf('wind');
+  assert.equal(special.knobs[2].get(noise), 0.5);            // another instrument's values are not taken
+  special.knobs[0].set(noise, 0.25);
+  assert.deepEqual([noise.patch.extraFor, noise.patch.extra0, noise.patch.extra2], [noise.instrument, 0.25, -1]);
+  // saved, handed to the engine, and reset by "Revert to default"
+  let s = M.newSong(); s.tracks[0] = noise;
+  const back = M.loadProject(M.serializeProject(s)).tracks[0];
+  assert.deepEqual([back.patch.extraFor, back.patch.extra0, back.patch.extra1], [noise.instrument, 0.25, -1]);
+  assert.equal(M.revertSound(s, 0).song.tracks[0].patch.extraFor, -1);
+}
+
+// ---- the lane's own fader
+{
+  let s = M.newSong(); s.tracks[0].minLanes = 3;
+  assert.equal(M.setLaneVolume(s, 0, 0, 0.5), null);         // lane 1 has none
+  assert.equal(M.setLaneVolume(s, 0, 1, 1), null);
+  s = M.setLaneVolume(s, 0, 2, 0.5).song;
+  assert.deepEqual(s.tracks[0].laneSet.map((l) => l.volume), [1, 1, 0.5]);
+  assert.equal(M.loadProject(M.serializeProject(s)).tracks[0].laneSet[2].volume, 0.5);
+  assert.notDeepEqual(writeSnapshot(s), writeSnapshot(M.newSong()));
+  assert.equal(M.setLaneVolume(s, 0, 2, 1).song.tracks[0].laneSet.length, 0);   // nothing left to say
+  s = M.setLaneVolume(s, 0, 1, 0.25).song;
+  assert.equal(M.deleteLane(s, 0, 0).song.tracks[0].laneSet[0].volume, 1);      // moved up to lane 1: no fader, so full
+}
+console.log('instrument settings and lane faders ok');
+

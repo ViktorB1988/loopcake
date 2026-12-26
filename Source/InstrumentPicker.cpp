@@ -296,8 +296,17 @@ void InstrumentPicker::resized()
         scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }
 
+void InstrumentPicker::mouseDrag(const juce::MouseEvent& e)
+{
+    if (resizeFrom > 0 && onResize)
+        onResize(resizeFrom - (e.getScreenX() - e.getMouseDownScreenX()));
+}
+
 void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 {
+    setMouseCursor(onResizeEdge(e.x) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    if (onResizeEdge(e.x))
+        return;
     const int g = groupAt(e.x, e.y);
     if (g != hoverGroup)
     {
@@ -316,6 +325,12 @@ void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 
 void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
 {
+    resizeFrom = 0;
+    if (onResizeEdge(e.x))
+    {
+        resizeFrom = getWidth();
+        return;
+    }
     if (const int g = groupAt(e.x, e.y); g >= 0)
         highlightGroup(groups()[(size_t) g]);
     else if (e.y >= headerH)

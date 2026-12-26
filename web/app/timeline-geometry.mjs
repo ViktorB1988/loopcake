@@ -2,7 +2,7 @@
 // the song: no DOM, so everything here is testable in node. All sizes are CSS pixels.
 import { laneCountOf } from '../model.mjs';
 
-export const RULER_H = 28, COLL_H = 31, MIN_HEADER_W = 216, FADER_W = 26, RAIL_W = 56, MAX_HEADER_W = 420, SCROLL_W = 12, EDGE_PX = 6;
+export const RULER_H = 40, COLL_H = 31, MIN_HEADER_W = 184, RAIL_W = 56, MAX_HEADER_W = 420, SCROLL_W = 12, EDGE_PX = 6;
 
 export class View {
   constructor() {
@@ -121,7 +121,7 @@ export class View {
   }
   hitMarker(x, y) {   // the flag of a marker in the ruler: its index, or -1
     if (y >= RULER_H || x < this.headerW) return -1;
-    return (this.song.markers ?? []).findIndex((m) => { const mx = this.beatToX(m.beat); return x >= mx - 2 && x <= mx + 12 + 7 * m.name.length && y < 16; });
+    return (this.song.markers ?? []).findIndex((m) => { const mx = this.beatToX(m.beat); return x >= mx - 2 && x <= mx + 12 + 7 * m.name.length && y < 20; });
   }
 
   // ---- clips
@@ -143,18 +143,23 @@ export class View {
       return out;
     }
     const row = (close, spread) => (this.roomy(t) ? spread : close), y1 = top + row(3, 6), y2 = top + row(21, 29);
-    const right = w - FADER_W;   // the buttons end left of the track fader
+    const right = w;   // (the faders lie along the bottom of their rows: the buttons go to the right edge)
     add('solo', right - 50, y1, 18, 16); add('mute', right - 30, y1, 22, 16);
     add('collapse', 2, y1, 18, 16);
     if (this.isCollapsed(t)) return out;
     add('auto', right - 70, y1, 18, 16);
-    add('instrument', 10, y2, w - 164, 14);
-    add('arp', right - 122, y2, 24, 14); add('arpMore', right - 97, y2, 11, 14);
-    add('sound', right - 90, y2, 42, 14);   // opens the Sound view
+    add('instrument', 10, y2, w - 104, 14);
+    add('arp', right - 90, y2, 24, 14); add('arpMore', right - 65, y2, 11, 14);
+    add('sound', right - 50, y2, 42, 14);   // opens the Sound view
     for (let l = 1; l < this.laneCount(t); ++l) {
       const y = this.clipTop(t, l);
       add('laneSolo', right - 50, y + row(3, 7), 18, 16, { lane: l }); add('laneMute', right - 30, y + row(3, 7), 22, 16, { lane: l });
-      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => add('lane' + label, 10 + k * 34, y + row(22, 32), 30, 14, { lane: l }));
+      // five buttons from the lane's name to the right edge of M
+      const step = w - 27;
+      ['Tone', 'ENV', 'Pan', 'FX', 'ARP'].forEach((label, k) => {
+        const x0 = 22 + Math.floor(k * step / 5), x1 = 22 + Math.floor((k + 1) * step / 5) - 3;
+        add('lane' + label, x0, y + row(22, 32), x1 - x0, 14, { lane: l });
+      });
     }
     return out;
   }
@@ -163,17 +168,22 @@ export class View {
     const r = t < 0 ? null : this.headerRects(t).find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
     return r ? { t, ...r } : null;
   }
-  // The track fader: upright at the right edge of an expanded header (not on the phone's rail).
+  // The faders lie along the bottom of their row: the track's and one per lane below the first (not on the phone's rail).
   paramRects(t) {
     if (this.rail || this.isCollapsed(t)) return [];
-    return [{ key: 'volume', x: this.headerW - 23, y: this.trackTop(t) + 9, w: 16, h: this.laneH(t) - 22, min: 0, max: 1 }];
+    const h = this.laneH(t), w = this.headerW, fader = (more) => ({ h: 14, min: 0, max: 1, ...more });
+    // (on low rows the track's ends left of ARP, where the name would be)
+    const out = [fader({ key: 'volume', x: 7, y: this.trackTop(t) + h - 20, w: h < 56 ? w - 105 : w - 15 })];
+    for (let l = 1; l < this.laneCount(t); ++l) out.push(fader({ key: 'laneVolume', lane: l, x: 22, y: this.clipTop(t, l) + h - 20, w: w - 30 }));
+    return out;
   }
   hitParam(x, y) {
+    if (this.hitHeader(x, y)) return null;   // (a button wins over the margin around a fader)
     const t = this.trackAt(y);
     const r = t < 0 ? null : this.paramRects(t).find((p) => x >= p.x - 4 && x <= p.x + p.w + 4 && y >= p.y - 3 && y <= p.y + p.h + 3);
     return r ? { t, ...r } : null;
   }
-  paramValue(r, y) { return r.min + (r.max - r.min) * Math.min(1, Math.max(0, (r.y + r.h - y) / r.h)); }
+  paramValue(r, x) { return r.min + (r.max - r.min) * Math.min(1, Math.max(0, (x - r.x) / r.w)); }
 
   // Topmost clip at a point: { t, i } or null
   hitClip(x, y) {

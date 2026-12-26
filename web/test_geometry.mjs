@@ -16,8 +16,23 @@ assert.ok(!at(0, 'sound').off && !at(0, 'arp').off);
 assert.ok(!at(0, 'env') && !at(0, 'fx') && !at(0, 'tone'), 'one Sound button instead of ENV, FX and Tone');
 const vol = v.paramRects(0)[0];
 assert.equal(v.hitParam(vol.x + 1, vol.y + 3).key, 'volume');
-assert.equal(v.paramValue(vol, -50), 1); assert.equal(v.paramValue(vol, 5000), 0);   // upright: full at the top
-assert.ok(vol.h > vol.w && vol.x + vol.w < v.headerW && v.headerRects(0).every((r) => r.x + r.w <= vol.x - 4), 'the fader stands right of every header button');
+assert.equal(v.paramValue(vol, -50), 0); assert.equal(v.paramValue(vol, 5000), 1);   // horizontal: full at the right
+assert.equal(v.paramValue(vol, vol.x + vol.w / 2), 0.5);
+// a fader along the bottom of every row: the track's from the fold arrow to M, the lower lanes' from their name on
+const [, laneVol] = v.paramRects(0);
+assert.equal(v.paramRects(0).length, 2); assert.equal(v.paramRects(1).length, 1);
+assert.deepEqual([laneVol.key, laneVol.lane, laneVol.x, laneVol.x + laneVol.w], ['laneVolume', 1, 22, v.headerW - 8]);
+assert.equal(vol.x + vol.w, at(0, 'mute').x + at(0, 'mute').w);
+assert.equal(v.hitParam(laneVol.x + 5, laneVol.y + 7).lane, 1);
+for (const h of [56, 64, 80, 160]) {   // no button lies under a fader, and a button wins at their margin
+  v.trackH = h;
+  for (const p of v.paramRects(0)) assert.ok(v.headerRects(0).every((r) => r.y + r.h <= p.y || r.y >= p.y + p.h), 'row height ' + h);
+  for (const r of v.headerRects(0)) assert.equal(v.hitParam(r.x + r.w / 2, r.y + r.h - 1), null);
+}
+v.trackH = 64;
+// header layout: M and Sound end at the same place, five lane buttons between the lane's name and there
+const end = (r) => r.x + r.w;
+assert.equal(end(at(0, 'mute')), end(at(0, 'sound'))); assert.equal(at(0, 'laneTone').x, 22); assert.equal(end(at(0, 'laneARP')), end(at(0, 'laneMute')));
 song.tracks[0].collapsed = true; assert.equal(v.paramRects(0).length, 0); song.tracks[0].collapsed = false;
 
 assert.equal(v.laneCount(0), 2); assert.equal(v.laneCount(1), 1);

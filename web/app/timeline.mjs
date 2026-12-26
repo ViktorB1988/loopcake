@@ -8,7 +8,7 @@ import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
 import { ContextMenus } from './context-menus.mjs';
 import { TimelineTouch } from './touch.mjs';
 import { popupMenu } from './popup.mjs';
-import { dbText } from './mixer.mjs';
+import { dbText, decay } from './mixer.mjs';
 import { hasOwnSound } from './sound-knobs.mjs';
 import { drawLoopBar } from './loop-follow.mjs';
 import { HIDDEN, SHOWN, EDIT, lineAt, points as autoPoints, hitPoint, valueAt, setPoints, addPoint, movePoint, drawLines } from './auto-lines.mjs';
@@ -31,6 +31,7 @@ export class Timeline {
     this.sel = [];            // selected clips [[track, clip], ...]
     this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
     this.autoModes = [];      // per track: volume lines hidden / shown / editable
+    this.levels = new Array(16).fill(0);   // what each track plays right now, shown inside its fader
     this.drags = 0; this.menus = new ContextMenus(app, this); this.dropLine = null;
     this.touch = new TimelineTouch(this); this.touchUi = false;
     this.setSong(app.history.current);
@@ -59,6 +60,8 @@ export class Timeline {
     const at = Math.round(want * v.ppb) / v.ppb;   // whole pixels
     if (Math.abs(at - v.viewStart) * v.ppb >= 0.5) { v.viewStart = at; this.redraw(); }
   }
+  // peaks: [0..15] the tracks
+  meters(peaks) { if (peaks) this.levels = this.levels.map((level, t) => decay(level, peaks[t])); }
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
 
   resize() {
@@ -137,7 +140,7 @@ export class Timeline {
     } else {
       const nameY = top + (v.roomy(t) ? 15 : 12);
       ctx.fillText(coll ? '\u25b8' : '\u25be', 7, nameY);
-      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 122, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
     }
     for (const r of v.headerRects(t)) {
       if (r.key === 'collapse') continue;
@@ -167,37 +170,50 @@ export class Timeline {
       } else ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
       ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     }
+    ctx.font = '11px system-ui, sans-serif';
+    if (!coll) for (let l = 1; l < lanes; ++l) {   // like the track's name
+      ctx.fillStyle = tr.mute || tr.laneSet[l]?.muted ? C.dim : C.text;
+      ctx.fillText('Lane ' + (l + 1), rail ? 10 : 22, top + l * lh + (v.roomy(t) ? 16 : 12));
+    }
     for (const r of v.paramRects(t)) this.drawFader(ctx, t, r, tr, col);
-    ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = C.dim;
-    if (!coll) for (let l = 1; l < lanes; ++l) ctx.fillText('Lane ' + (l + 1), 10, top + l * lh + (v.roomy(t) ? 16 : 12));
     ctx.font = '12px system-ui, sans-serif';
     if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.gridBar, 0.35); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
     if (armed) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 5, h - 1); }   // the armed track: an amber marker
   }
 
-  // A hairline with scale marks and a small round knob; while it is held, the level in dB.
+  // A wedge that grows to the right, filled up to the level (the track's, or a lane's own), with what the track plays
+  // lighting up inside it; while it is held, the level in dB.
   drawFader(ctx, t, r, tr, col) {
-    const level = Math.min(1, Math.max(0, tr[r.key])), y = r.y + r.h - level * r.h, cx = r.x + r.w / 2;
-    const colour = tr.mute ? faded(col) : col, held = this.drag?.kind === 'param' && this.drag.p.t === t;
-    ctx.fillStyle = alpha(C.dim, 0.3);
-    for (let k = 0; k <= 4; ++k) {   // scale marks at both sides of the line
-      const my = r.y + r.h * k / 4;
-      ctx.fillRect(cx - 7, my - 0.5, 3, 1); ctx.fillRect(cx + 4, my - 0.5, 3, 1);
-    }
-    ROUND(ctx, cx - 1, r.y, 2, r.h, 1); ctx.fillStyle = alpha(C.dim, 0.22); ctx.fill();
-    ROUND(ctx, cx - 1, y, 2, r.y + r.h - y, 1); ctx.fillStyle = colour; ctx.fill();
-    const radius = held ? 5.5 : 4.5;
-    const dot = (size, fill) => { ctx.beginPath(); ctx.arc(cx, y, size, 0, 7); ctx.fillStyle = fill; ctx.fill(); };
-    dot(radius + 1, this.app.armed === t ? C.headerArmed : C.bg);   // a thin gap sets the knob off from the line and marks
-    dot(radius, colour);
-    if (!held) return;
-    const ly = Math.max(r.y, Math.min(r.y + r.h - 16, y - 8));
-    ROUND(ctx, r.x - 58, ly, 54, 16, 3); ctx.fillStyle = C.bg; ctx.fill();
+    const lane = r.lane === undefined ? null : tr.laneSet[r.lane];
+    const volume = r.lane === undefined ? tr.volume : lane?.volume ?? 1;
+    const level = Math.min(1, Math.max(0, volume)), x = r.x + level * r.w, cy = r.y + r.h / 2;
+    const silent = tr.mute || !!lane?.muted, colour = silent ? faded(col) : col;
+    const wedge = new Path2D();
+    wedge.moveTo(r.x, cy + 5); wedge.lineTo(r.x + r.w, cy + 5); wedge.lineTo(r.x + r.w, cy - 5); wedge.closePath();
+    ctx.fillStyle = alpha(C.dim, 0.25); ctx.fill(wedge);
+    const fillTo = (width, style, a) => {
+      ctx.save(); ctx.beginPath(); ctx.rect(r.x, cy - 6, width, 12); ctx.clip();
+      ctx.globalAlpha = a; ctx.fillStyle = style; ctx.fill(wedge); ctx.restore();
+    };
+    fillTo(x - r.x, colour, 0.45);
+    const playing = r.lane === undefined ? this.levels[t] ?? 0 : 0;
+    if (playing > 0.001) fillTo(r.w * Math.min(1, playing), playing > 0.95 ? C.alert : playing > 0.7 ? C.armedMark : mixHex(col, '#ffffff', 0.2), silent ? 0.45 : 1);
+    if (this.drag?.kind !== 'param' || this.drag.p.t !== t || this.drag.p.lane !== r.lane) return;
+    const lx = Math.max(r.x, Math.min(r.x + r.w - 54, x - 27));
+    ROUND(ctx, lx, r.y - 17, 54, 16, 3); ctx.fillStyle = C.bg; ctx.fill();
     ctx.fillStyle = C.text; ctx.font = '10.5px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(dbText(level), r.x - 31, ly + 8.5); ctx.textAlign = 'left';
+    ctx.fillText(dbText(level), lx + 27, r.y - 8.5); ctx.textAlign = 'left';
   }
-  // Double click or double tap on the fader: back to the level a new track starts with (same undo step as the last press).
-  resetParam(p) { this.app.setParam(p.t, p.key, M.newTrack('').volume, this.drags); }
+  setParamAt(p, x, drag) {
+    const value = this.view.paramValue(p, x);
+    if (p.lane === undefined) this.app.setParam(p.t, p.key, value, drag);
+    else this.app.setLaneVolume(p.t, p.lane, value, drag);
+  }
+  // Double click or double tap on a fader: back to the level it starts with (same undo step as the last press).
+  resetParam(p) {
+    if (p.lane === undefined) this.app.setParam(p.t, p.key, M.newTrack('').volume, this.drags);
+    else this.app.setLaneVolume(p.t, p.lane, 1, this.drags);
+  }
 
   drawGrid(ctx, top, h) {
     const v = this.view, bb = v.barBeats, first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
@@ -283,28 +299,34 @@ export class Timeline {
     const v = this.view, song = this.song, bb = v.barBeats;
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.width, RULER_H);
     ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, 0, v.width - v.headerW, RULER_H); ctx.clip();
-    const first = Math.floor(v.viewStart), last = Math.ceil(v.xToBeat(v.width));
+    // Top row: the bar number. Bottom row: the beats of the bar, while there is room for them.
+    const first = Math.floor(v.viewStart / bb), last = Math.ceil(v.xToBeat(v.width) / bb);
     const barStep = Math.max(1, Math.ceil(46 / (v.ppb * bb)));   // label every n-th bar when zoomed out
-    ctx.textAlign = 'left'; ctx.fillStyle = C.dim;
+    const beats = v.ppb >= 13;
+    ctx.textAlign = 'left';
     drawLoopBar(ctx, this.app.loopBar(), (b) => v.beatToX(b), 0, RULER_H, (a) => alpha(C.accent, a), C.accent);
-    ctx.fillStyle = C.dim;
     const hidden = v.squeezed();
-    for (let b = first; b <= last; ++b) {
-      if (hidden.some((r) => b >= r.s - 1e-9 && b < r.e - 1e-9)) continue;
-      const x = Math.round(v.beatToX(b)), bar = b % bb === 0, n = Math.floor(b / bb) + 1;
-      if (bar) {
-        if ((n - 1) % barStep) continue;
-        ctx.fillStyle = C.gridBar; ctx.fillRect(x, 6, 1, RULER_H - 6);
-        ctx.fillStyle = C.dim; ctx.fillText(v.ppb >= 28 ? n + '.1' : String(n), x + 4, 17);
-      } else if (v.ppb >= 28) {
-        ctx.fillStyle = C.gridBeat; ctx.fillRect(x, RULER_H - 8, 1, 8);
-        ctx.fillStyle = alpha(C.dim, 0.65); ctx.fillText(`${n}.${(b % bb) + 1}`, x + 4, 17);
+    for (let k = first; k <= last; ++k) {
+      const start = k * bb;
+      if (hidden.some((r) => start >= r.s - 1e-9 && start < r.e - 1e-9)) continue;
+      const x = Math.round(v.beatToX(start));
+      if (beats || k % barStep === 0) {
+        ctx.fillStyle = C.gridBar; ctx.fillRect(x, 4, 1, RULER_H - 4);
+        ctx.fillStyle = C.dim; ctx.fillText(String(k + 1), x + 4, 12);
       }
+      if (!beats) continue;
+      ctx.font = '10px system-ui, sans-serif';
+      for (let j = 0; j < bb - 1e-9; ++j) {
+        const bx = Math.round(v.beatToX(start + j));
+        if (j) { ctx.fillStyle = C.gridBeat; ctx.fillRect(bx, RULER_H - 16, 1, 15); }
+        ctx.fillStyle = alpha(C.dim, 0.65); ctx.fillText(String(j + 1), bx + 4, 30);
+      }
+      ctx.font = '12px system-ui, sans-serif';
     }
-    song.markers.forEach((m) => {
+    song.markers.forEach((m) => {   // section marker flags, in the top row
       const x = v.beatToX(m.beat);
-      ctx.fillStyle = C.armedMark; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 7, 0); ctx.lineTo(x, 8); ctx.fill();
-      ctx.fillStyle = C.armedMark; ctx.fillText(m.name, x + 9, 8);
+      ROUND(ctx, x, 3, ctx.measureText(m.name).width + 10, 17, 4); ctx.fillStyle = C.armedMark; ctx.fill();
+      ctx.fillStyle = C.deep; ctx.fillText(m.name, x + 5, 12);
     });
     ctx.restore();
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.headerW, RULER_H);
@@ -362,7 +384,7 @@ export class Timeline {
     if (x < v.headerW) {
       if (y < RULER_H) return this.app.addTrack();
       const p = v.hitParam(x, y);
-      if (p) { this.drag = { kind: 'param', p, id: ++this.drags }; this.redraw(); return this.app.setParam(p.t, p.key, v.paramValue(p, y), this.drags); }
+      if (p) { this.drag = { kind: 'param', p, id: ++this.drags }; this.redraw(); return this.setParamAt(p, x, this.drags); }
       const t = v.trackAt(y);
       if (t >= 0 && !v.hitHeader(x, y)) this.drag = { kind: 'track', t, y0: y, to: -1 };   // the header itself can be dragged to reorder
       return this.headerDown(x, y, e);
@@ -475,7 +497,7 @@ export class Timeline {
       this.preview = setPoints(d.song, d.t, d.lane, movePoint(d.pts, d.k, e.ctrlKey || e.metaKey ? Math.max(0, beat) : v.snap(beat), valueAt(v, d.t, d.lane, y))).song;
       return this.redraw();
     }
-    if (d.kind === 'param') return this.app.setParam(d.p.t, d.p.key, v.paramValue(d.p, y), d.id);
+    if (d.kind === 'param') return this.setParamAt(d.p, x, d.id);
     if (d.kind === 'seek') { d.beat = v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey); return this.app.seek(d.beat); }
     if (d.kind === 'marquee') {
       this.marquee = { x0: Math.min(d.x0, x), y0: Math.min(d.y0, y), x1: Math.max(d.x0, x), y1: Math.max(d.y0, y) };

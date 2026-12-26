@@ -5,7 +5,7 @@ namespace engine::snapshot
 {
     namespace
     {
-        constexpr std::size_t laneBlockMin = 19;   // values of a lane block without its effects
+        constexpr std::size_t laneBlockMin = 20;   // values of a lane block without its effects
 
         void pushEffects(const std::vector<EffectSlot>& effects, std::vector<double>& out)
         {
@@ -17,7 +17,7 @@ namespace engine::snapshot
 
         void pushLane(const LaneSettings& ls, std::vector<double>& out)
         {
-            for (double v : { ls.muted ? 1.0 : 0.0, ls.ownSound ? 1.0 : 0.0, (double) ls.cutoff, (double) ls.resonance,
+            for (double v : { ls.muted ? 1.0 : 0.0, (double) ls.volume, ls.ownSound ? 1.0 : 0.0, (double) ls.cutoff, (double) ls.resonance,
                               ls.env.custom ? 1.0 : 0.0, (double) ls.env.attack, (double) ls.env.decay, (double) ls.env.sustain, (double) ls.env.release,
                               ls.ownPan ? 1.0 : 0.0, (double) ls.pan,
                               ls.ownArp ? 1.0 : 0.0, ls.arp.on ? 1.0 : 0.0, (double) ls.arp.pattern, (double) ls.arp.rate, (double) ls.arp.octaves, (double) ls.arp.gate,
@@ -64,6 +64,7 @@ namespace engine::snapshot
         void readLane(Reader& r, LaneSettings& ls)
         {
             ls.muted = r.next() != 0.0;
+            ls.volume = std::clamp((float) r.next(), 0.0f, 1.0f);
             ls.ownSound = r.next() != 0.0;
             ls.cutoff = (float) r.next(); ls.resonance = (float) r.next();
             ls.env.custom = r.next() != 0.0;
@@ -111,7 +112,8 @@ namespace engine::snapshot
                               t.arp.on ? 1.0 : 0.0, (double) t.arp.pattern, (double) t.arp.rate, (double) t.arp.octaves, (double) t.arp.gate,
                               (double) t.patch.detune, (double) t.patch.spread, (double) t.patch.glide,
                               (double) t.patch.lfoDelay, (double) t.patch.lfoFreq, (double) t.patch.lfoAmt,
-                              (double) t.patch.osc2Level, (double) t.patch.osc2Pitch, (double) t.patch.osc2Detune })
+                              (double) t.patch.osc2Level, (double) t.patch.osc2Pitch, (double) t.patch.osc2Detune,
+                              (double) t.patch.extraFor, (double) t.patch.extra[0], (double) t.patch.extra[1], (double) t.patch.extra[2], (double) t.patch.extra[3], (double) t.patch.extra[4] })
                 out.push_back(v);
 
             pushEffects(t.effects, out);
@@ -156,7 +158,7 @@ namespace engine::snapshot
         s.masterVolume = (float) r.next();
         s.timeSigNum = r.index(1, 16);
         s.timeSigDen = r.index(1, 16);
-        const int numTracks = r.count(30);   // an empty track still takes 30 values
+        const int numTracks = r.count(36);   // an empty track still takes 36 values
         if (!r.ok || numTracks > maxTracks)
             return false;
 
@@ -177,6 +179,9 @@ namespace engine::snapshot
             auto& sp = t.patch;
             for (float* v : { &sp.detune, &sp.spread, &sp.glide, &sp.lfoDelay, &sp.lfoFreq, &sp.lfoAmt, &sp.osc2Level, &sp.osc2Pitch, &sp.osc2Detune })
                 *v = (float) r.next();
+            sp.extraFor = r.index(-1, (int) lastInstrument);
+            for (auto& v : sp.extra)
+                v = (float) r.next();
 
             readEffects(r, t.effects, false);
             readLine(r, t.volumeAuto);

@@ -7,7 +7,7 @@ namespace { constexpr int trackHeightPercents[] = { 70, 85, 100, 125, 150, 200 }
 
 juce::StringArray MainComponent::AppMenu::getMenuBarNames()
 {
-    return { "File", "Edit", "Track", "Transport", "View" };
+    return { "File", "Edit", "Track", "Transport", "View", "Settings" };
 }
 
 juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::String&)
@@ -29,30 +29,23 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                 const auto server = cloudServer();
                 const auto name = Cloud::serverName(server);
                 const bool own = server != Cloud::defaultServer() && server != Cloud::qaServer();
-                m.addItem(53, "Open from cloud (" + name + ")...");
-                m.addItem(54, "Save to cloud (" + name + ")");
-                m.addItem(199, "Auto-save cloud projects", true, o.cloudAutoSave);
-                juce::PopupMenu servers;
+                juce::PopupMenu cloud, servers;
+                cloud.addItem(53, "Open...");
+                cloud.addItem(54, "Save");
+                cloud.addItem(199, "Auto-save", true, o.cloudAutoSave);
+                cloud.addSeparator();
                 servers.addItem(64, "LIVE", true, server == Cloud::defaultServer());
                 servers.addItem(65, "QA", true, server == Cloud::qaServer());
                 if (own)
                     servers.addItem(59, server, false, true);
-                m.addSubMenu("Cloud server", servers);
-                m.addItem(55, "Cloud account...");
+                cloud.addSubMenu("Server", servers);
+                cloud.addItem(55, "Account...");
+                m.addSubMenu("Cloud (" + name + ")", cloud);
+                juce::PopupMenu exports;
+                exports.addItem(6, "MIDI file...");
+                exports.addItem(7, "WAV (audio)...");
+                m.addSubMenu("Export", exports);
             }
-            m.addSeparator();
-            m.addItem(8, "Audio settings...\tCtrl+,");
-            m.addItem(9, "MIDI input devices...");
-            m.addItem(197, "Virtual keyboard (computer keys as piano)\tCtrl+K", true, o.virtualKeyboard);
-            m.addItem(51, "Scan for VST3 plugins (new ones)");
-            m.addItem(52, "Full rescan of VST3 plugins");
-            m.addItem(50, "MIDI learn...");
-            m.addItem(34, "Count-in before recording", true, o.countIn);
-            m.addItem(194, "Different colour per track", true, o.colourPerTrack);
-            m.addSeparator();
-            m.addItem(6, "Export MIDI file...");
-            m.addItem(7, "Export WAV (audio)...");
-            m.addSeparator();
             m.addItem(58, "Demo song");
             m.addSeparator();
             m.addItem(5, "Quit");
@@ -61,49 +54,55 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(10, "Undo\tCtrl+Z", !o.undoStack.empty());
             m.addItem(11, "Redo\tCtrl+Y", !o.redoStack.empty());
             m.addSeparator();
-            m.addItem(16, "Cut clip\tCtrl+X", hasClip);
-            m.addItem(17, "Copy clip\tCtrl+C", hasClip);
-            m.addItem(18, "Paste clip at position line\tCtrl+V", o.haveClipboardClip);
+            m.addItem(16, "Cut\tCtrl+X", hasClip);
+            m.addItem(17, "Copy\tCtrl+C", hasClip);
+            m.addItem(18, "Paste\tCtrl+V", o.haveClipboardClip);
+            m.addItem(13, "Duplicate\tD", hasClip);
+            m.addItem(15, "Delete\tDel", hasClip);
             m.addSeparator();
-            m.addItem(12, "Edit notes (piano roll)\tEnter", hasClip);
-            m.addItem(13, "Duplicate clip\tD", hasClip);
-            m.addItem(19, "Loop clip (drag its right edge to repeat)\tL", hasClip, hasClip && o.song.tracks[(size_t) o.timeline.selectedClipTrack].clips[(size_t) o.timeline.selectedClip].patternLength > 0.0);
-            if (o.projects.size() > 1)
+            m.addItem(12, "Edit notes\tEnter", hasClip);
+            m.addItem(14, "Split at playhead\tS", hasClip);
+            m.addItem(19, "Loop clip\tL", hasClip, hasClip && o.song.tracks[(size_t) o.timeline.selectedClipTrack].clips[(size_t) o.timeline.selectedClip].patternLength > 0.0);
             {
-                juce::PopupMenu to;
-                for (int i = 0; i < (int) o.projects.size(); ++i)
-                    if (i != o.activeProject)
-                    {
-                        const auto& f = o.projects[(size_t) i].file;
-                        to.addItem(300 + i, f == juce::File() ? juce::String("Untitled") : f.getFileNameWithoutExtension(), hasClip);
-                    }
-                m.addSubMenu("Copy highlighted clip(s) to project", to, hasClip);
-            }
-            m.addItem(14, "Split clip at playhead\tS", hasClip);
-            m.addItem(15, "Delete clip\tDel", hasClip);
-            m.addItem(190, "Keep only this take (delete the other takes)", o.hasOtherTakes());
-            m.addItem(191, "Combine highlighted clips into one", SongEdit::canCombine(o.song, o.timeline.allSelected()));
-            m.addSeparator();
-            m.addItem(150, "Add section marker at playhead\tK");
-            {
+                juce::PopupMenu more;
+                more.addItem(191, "Combine highlighted clips", SongEdit::canCombine(o.song, o.timeline.allSelected()));
+                more.addItem(190, "Keep only this take", o.hasOtherTakes());
+                if (o.projects.size() > 1)
+                {
+                    juce::PopupMenu to;
+                    for (int i = 0; i < (int) o.projects.size(); ++i)
+                        if (i != o.activeProject)
+                        {
+                            const auto& f = o.projects[(size_t) i].file;
+                            to.addItem(300 + i, f == juce::File() ? juce::String("Untitled") : f.getFileNameWithoutExtension(), hasClip);
+                        }
+                    more.addSubMenu("Copy to project", to, hasClip);
+                }
+                m.addSubMenu("More clip actions", more);
+                m.addSeparator();
                 double a = 0.0, b = 0.0;
                 const bool inSection = SongEdit::sectionAt(o.song, o.sequencer.getPositionBeats(), a, b);
-                juce::PopupMenu rep;
+                juce::PopupMenu sections, rep;
+                sections.addItem(150, "Add marker at playhead\tK");
                 rep.addItem(151, "once more", inSection);
                 rep.addItem(152, "2 more times", inSection);
                 rep.addItem(153, "3 more times", inSection);
                 rep.addItem(154, "7 more times", inSection);
-                m.addSubMenu("Repeat section at playhead", rep, inSection);
+                sections.addSubMenu("Repeat section at playhead", rep, inSection);
+                m.addSubMenu("Sections", sections);
             }
             break;
         case 2:
-            m.addItem(20, "Add track\tT  /  Ctrl+T");
-            m.addItem(192, "Add lane to the active track\tCtrl+L");
-            m.addItem(21, "Change instrument...\tI");
+            m.addItem(20, "Add track\tT");
+            m.addItem(192, "Add lane\tCtrl+L");
+            m.addSeparator();
+            m.addItem(21, "Instrument...\tI");
+            m.addItem(57, "Sound...");
             m.addItem(22, "Add effect...");
             m.addItem(56, "Arpeggiator...");
-            m.addItem(57, "Sound...");
-            m.addItem(24, "Rename track\tF2");
+            m.addItem(25, "Plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
+            m.addSeparator();
+            m.addItem(24, "Rename\tF2");
             {
                 const int now = o.song.tracks[(size_t) o.armedTrack].colour;
                 juce::PopupMenu colours;
@@ -119,76 +118,110 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
                 }
                 m.addSubMenu("Colour", colours);
             }
-            m.addItem(25, "Open plugin window\tP", o.song.tracks[(size_t) o.armedTrack].instrument == Instrument::vst);
             m.addItem(23, "Next track\tTab");
             m.addSeparator();
-            m.addItem(70, "Chord mode (one key plays a chord)\tH", true, o.chordMode.load());
             {
-                juce::PopupMenu keys;
-                for (int mode = 0; mode < 2; ++mode)
+                juce::PopupMenu chords;
+                chords.addItem(70, "Chord mode (one key plays a chord)\tH", true, o.chordMode.load());
                 {
-                    if (mode == 1) keys.addSeparator();
-                    for (int k = 0; k < 12; ++k)
-                        keys.addItem(100 + mode * 12 + k, juce::String(Music::keyName(k, mode == 1)), true,
-                                     o.chordKeyTonic == k && o.chordKeyMinor == (mode == 1));
+                    juce::PopupMenu keys;
+                    for (int mode = 0; mode < 2; ++mode)
+                    {
+                        if (mode == 1) keys.addSeparator();
+                        for (int k = 0; k < 12; ++k)
+                            keys.addItem(100 + mode * 12 + k, juce::String(Music::keyName(k, mode == 1)), true,
+                                         o.chordKeyTonic == k && o.chordKeyMinor == (mode == 1));
+                    }
+                    chords.addSubMenu("Key for empty tracks", keys);
                 }
-                m.addSubMenu("Chord key for empty tracks", keys);
+                m.addSubMenu("Chords", chords);
             }
             break;
         case 3:
             m.addItem(30, "Play / stop\tSpace");
             m.addItem(31, "Record\tR");
-            m.addItem(32, "Start of track\tHome");
-            m.addItem(35, "End of track\tEnd");
+            m.addItem(38, "Loop", true, o.loopEnabled);
+            m.addSeparator();
+            m.addItem(32, "Go to start\tHome");
+            m.addItem(35, "Go to end\tEnd");
             m.addItem(36, "Show position line\tJ");
             m.addSeparator();
-            m.addItem(33, "Metronome click\tM", true, o.sequencer.isMetronomeOn());
             {
-                juce::PopupMenu speed;
+                juce::PopupMenu click;
+                click.addItem(33, "On\tM", true, o.sequencer.isMetronomeOn());
+                click.addSeparator();
                 static const char* speedNames[] = { "Half speed (every 2 beats)", "Normal (every beat)", "Double (1/8 notes)", "Four times (1/16 notes)" };
                 static const double speedSteps[] = { 2.0, 1.0, 0.5, 0.25 };
                 for (int k = 0; k < 4; ++k)
-                    speed.addItem(80 + k, speedNames[k], true, o.sequencer.getClickStep() == speedSteps[k]);
-                m.addSubMenu("Metronome speed", speed);
-            }
-            m.addItem(38, "Loop (repeat highlighted clips or the song; recording makes one take per pass)", true, o.loopEnabled);
-            m.addItem(37, "Quantize while recording", true, o.quantizeRec);
-            {
-                juce::PopupMenu grid;
+                    click.addItem(80 + k, speedNames[k], true, o.sequencer.getClickStep() == speedSteps[k]);
+                m.addSubMenu("Metronome", click);
+                juce::PopupMenu rec;
+                rec.addItem(34, "Count-in first", true, o.countIn);
+                rec.addItem(37, "Quantize notes", true, o.quantizeRec);
+                rec.addSectionHeader("Quantize grid");
                 static const char* gridNames[] = { "1/4 note", "1/8 note", "1/16 note", "1/32 note" };
                 for (int k = 0; k < 4; ++k)
-                    grid.addItem(60 + k, gridNames[k], true, o.quantizeIndex == k);
-                m.addSubMenu("Quantize grid", grid);
+                    rec.addItem(60 + k, gridNames[k], true, o.quantizeIndex == k);
+                m.addSubMenu("Recording", rec);
             }
             break;
         case 4:
-            m.addItem(42, "Mixer\tX", true, o.mixerOpen);
-            m.addItem(46, "Step sequencer\tG", true, o.stepsOpen);
-            m.addSeparator();
-            m.addItem(43, "Zoom in\t+", true, false);
-            m.addItem(44, "Zoom out\t-", true, false);
-            m.addItem(45, "Reset zoom\t0", true, false);
             m.addItem(41, "Piano roll\tEnter", hasClip, o.pianoRollOpen);
+            m.addItem(46, "Step sequencer\tG", true, o.stepsOpen);
+            m.addItem(42, "Mixer\tX", true, o.mixerOpen);
+            m.addSeparator();
             {
+                juce::PopupMenu zoom, look;
+                zoom.addItem(43, "In\t+");
+                zoom.addItem(44, "Out\t-");
+                zoom.addItem(45, "Reset\t0");
+                m.addSubMenu("Zoom", zoom);
                 juce::PopupMenu themes;
                 for (int k = 0; k < Palette::numThemes; ++k)
                     themes.addItem(140 + k, Palette::themeName(k), true, Palette::currentTheme == k);
-                m.addSeparator();
-                m.addSubMenu("Theme", themes);
+                look.addSubMenu("Theme", themes);
                 juce::PopupMenu sizes;
                 for (int k = 0; k < (int) std::size(Palette::uiPercents); ++k)
                     sizes.addItem(2000 + k, juce::String(Palette::uiPercents[k]) + " %", true, Palette::uiPercent == Palette::uiPercents[k]);
-                m.addSubMenu("Interface size", sizes);
+                look.addSubMenu("Interface size", sizes);
                 juce::PopupMenu fonts;
                 for (int k = 0; k < (int) std::size(Palette::fontPercents); ++k)   // all text, in proportion: 100 % = as designed
                     fonts.addItem(180 + k, juce::String(Palette::fontPercents[k]) + " %", true, Palette::fontPercent == Palette::fontPercents[k]);
-                m.addSubMenu("Font size", fonts);
+                look.addSubMenu("Font size", fonts);
                 juce::PopupMenu heights;
                 for (int k = 0; k < (int) std::size(trackHeightPercents); ++k)   // 100 % = the default height (80 px)
                     heights.addItem(170 + k, juce::String(trackHeightPercents[k]) + " %", true, o.timeline.trackHeight == (int) std::lround(80.0 * trackHeightPercents[k] / 100.0));
-                m.addSubMenu("Track height", heights);
+                look.addSubMenu("Track height", heights);
+                look.addItem(194, "Different colour per track", true, o.colourPerTrack);
+                m.addSubMenu("Appearance", look);
             }
             break;
+        case 5:
+            m.addItem(8, "Audio settings...\tCtrl+,");
+            m.addSeparator();
+            m.addItem(9, "MIDI input devices...");
+            m.addItem(50, "MIDI learn...");
+            m.addItem(197, "Virtual keyboard\tCtrl+K", true, o.virtualKeyboard);
+            m.addSeparator();
+            {
+                juce::PopupMenu scan;
+                scan.addItem(51, "Scan for new ones");
+                scan.addItem(52, "Full rescan");
+                scan.addSeparator();
+                scan.addItem(66, "Enable or disable...");
+                m.addSubMenu("VST3 plugins", scan);
+            }
+            break;
+    }
+    // "Save\tCtrl+S": the shortcut goes to the right edge, apart from the item's name.
+    for (juce::PopupMenu::MenuItemIterator it(m, true); it.next();)
+    {
+        auto& item = it.getItem();
+        if (item.text.containsChar('\t'))
+        {
+            item.shortcutKeyDescription = item.text.fromFirstOccurrenceOf("\t", false, false);
+            item.text = item.text.upToFirstOccurrenceOf("\t", false, false);
+        }
     }
     return m;
 }
@@ -260,6 +293,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 6:  o.exportMidi(); break;
         case 8:  o.openAudioSettings(); return;
         case 9:  o.openMidiSettings(); return;
+        case 66: o.choosePlugins(); return;
         case 51: o.scanPlugins(false); return;
         case 52: o.scanPlugins(true); return;
         case 50: o.openMidiLearn(); return;

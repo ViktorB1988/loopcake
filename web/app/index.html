@@ -48,6 +48,8 @@
  #status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #status.err{color:var(--alert)}
  canvas{display:block;width:100%;min-height:0;outline:none;touch-action:none}
 #tl{flex:1} #rollwrap{display:none;flex:0 0 280px;min-height:0;flex-direction:column;border-top:2px solid var(--accent)}
+ #rollbar{position:relative;padding-right:40px!important}
+ #rclose{position:absolute;top:3px;right:8px;padding:0 9px}
  #rollbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:3px 10px;background:var(--rollBg);color:var(--dim)}
  #roll{flex:1;min-height:0}
  select{font:inherit;color:var(--text);background:var(--control);border:1px solid var(--edge);border-radius:6px;padding:3px}
@@ -63,8 +65,7 @@
  #soundhint{position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:40;width:max-content;box-sizing:border-box;max-width:calc(90vw / var(--ui,1));text-align:center;padding:14px 22px;background:var(--accent);color:var(--deep);font-weight:700;font-size:16px;border-radius:10px;box-shadow:0 8px 30px #0008}
  #banner[hidden]{display:none} #banner button{background:#c9698f;color:var(--deep);border:0;padding:2px 8px}
  #timesig,#bar .right button{min-width:48px}
- #tabs{align-items:center} #tabs .hint{flex:1;color:var(--dim);padding-left:8px;white-space:nowrap;overflow:hidden}
- #tabs kbd{font:inherit;border:1px solid var(--panelEdge);border-radius:4px;padding:0 6px;margin:0 2px} #tabs .off{opacity:.45}
+ #tabs{align-items:center} #tabs .space{flex:1}
  #bar button.toggle{white-space:nowrap;padding:0 14px}
  #tabs button{border:1px solid var(--panelEdge)}
  #play:not(:disabled){background:var(--play);color:var(--deep);border-color:var(--play)}
@@ -81,8 +82,9 @@
  .picker .item.lit{background:var(--highlight)} .picker .item:focus{background:var(--highlight)} .picker .item.current{outline:1.5px solid var(--accent);outline-offset:-1.5px} .picker .item.current::after{content:'';float:right;width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--accent)}
  @media (pointer:coarse){ .picker{--row:44px} }
  .phone .picker{--row:40px} .phone .pin{display:none}
- #dock{left:auto;right:0;width:310px;border-radius:0;border-width:0 0 0 1px;box-shadow:none;z-index:9} #dock .cols{flex:1 1 0;height:auto} #dock .hint{margin-top:auto}
- body.docked #tl{width:calc(100% - 310px)} body.docked #rollwrap,body.docked #stepwrap,body.docked #mixer,body.docked #soundview.pinned{margin-right:310px}
+ #dock.sizing{cursor:ew-resize} #dock.sizing *{cursor:ew-resize}
+ #dock{left:auto;right:0;width:var(--dockw,310px);border-radius:0;border-width:0 0 0 1px;box-shadow:none;z-index:9} #dock .cols{flex:1 1 0;height:auto} #dock .hint{margin-top:auto}
+ body.docked #tl{width:calc(100% - var(--dockw,310px))} body.docked #rollwrap,body.docked #stepwrap,body.docked #mixer,body.docked #soundview.pinned{margin-right:var(--dockw,310px)}
  .picker .item{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
  .picker .hint{padding:4px 10px 8px;color:var(--dim);font-size:12px}
  #foot{flex:0 0 auto;display:flex;gap:14px;align-items:center;padding:2px 10px;background:var(--bg);border-top:1px solid var(--edge);color:var(--faint);font-size:12px}
@@ -140,7 +142,8 @@
 #soundview button{padding:1px 10px;font-size:12px;min-height:0}
 .sv-rows{display:flex;flex-direction:column;gap:6px} .sv-rows[hidden],.sv-plugin[hidden],#soundview button[hidden]{display:none}
 .sv-row{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch}
-.sv-box{flex:1 1 200px;min-width:0;display:flex;flex-direction:column;background:color-mix(in srgb,var(--bg) 55%,transparent);border-radius:7px} .sv-box.wide{flex:1.55 1 290px}
+.sv-box[hidden],.sv-knob[hidden]{display:none!important}
+.sv-box{flex:1 1 170px;min-width:0;display:flex;flex-direction:column;background:color-mix(in srgb,var(--bg) 55%,transparent);border-radius:7px} .sv-box.wide{flex:1.55 1 290px}
 .sv-box h4{margin:0;padding:3px 8px;text-align:center;font-size:11.5px;text-transform:uppercase;background:color-mix(in srgb,var(--control) 80%,transparent);border-radius:7px}
 .sv-body{flex:1;display:flex;gap:6px;padding:4px 8px 6px} .sv-list{flex:1;min-width:0;display:flex;flex-direction:column}
 .sv-curve,#soundview canvas.sv-pad{flex:0 0 40%;width:40%;align-self:stretch;min-height:80px}
@@ -186,7 +189,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 .phone #tl{min-height:0}
 .phone[data-tab=notes] #tl,.phone[data-tab=steps] #tl,.phone[data-tab=pads] #tl{display:none}
 .phone #rollwrap,.phone #stepwrap{flex:1 1 0;min-height:0;border-top:0}
-.phone #rollbar{overflow-x:auto;white-space:nowrap;flex-wrap:nowrap} .phone #rollbar>*{flex:none} .phone #stepbar{overflow-x:auto} .phone #steptitle{display:none}
+.phone #rollbar{padding-right:10px!important;overflow-x:auto;white-space:nowrap;flex-wrap:nowrap} .phone #rollbar>*{flex:none} .phone #stepbar{overflow-x:auto} .phone #steptitle{display:none}
 .phone #mseg{padding:6px 8px 0} .phone #mseg button,.phone #mpadbar button{flex:1}
 .phone #mpadbar{display:none;padding:6px 8px} .phone[data-tab=pads] #mpadbar{display:flex}
 .phone #mpadbar .name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -235,7 +238,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
  <button id="rquant">Quantize (Q)</button>
 <button id="requal" title="Give notes the length of a note you click (L)">Equal length</button><button id="rgaps" title="Space notes like two notes you click (G)">Even gaps</button>
 <button id="rripple" title="Ripple: deleting a note, or Equal length, moves the later notes along">Ripple</button><button id="rothers" title="Show the other clips and tracks faintly behind the notes">Show others: off</button>
-<button id="rless" title="One bar shorter">- bar</button><button id="rmore" title="One bar longer">+ bar</button><button id="rmenu" title="All note tools (right-click in the notes)">Tools...</button><button id="rclose">Close (Esc)</button>
+<button id="rless" title="One bar shorter">- bar</button><button id="rmore" title="One bar longer">+ bar</button><button id="rmenu" title="All note tools (right-click in the notes)">Tools...</button><button id="rclose" title="Close (Esc)" aria-label="Close">&times;</button>
  <span>Double-click: new note. Drag: move / edge resizes. Arrows: transpose / nudge. [ ] length, M mute, Delete.</span></div>
  <canvas id="roll" tabindex="0"></canvas></div>
 <div id="stepwrap"><div id="stepbar"><b id="steptitle">Step sequencer</b><span id="stephint"></span>
@@ -255,7 +258,7 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 </div>
 <div id="tabs">
  <button id="tabnotes">Notes</button><button id="tabsteps" title="Step sequencer (G)">Steps</button>
- <span class="hint">Click a clip, then press <kbd>Enter</kbd> to edit its notes <kbd>G</kbd> <span>step sequencer</span></span>
+ <span class="space"></span>
  <button id="tabkb">Keyboard</button>
  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
  <button id="tabmixer" title="Mixer (X)">Mixer</button>

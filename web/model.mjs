@@ -13,7 +13,7 @@
 //             env: { custom, attack, decay, sustain, release }, envStash: [ { instrument, env } ],
 //             laneSet: [ lane block ] (own sound / pan / ARP / effects per take lane, index = lane), laneAuto: [ [ { beat, value } ] ]
 //             (a volume line per lane), minLanes (lanes added by hand), drumOrder ([] or a permutation of 0..15) }
-//   lane block = { muted, ownSound, cutoff, resonance, env, ownPan, pan, ownArp, arp, ownFx, effects }
+//   lane block = { muted, volume, ownSound, cutoff, resonance, env, ownPan, pan, ownArp, arp, ownFx, effects }
 // Edits take a song and return a NEW song (or null when nothing was done); the old one stays untouched (that is the undo).
 
 export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', 'pluck', 'strings', 'bell', 'lead',
@@ -24,7 +24,7 @@ export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', '
   'white noise', 'pink noise', 'brown noise', 'wind', 'waves', 'steam', 'crackle',
   'reese bass', 'fm bass', 'moog bass', 'wobble bass', 'rumble bass', 'pluck bass',
   'clarinet', 'oboe', 'bassoon', 'saxophone', 'trumpet', 'trombone', 'french horn', 'recorder', 'pan flute',
-  'xylophone', 'wood block', 'temple block', 'log drum', 'claves'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
+  'xylophone', 'wood block', 'temple block', 'log drum', 'claves', 'bloom'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
 export const INSTRUMENT_VST = 3;
 export const EFFECTS = ['none', 'delay', 'reverb', 'chorus', 'distortion', 'compressor', 'plugin'];   // EffectType order; the file says "plugin" for a VST
 export const EFFECT_VST = 6;
@@ -42,11 +42,12 @@ const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 export const newEnv = () => ({ custom: false, attack: f(0.01), decay: f(0.2), sustain: f(0.7), release: f(0.3) });
 // The extra sound controls of the built-in instruments (not the drum machine), all 0..1 (SoundPatch in engine/Song.h); the
 // defaults leave the sound as it is. The order is the snapshot's.
-export const newPatch = () => ({ detune: 0, spread: 0, glide: 0, lfoDelay: 0, lfoFreq: f(0.4), lfoAmt: 0, osc2Level: 0, osc2Pitch: 0.5, osc2Detune: 0.5 });
-export const PATCH_KEYS = Object.keys(newPatch());
+export const newPatch = () => ({ detune: 0, spread: 0, glide: 0, lfoDelay: 0, lfoFreq: f(0.4), lfoAmt: 0, osc2Level: 0, osc2Pitch: 0.5, osc2Detune: 0.5, extraFor: -1, extra0: -1, extra1: -1, extra2: -1, extra3: -1, extra4: -1 });
+const EXTRA_KEYS = ['extra0', 'extra1', 'extra2', 'extra3', 'extra4'];
+export const PATCH_KEYS = Object.keys(newPatch()).filter((k) => !k.startsWith('extra'));   // the 0..1 controls every instrument has
 export const newArp = () => ({ on: false, pattern: 0, rate: 2, octaves: 1, gate: f(0.6) });
 // Sound settings of a take lane or of a single clip; whatever is not "own" follows the track (or the lane).
-export const newLane = () => ({ muted: false, ownSound: false, cutoff: f(0.65), resonance: f(0.1), env: newEnv(), ownPan: false, pan: 0,
+export const newLane = () => ({ muted: false, volume: 1, ownSound: false, cutoff: f(0.65), resonance: f(0.1), env: newEnv(), ownPan: false, pan: 0,
   ownArp: false, arp: newArp(), ownFx: false, effects: [] });
 export const laneAny = (l) => l.ownSound || l.ownPan || l.ownFx || l.ownArp;
 export const clipOverrides = (c) => !!c.over && laneAny(c.over);
@@ -210,6 +211,7 @@ function readLaneBlock(lv) {
   const ls = newLane();
   if (!isObj(lv)) return ls;
   ls.muted = !!lv.muted;
+  if ('volume' in lv) ls.volume = f(clamp(num(lv.volume, 1), 0, 1));
   if ('cutoff' in lv) {
     ls.ownSound = true;
     ls.cutoff = f(clamp(num(lv.cutoff, 0.65), 0, 1));
@@ -238,6 +240,7 @@ const fxObj = (e) => ({ type: EFFECTS[e.type], bypass: e.bypass, p: [...e.p] });
 function laneBlockObject(ls, withMuted) {
   const o = {};
   if (withMuted && ls.muted) o.muted = true;
+  if (withMuted && ls.volume !== 1) o.volume = ls.volume;
   if (ls.ownSound) { o.cutoff = ls.cutoff; o.resonance = ls.resonance; if (ls.env.custom) Object.assign(o, envObj(ls.env)); }
   if (ls.ownPan) o.pan = ls.pan;
   if (ls.ownArp) o.arp = arpObj(ls.arp);
@@ -283,7 +286,10 @@ export function parseProject(root) {
     tr.colour = clamp(toInt(tvv.colour, -1), -1, 15);
     tr.autoSlot = clamp(toInt(tvv.autoSlot, -1), -1, 15);
     if (isObj(tvv.arp)) tr.arp = readArpObj(tvv.arp);
-    if (isObj(tvv.patch)) for (const k of PATCH_KEYS) tr.patch[k] = unit(tvv.patch[k], tr.patch[k]);
+    if (isObj(tvv.patch)) {
+      for (const k of PATCH_KEYS) tr.patch[k] = unit(tvv.patch[k], tr.patch[k]);
+      for (const k of EXTRA_KEYS) if (typeof tvv.patch[k] === 'number') { tr.patch[k] = unit(tvv.patch[k], 0); tr.patch.extraFor = tr.instrument; }
+    }
     if (isObj(tvv.env)) tr.env = readEnvObj(tvv.env);
     for (const ev of Array.isArray(tvv.envStash) ? tvv.envStash : []) {
       const k = INSTRUMENTS.indexOf(str(ev?.instrument));
@@ -293,7 +299,7 @@ export function parseProject(root) {
     if (Array.isArray(tvv.laneAuto))
       for (const lv of tvv.laneAuto) { tr.laneAuto.push(readLine(lv)); if (tr.laneAuto.length >= MAX_LANES) break; }
     if (Array.isArray(tvv.laneSet))
-      for (const lv of tvv.laneSet) { tr.laneSet.push(readLaneBlock(lv)); if (tr.laneSet.length >= MAX_LANES) break; }
+      for (const lv of tvv.laneSet) { const ls = readLaneBlock(lv); if (!tr.laneSet.length) ls.volume = 1; tr.laneSet.push(ls); if (tr.laneSet.length >= MAX_LANES) break; }
     for (const ev of Array.isArray(tvv.effects) ? tvv.effects : []) {
       if (tr.effects.length >= MAX_EFFECTS) break;
       const type = EFFECTS.indexOf(str(ev?.type));
@@ -357,6 +363,7 @@ export function projectToObject(song) {
     if (t.colour >= 0) o.colour = t.colour;
     if (t.autoSlot >= 0) o.autoSlot = t.autoSlot;
     const standard = newPatch(), changed = PATCH_KEYS.filter((k) => t.patch[k] !== standard[k]);
+    if (t.patch.extraFor === t.instrument) changed.push(...EXTRA_KEYS.filter((k) => t.patch[k] >= 0));
     if (changed.length) o.patch = Object.fromEntries(changed.map((k) => [k, t.patch[k]]));
     if (t.env.custom) o.env = envObj(t.env);
     if (t.envStash.length) o.envStash = t.envStash.map((s) => ({ instrument: fileInstrumentName(s.instrument), ...envObj(s.env) }));
@@ -659,6 +666,7 @@ export const deleteLane = (song, t, lane) => !validTrack(song, t) || laneCountOf
   tr.minLanes = Math.max(1, Math.min(tr.minLanes, n - 1));
   if (lane < tr.laneAuto.length) tr.laneAuto.splice(lane, 1);
   if (lane < tr.laneSet.length) tr.laneSet.splice(lane, 1);
+  if (tr.laneSet.length) tr.laneSet[0].volume = 1;   // (lane 1 has no fader of its own: it is the track's row)
   return true;
 });
 
@@ -773,6 +781,17 @@ export const moveTrack = (song, from, to) => !validTrack(song, from) || !validTr
 
 // Generic property change on a track / the song (cutoff, volume, name, mute, effects, ...). `change(trackCopy)` mutates a copy.
 export const changeTrack = (song, t, change) => !validTrack(song, t) ? null : edit(song, (s) => { change(s.tracks[t]); return done(s, t); });
+// A lane's own fader, on top of the track's (lanes below the first). Trailing blocks that say nothing are dropped.
+const laneDefault = (l) => !laneAny(l) && !l.muted && l.volume === 1;
+export function setLaneVolume(song, t, lane, volume) {
+  const v = f(clamp(volume, 0, 1));
+  if (!validTrack(song, t) || lane < 1 || lane >= MAX_LANES || (song.tracks[t].laneSet[lane]?.volume ?? 1) === v) return null;
+  return changeTrack(song, t, (tr) => {
+    while (tr.laneSet.length <= lane) tr.laneSet.push(newLane());
+    tr.laneSet[lane].volume = v;
+    while (tr.laneSet.length && laneDefault(tr.laneSet[tr.laneSet.length - 1])) tr.laneSet.pop();
+  });
+}
 // Tone / decay an instrument starts with (cutoff, resonance), as startingTone in engine/Song.h.
 export const startingTone = (instrument) => (START_SOUND[INSTRUMENTS[instrument]] ?? [0.55, 0.5]).map(f);
 const START_SOUND = { synth: [0.65, 0.1], drums: [1, 0.5], piano: [0.5, 0.5], bass: [0.45, 0.4], organ: [0.6, 0.5], pluck: [0.7, 0.6],

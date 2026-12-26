@@ -1,4 +1,5 @@
 #include "Core.h"
+#include "InstrumentExtras.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -79,6 +80,8 @@ void Core::applyTrackSettings(const Song& src)
         p.detune = tr.patch.detune; p.spread = tr.patch.spread; p.glide = tr.patch.glide;
         p.lfoDelay = tr.patch.lfoDelay; p.lfoFreq = tr.patch.lfoFreq; p.lfoAmt = tr.patch.lfoAmt;
         p.osc2Level = tr.patch.osc2Level; p.osc2Pitch = tr.patch.osc2Pitch; p.osc2Detune = tr.patch.osc2Detune;
+        for (int k = 0; k < numSoundExtras; ++k)
+            p.extra[k] = extras::value(tr, k);
         setInstrument(t, tr.instrument);
     }
     masterVolume = src.masterVolume;
@@ -474,6 +477,23 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             if (slotHasEngines(tr, l) && laneSets[t][l].load() != nullptr && (!trackArp || slotCfg(tr, l).ownArp))
                 laneMask[t] |= 1u << l;
     }
+    // A lane moved to engines of its own or back (e.g. its fader left 100 %): notes sounding in the old engine would never
+    // get their note-off, so that engine is released and the notes are started again where they belong now.
+    unsigned addedMask[maxTracks] = {};
+    bool moved[maxTracks] = {};
+    for (int t = 0; t < maxTracks; ++t)
+    {
+        const unsigned removed = prevLaneMask[t] & ~laneMask[t];
+        addedMask[t] = laneMask[t] & ~prevLaneMask[t];
+        moved[t] = isPlaying && prevLaneMask[t] != laneMask[t];
+        prevLaneMask[t] = laneMask[t];
+        if (!moved[t])
+            continue;
+        synths[t].allNotesOff(); drums[t].allNotesOff(); pianos[t].allNotesOff(); tones[t].allNotesOff();
+        for (int l = 0; l < maxLaneSets; ++l)
+            if ((removed >> l) & 1u)
+                if (auto* ls = laneSets[t][l].load()) { ls->synth.allNotesOff(); ls->drum.allNotesOff(); ls->piano.allNotesOff(); ls->tone.allNotesOff(); }
+    }
     if (armedTrack.load() >= 0)
         for (const auto& e : live)
             if (e.pos >= 0 && e.pos < n)
@@ -507,13 +527,13 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         for (int t = 0; t < numTracks && !silentTake; ++t)
         {
             songEvents.clear();
-            scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, songEvents, ~laneMask[t]);
+            scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow || moved[t], songEvents, ~laneMask[t], true);
             trackEvents[t].insert(trackEvents[t].end(), songEvents.begin(), songEvents.end());
             for (int l = 0; l < maxLaneSets; ++l)
                 if ((laneMask[t] >> l) & 1u)
                 {
                     auto& le = laneSets[t][l].load()->events;
-                    scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow, le, 1u << l);
+                    scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow || (moved[t] && ((addedMask[t] >> l) & 1u) != 0), le, 1u << l);
                     sortByPosition(le);
                 }
         }
@@ -593,6 +613,8 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             dst.detune = src.detune.load(); dst.spread = src.spread.load(); dst.glide = src.glide.load();
             dst.lfoDelay = src.lfoDelay.load(); dst.lfoFreq = src.lfoFreq.load(); dst.lfoAmt = src.lfoAmt.load();
             dst.osc2Level = src.osc2Level.load(); dst.osc2Pitch = src.osc2Pitch.load(); dst.osc2Detune = src.osc2Detune.load();
+            for (int k = 0; k < numSoundExtras; ++k)
+                dst.extra[k] = src.extra[k].load();
             if (cfg.ownSound)
             {
                 dst.cutoff = cfg.cutoff; dst.resonance = cfg.resonance;
@@ -636,6 +658,12 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                     g1 = isPlaying ? autoVolumeAt(line, ((double) position.load() + n) / sb) : g0;
                 }
             }
+            // The lane's own fader.
+            const float fader = t < numTracks ? laneSettingsOf(s->tracks[(size_t) t], slotLane(s->tracks[(size_t) t], l)).volume : 1.0f;
+            const float fader0 = ls->lastVolume < 0.0f ? fader : ls->lastVolume;
+            ls->lastVolume = glide(fader0, fader, n, sr);
+            g0 *= fader0;
+            g1 *= ls->lastVolume;
             // Own effects: the lane runs through its own chain and joins after the track's effects (the track's do not touch it).
             const bool ownFx = cfg.ownFx && fxGuard.isLocked();
             if (ownFx)
@@ -669,24 +697,29 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
             for (int i = 0; i < n; ++i)
                 engView.channel[c][i] += postFx[c][(size_t) i];
 
-        const auto g = trackGain(t < numTracks ? &s->tracks[(size_t) t] : nullptr, synths[t].params.volume.load(), synths[t].params.mute.load(),
+        // Fader, mute and balance glide from where the last block left them; the volume line comes on top.
+        const float levelTarget = synths[t].params.mute.load() ? 0.0f : synths[t].params.volume.load();
+        const float panTarget = synths[t].params.pan.load();
+        const float level0 = fadersKnown[t] ? levelNow[t] : levelTarget, pan0 = fadersKnown[t] ? panNow[t] : panTarget;
+        const float level1 = levelNow[t] = glide(level0, levelTarget, n, sr);
+        const float pan1 = panNow[t] = glide(pan0, panTarget, n, sr);
+        fadersKnown[t] = true;
+        const auto g = trackGain(t < numTracks ? &s->tracks[(size_t) t] : nullptr, 1.0f, false,
                                  (double) position.load(), n, isPlaying, sr, s->bpm);
-        const float gain0 = g.start, gain1 = g.end;
+        const float gain0 = g.start * level0, gain1 = g.end * level1;
         {
             float blockPeak = 0.0f;
             for (int c = 0; c < std::min(2, outChannels); ++c)
                 for (int i = 0; i < n; ++i)
                     blockPeak = std::max(blockPeak, std::abs(engView.channel[c][i]));
-            blockPeak *= g.loudest;
+            blockPeak *= g.loudest * std::max(level0, level1);
             float cur = trackPeak[t].load();
             while (blockPeak > cur && !trackPeak[t].compare_exchange_weak(cur, blockPeak)) {}
         }
-        const float pan = synths[t].params.pan.load();   // balance: the centre stays at full level
         for (int c = 0; c < outChannels; ++c)
         {
-            const float side = panSide(c, pan);
-            float startGain = gain0 * side;
-            const float increment = (gain1 * side - startGain) / (float) n;
+            float startGain = gain0 * panSide(c, pan0);   // balance: the centre stays at full level
+            const float increment = (gain1 * panSide(c, pan1) - startGain) / (float) n;
             const float* src = engView.channel[c];
             float* d = out[c];
             for (int i = 0; i < n; ++i)
@@ -699,7 +732,10 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
 
     // Master level (the metronome stays outside it) and master meter.
     {
-        const float mg = masterVolume.load();
+        const float masterTarget = masterVolume.load();
+        const float mg0 = masterKnown ? masterNow : masterTarget;
+        const float mg1 = masterNow = glide(mg0, masterTarget, n, sr);
+        masterKnown = true;
         if (stopFade.active())
         {
             float g0 = 1.0f, g1 = 1.0f;
@@ -727,7 +763,9 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         float peak = 0.0f;
         for (int c = 0; c < outChannels; ++c)
         {
-            for (int i = 0; i < n; ++i) out[c][i] *= mg;
+            float mg = mg0;
+            const float masterStep = (mg1 - mg0) / (float) n;
+            for (int i = 0; i < n; ++i) { out[c][i] *= mg; mg += masterStep; }
             if (c < 2)
                 for (int i = 0; i < n; ++i)
                     peak = std::max(peak, std::abs(out[c][i]));

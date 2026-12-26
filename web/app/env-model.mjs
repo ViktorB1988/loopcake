@@ -28,6 +28,7 @@ const ENVS = {
   recorder: () => [0.05, 0.1, 0.9, 0.10], 'pan flute': () => [0.06, 0.1, 0.9, 0.15], xylophone: (d) => [0.001, 0.25 + 0.8 * d, 0, 0.10],
   'wood block': (d) => [0.001, 0.06 + 0.2 * d, 0, 0.03], 'temple block': (d) => [0.001, 0.18 + 0.5 * d, 0, 0.05],
   'log drum': (d) => [0.001, 0.4 + d, 0, 0.15], claves: (d) => [0.001, 0.05 + 0.15 * d, 0, 0.02],
+  bloom: (d) => [0.7, 0.5, 0.9, 2 + 2.5 * d],
 };
 
 // Drums, the piano and plugins have no envelope to edit.

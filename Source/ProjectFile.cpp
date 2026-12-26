@@ -187,6 +187,9 @@ namespace ProjectFile
                 put("detune", sp.detune, d.detune);       put("spread", sp.spread, d.spread);       put("glide", sp.glide, d.glide);
                 put("lfoDelay", sp.lfoDelay, d.lfoDelay); put("lfoFreq", sp.lfoFreq, d.lfoFreq);    put("lfoAmt", sp.lfoAmt, d.lfoAmt);
                 put("osc2Level", sp.osc2Level, d.osc2Level); put("osc2Pitch", sp.osc2Pitch, d.osc2Pitch); put("osc2Detune", sp.osc2Detune, d.osc2Detune);
+                if (sp.extraFor == (int) track.instrument)
+                    for (int k = 0; k < numSoundExtras; ++k)
+                        put(("extra" + juce::String(k)).toRawUTF8(), sp.extra[k], d.extra[k]);
                 const juce::var patch(po);
                 if (po->getProperties().size() > 0)
                     t->setProperty("patch", patch);
@@ -259,6 +262,8 @@ namespace ProjectFile
                     auto* lo = new juce::DynamicObject();
                     if (ls.muted)
                         lo->setProperty("muted", true);
+                    if (ls.volume != 1.0f)
+                        lo->setProperty("volume", (double) ls.volume);
                     if (ls.ownSound)
                     {
                         lo->setProperty("cutoff", (double) ls.cutoff);
@@ -440,6 +445,15 @@ namespace ProjectFile
                         take("detune", sp.detune); take("spread", sp.spread); take("glide", sp.glide);
                         take("lfoDelay", sp.lfoDelay); take("lfoFreq", sp.lfoFreq); take("lfoAmt", sp.lfoAmt);
                         take("osc2Level", sp.osc2Level); take("osc2Pitch", sp.osc2Pitch); take("osc2Detune", sp.osc2Detune);
+                        for (int k = 0; k < numSoundExtras; ++k)
+                        {
+                            const auto x = po.getProperty(juce::Identifier("extra" + juce::String(k)), {});
+                            if (! x.isVoid())
+                            {
+                                sp.extra[k] = juce::jlimit(0.0f, 1.0f, (float) (double) x);
+                                sp.extraFor = (int) track.instrument;
+                            }
+                        }
                     }
                     const auto ev = tv.getProperty("env", {});
                     if (ev.isObject())
@@ -491,6 +505,8 @@ namespace ProjectFile
                     {
                         LaneSettings ls;
                         ls.muted = (bool) lv.getProperty("muted", false);
+                        if (!track.laneSet.empty())   // (lane 1 has no fader of its own: it is the track's row)
+                            ls.volume = juce::jlimit(0.0f, 1.0f, (float) (double) lv.getProperty("volume", 1.0));
                         if (lv.hasProperty("cutoff"))
                         {
                             ls.ownSound = true;

@@ -76,6 +76,11 @@ PianoRollComponent::PianoRollComponent(Song& s, Sequencer& q) : song(s), sequenc
     othersButton.setTooltip("What is shown faintly behind the notes to line things up: nothing, the track's other clips, or other clips and other tracks");
     othersButton.onClick = [this] { setContextMode((contextMode + 1) % 3); };
     addAndMakeVisible(othersButton);
+    closeButton.setTooltip("Close");
+    closeButton.setWantsKeyboardFocus(false);
+    closeButton.setMouseClickGrabsKeyboardFocus(false);
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible(closeButton);
     for (auto* b : { &barsLess, &barsMore })
     {
         b->setWantsKeyboardFocus(false);
@@ -123,7 +128,7 @@ void PianoRollComponent::updateContextButton()
 void PianoRollComponent::applyColours()
 {
     // The buttons in the top right are outlined in the tool colour; a switched-on one is filled.
-    for (auto* btn : { &snapButton, &quantizeNotesButton, &equalButton, &gapButton, &othersButton, &barsLess, &barsMore, &arpButton, &arpMoreButton })
+    for (auto* btn : { &snapButton, &quantizeNotesButton, &equalButton, &gapButton, &othersButton, &barsLess, &barsMore, &arpButton, &arpMoreButton, &closeButton })
     {
         btn->setComponentID("tool");   // outlined; filled while switched on
         btn->setColour(juce::TextButton::textColourOffId, Palette::toolButton);
@@ -287,16 +292,17 @@ void PianoRollComponent::reload()
 
 void PianoRollComponent::resized()
 {
-    snapButton.setBounds(getWidth() - 96, 1, 90, toolH - 3);
-    equalButton.setBounds(getWidth() - 206, 1, 104, toolH - 3);
-    gapButton.setBounds(getWidth() - 306, 1, 94, toolH - 3);
-    quantizeNotesButton.setBounds(getWidth() - 396, 1, 80, toolH - 3);
-    closeGapToggle.setBounds(getWidth() - 492, 1, 96, toolH - 3);
-    arpButton.setBounds(getWidth() - 566, 1, 46, toolH - 3);
-    arpMoreButton.setBounds(getWidth() - 518, 1, 20, toolH - 3);   // sits right next to ARP like one split button
-    othersButton.setBounds(getWidth() - 714, 1, 140, toolH - 3);
-    barsMore.setBounds(getWidth() - 784, 1, 62, toolH - 3);
-    barsLess.setBounds(getWidth() - 852, 1, 62, toolH - 3);
+    closeButton.setBounds(getWidth() - 28, 1, 22, toolH - 3);
+    snapButton.setBounds(getWidth() - 124, 1, 90, toolH - 3);
+    equalButton.setBounds(getWidth() - 234, 1, 104, toolH - 3);
+    gapButton.setBounds(getWidth() - 334, 1, 94, toolH - 3);
+    quantizeNotesButton.setBounds(getWidth() - 424, 1, 80, toolH - 3);
+    closeGapToggle.setBounds(getWidth() - 520, 1, 96, toolH - 3);
+    arpButton.setBounds(getWidth() - 594, 1, 46, toolH - 3);
+    arpMoreButton.setBounds(getWidth() - 546, 1, 20, toolH - 3);   // sits right next to ARP like one split button
+    othersButton.setBounds(getWidth() - 742, 1, 140, toolH - 3);
+    barsMore.setBounds(getWidth() - 812, 1, 62, toolH - 3);
+    barsLess.setBounds(getWidth() - 880, 1, 62, toolH - 3);
     hScroll.setBounds(keyW(), getHeight() - sbH, juce::jmax(0, getWidth() - keyW()), sbH);
     updateScrollBar();
 }

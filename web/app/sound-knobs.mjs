@@ -37,6 +37,46 @@ const patchKnob = (name, key, text = percent, centred = false, works = pitched) 
   id: 'patch.' + key, name, works, get: (tr) => tr.patch[key], standard: () => M.newPatch()[key], set: (tr, v) => { tr.patch[key] = f(v); }, text, centred,
 });
 
+// ---- the settings only some instruments have (engine/InstrumentExtras.h): [name, standard, Hz of a value (for a frequency or speed)].
+// At its standard value the instrument sounds as designed.
+const noiseHz = (v) => 60 * 250 ** v;   // 60 Hz .. 15 kHz
+const gustHz = (v) => 0.17 * 8 ** (2 * v - 1);
+const waveHz = (v) => 0.12 * 6 ** (2 * v - 1);
+const pulseHz = (v) => 0.5 * 24 ** v;
+const wobbleHz = (v) => 2.5 * 4 ** (2 * v - 1);
+const NOISE = [['Freq', 0.5, noiseHz], ['Focus', 0], ['Random', 0], ['Grain', 0], ['Smooth', 0.5]];
+const EXTRAS = {
+  'white noise': NOISE, 'pink noise': NOISE, 'brown noise': NOISE,
+  wind: [['Speed', 0.5, gustHz], ['Gusts', 0.5], ['Whistle', 0.5], ['Random', 0]],
+  waves: [['Speed', 0.5, waveHz], ['Depth', 0.85]],
+  steam: [['Speed', 0.3, pulseHz], ['Pulse', 0], ['Random', 0], ['Grain', 0]],
+  crackle: [['Density', 0.5], ['Length', 0.5]],
+  'wobble bass': [['Speed', 0.5, wobbleHz], ['Depth', 1]],
+};
+export const MAX_EXTRAS = 5;
+export const extrasOf = (tr) => (tr && EXTRAS[M.INSTRUMENTS[tr.instrument]]) || [];
+// The value a track plays setting k of its instrument with (its own one, else the standard).
+export function extraValue(tr, k) {
+  const spec = extrasOf(tr)[k];
+  if (!spec) return 0;
+  const own = tr.patch.extraFor === tr.instrument ? tr.patch['extra' + k] : -1;
+  return own >= 0 ? own : f(spec[1]);
+}
+export function setExtra(tr, k, v) {
+  if (tr.patch.extraFor !== tr.instrument) {   // those of another instrument mean something else
+    for (let i = 0; i < MAX_EXTRAS; ++i) tr.patch['extra' + i] = -1;
+    tr.patch.extraFor = tr.instrument;
+  }
+  tr.patch['extra' + k] = f(v);
+}
+const hzText = (hz) => (hz >= 1000 ? (hz / 1000).toFixed(1) + ' kHz' : hz.toFixed(hz < 10 ? 2 : 0) + ' Hz');
+const extraKnob = (k) => ({
+  id: 'extra.' + k, extra: k, works: (tr) => builtIn(tr) && k < extrasOf(tr).length, get: (tr) => extraValue(tr, k),
+  standard: (tr) => f(extrasOf(tr)[k]?.[1] ?? 0), set: (tr, v) => setExtra(tr, k, v),
+  text: (v, tr) => { const hz = extrasOf(tr)[k]?.[2]; return hz ? hzText(hz(v)) : percent(v); },
+});
+const instrumentName = (tr) => { const n = M.INSTRUMENTS[tr.instrument] ?? ''; return n.charAt(0).toUpperCase() + n.slice(1); };
+
 // Two rows of boxes; `graphic` is drawn beside the sliders.
 export const GROUPS = [
   { title: 'Amp envelope', row: 0, graphic: 'curve', knobs: [envKnob('Attack', 'attack', true), envKnob('Decay', 'decay', true), envKnob('Sustain', 'sustain', false), envKnob('Release', 'release', true)] },
@@ -46,12 +86,15 @@ export const GROUPS = [
     patchKnob('Pitch', 'osc2Pitch', (v) => signed(Math.round((v - 0.5) * 48), ' st'), true),
     patchKnob('Fine', 'osc2Detune', (v) => signed(Math.round((v - 0.5) * 100), ' cents'), true)] },
   { title: 'Unison', row: 1, knobs: [patchKnob('Detune', 'detune'), patchKnob('Spread', 'spread')] },
+  // the instrument's own settings: titled with its name, shown only if it has any
+  { title: 'Special', row: 1, special: true, knobs: Array.from({ length: MAX_EXTRAS }, (_, k) => extraKnob(k)) },
   { title: 'Output', row: 1, knobs: [{ id: 'volume', name: 'Volume', works: () => true, get: (tr) => tr.volume, standard: () => M.newTrack().volume, set: (tr, v) => { tr.volume = f(v); }, text: percent }] },
 ];
 
 // Outside the synth, cutoff and resonance are the instrument's tone and decay.
-export const groupTitle = (group, tr) => (group.title === 'Filter' && tr && M.INSTRUMENTS[tr.instrument] !== 'synth' ? 'Tone' : group.title);
+export const groupTitle = (group, tr) => (group.special && tr ? instrumentName(tr) : group.title === 'Filter' && tr && M.INSTRUMENTS[tr.instrument] !== 'synth' ? 'Tone' : group.title);
 export const knobName = (knob, tr) => {
+  if (knob.extra !== undefined) return extrasOf(tr)[knob.extra]?.[0] ?? '';
   if (!tr || M.INSTRUMENTS[tr.instrument] === 'synth') return knob.name;
   return knob.id === 'cutoff' ? 'Tone' : knob.id === 'resonance' ? 'Decay' : knob.name;
 };

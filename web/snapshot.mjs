@@ -1,4 +1,4 @@
-// Song model (web/model.mjs) -> flat snapshot for the wasm engine. Layout: engine/SongSnapshot.h (version 3).
+// Song model (web/model.mjs) -> flat snapshot for the wasm engine. Layout: engine/SongSnapshot.h (version 4).
 // Float fields are already Math.fround-ed by the model, exactly like the C++ floats.
 
 import { PATCH_KEYS } from './model.mjs';
@@ -11,7 +11,7 @@ function pushEffects(o, effects) {
 }
 
 function pushLane(o, ls) {
-  o.push(ls.muted ? 1 : 0, ls.ownSound ? 1 : 0, ls.cutoff, ls.resonance, ls.env.custom ? 1 : 0, ls.env.attack, ls.env.decay, ls.env.sustain, ls.env.release,
+  o.push(ls.muted ? 1 : 0, ls.volume ?? 1, ls.ownSound ? 1 : 0, ls.cutoff, ls.resonance, ls.env.custom ? 1 : 0, ls.env.attack, ls.env.decay, ls.env.sustain, ls.env.release,
     ls.ownPan ? 1 : 0, ls.pan, ls.ownArp ? 1 : 0, ls.arp.on ? 1 : 0, ls.arp.pattern, ls.arp.rate, ls.arp.octaves, ls.arp.gate, ls.ownFx ? 1 : 0);
   pushEffects(o, ls.effects);
 }
@@ -22,12 +22,13 @@ function pushLine(o, line) {
 }
 
 export function writeSnapshot(song) {
-  const o = [3, song.bpm, song.master, song.timeSigNum, song.timeSigDen, song.tracks.length];
+  const o = [4, song.bpm, song.master, song.timeSigNum, song.timeSigDen, song.tracks.length];
   for (const t of song.tracks) {
     o.push(t.instrument, t.cutoff, t.resonance, t.volume, t.pan, t.mute ? 1 : 0,
       t.env.custom ? 1 : 0, t.env.attack, t.env.decay, t.env.sustain, t.env.release,
       t.arp.on ? 1 : 0, t.arp.pattern, t.arp.rate, t.arp.octaves, t.arp.gate);
     for (const key of PATCH_KEYS) o.push(t.patch[key]);
+    for (const key of ['extraFor', 'extra0', 'extra1', 'extra2', 'extra3', 'extra4']) o.push(t.patch[key]);
     pushEffects(o, t.effects);
     pushLine(o, t.volumeAuto);
     const sets = t.laneSet.slice(0, LANES);

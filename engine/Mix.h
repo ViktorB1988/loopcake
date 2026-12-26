@@ -2,6 +2,7 @@
 
 #include "Song.h"
 #include <algorithm>
+#include <cmath>
 
 namespace engine
 {
@@ -9,6 +10,15 @@ namespace engine
     inline float panSide(int channel, float pan)
     {
         return channel == 0 ? std::min(1.0f, 1.0f - pan) : channel == 1 ? std::min(1.0f, 1.0f + pan) : 1.0f;
+    }
+
+    // Where a level or balance stands after this block of n samples on its way to `target`. It gets there over some
+    // milliseconds: a jump once per block would be heard as crackling while a fader is dragged.
+    inline float glide(float current, float target, int n, double sampleRate)
+    {
+        if (std::abs(target - current) < 1.0e-4f)
+            return target;
+        return current + (target - current) * (float) (1.0 - std::exp(-(double) n / (0.015 * sampleRate)));
     }
 
     struct BlockGain { float start = 1.0f, end = 1.0f, loudest = 1.0f; };

@@ -1147,9 +1147,9 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             for (int l = 1; l < laneCount(t); ++l)
             {
                 const auto& ls = laneSettingsOf(tr, l);
-                g.setColour(dim);
+                g.setColour(tr.mute || ls.muted ? dim : text);   // like the track's name
                 g.setFont(Palette::fs(11.0f));
-                g.drawText("Lane " + juce::String(l + 1), 10, clipTop(t, l) + headerRow(t, 4, 8), headerW - 50, 16, juce::Justification::left);
+                g.drawText("Lane " + juce::String(l + 1), 22, clipTop(t, l) + headerRow(t, 4, 8), headerW - 50, 16, juce::Justification::left);
                 {
                     const bool so = l < 32 && ((soloedLanes[t] >> l) & 1u) != 0;
                     const auto sr = laneSoloRect(t, l).toFloat();
@@ -1189,38 +1189,36 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 }
             }
 
-        // the track fader: a hairline with scale marks and a small round knob
+        // the faders: a wedge that grows to the right, filled up to the level (the track's, and one per lane below the first)
+        auto drawFader = [&](juce::Rectangle<int> area, float volume, bool silent, bool held, float playing)
         {
-            const auto v = volumeRect(t).toFloat();
-            const float level = juce::jlimit(0.0f, 1.0f, tr.volume);
-            const float y = v.getBottom() - level * v.getHeight();
-            const float cx = v.getCentreX();
-            const auto colour = Palette::trackColour(effectiveColour(tr)).withMultipliedSaturation(tr.mute ? 0.25f : 1.0f)
-                                    .withAlpha(tr.mute ? 0.45f : 1.0f);
+            const auto v = area.toFloat();
+            const float level = juce::jlimit(0.0f, 1.0f, volume);
+            const float x = v.getX() + level * v.getWidth();
+            const float cy = v.getCentreY();
+            const auto colour = Palette::trackColour(effectiveColour(tr)).withMultipliedSaturation(silent ? 0.25f : 1.0f)
+                                    .withAlpha(silent ? 0.45f : 1.0f);
 
-            g.setColour(dim.withAlpha(0.3f));
-            for (int k = 0; k <= 4; ++k)   // scale marks at both sides of the line
+            juce::Path wedge;
+            wedge.addTriangle(v.getX(), cy + 5.0f, v.getRight(), cy + 5.0f, v.getRight(), cy - 5.0f);
+            g.setColour(dim.withAlpha(0.25f));
+            g.fillPath(wedge);
             {
-                const float my = v.getY() + v.getHeight() * (float) k / 4.0f;
-                g.fillRect(cx - 7.0f, my - 0.5f, 3.0f, 1.0f);
-                g.fillRect(cx + 4.0f, my - 0.5f, 3.0f, 1.0f);
+                juce::Graphics::ScopedSaveState state(g);
+                g.reduceClipRegion(juce::Rectangle<float>(v.getX(), cy - 6.0f, x - v.getX(), 12.0f).getSmallestIntegerContainer());
+                g.setColour(colour.withMultipliedAlpha(0.45f));
+                g.fillPath(wedge);
             }
-
-            const juce::Rectangle<float> line(cx - 1.0f, v.getY(), 2.0f, v.getHeight());
-            g.setColour(dim.withAlpha(0.22f));
-            g.fillRoundedRectangle(line, 1.0f);
-            g.setColour(colour);
-            g.fillRoundedRectangle(line.withTop(y), 1.0f);
-
-            const float r = volumeDragTrack == t ? 5.5f : 4.5f;   // a little bigger while held
-            const juce::Rectangle<float> knob(cx - r, y - r, 2.0f * r, 2.0f * r);
-            g.setColour(bg);
-            g.fillEllipse(knob.expanded(1.0f));   // a thin gap sets the knob off from the line and marks
-            g.setColour(colour);
-            g.fillEllipse(knob);
-            if (volumeDragTrack == t)
+            if (playing > 0.001f)   // what is being played right now lights up inside the wedge
             {
-                const juce::Rectangle<float> label(v.getX() - 58.0f, juce::jlimit(v.getY(), v.getBottom() - 16.0f, y - 8.0f), 54.0f, 16.0f);
+                juce::Graphics::ScopedSaveState state(g);
+                g.reduceClipRegion(juce::Rectangle<float>(v.getX(), cy - 6.0f, v.getWidth() * juce::jmin(1.0f, playing), 12.0f).getSmallestIntegerContainer());
+                g.setColour(playing > 0.95f ? rec : playing > 0.7f ? muted : colour.brighter(0.25f));
+                g.fillPath(wedge);
+            }
+            if (held)
+            {
+                const juce::Rectangle<float> label(juce::jlimit(v.getX(), v.getRight() - 54.0f, x - 27.0f), v.getY() - 17.0f, 54.0f, 16.0f);
                 g.setColour(bg);
                 g.fillRoundedRectangle(label, 3.0f);
                 g.setColour(text);
@@ -1228,17 +1226,13 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                 g.drawText(level < 0.001f ? juce::String("-inf dB") : juce::String(20.0f * std::log10(level), 1) + " dB",
                            label, juce::Justification::centred);
             }
-        }
+        };
+        drawFader(volumeRect(t), tr.volume, tr.mute, volumeDragTrack == t && volumeDragLane < 1,
+                  t < maxTracks ? meterLevels[t] : 0.0f);
+        for (int l = 1; l < laneCount(t); ++l)
+            drawFader(laneVolumeRect(t, l), laneSettingsOf(tr, l).volume, tr.mute || laneSettingsOf(tr, l).muted,
+                      volumeDragTrack == t && volumeDragLane == l, 0.0f);
 
-        // level meter: thin bar along the bottom of the header
-        {
-            const float lv = juce::jlimit(0.0f, 1.0f, t < maxTracks ? meterLevels[t] : 0.0f);
-            const juce::Rectangle<float> mr(8.0f, (float) (top + laneHeight(t) - 6), (float) headerW - 18.0f, 3.0f);
-            g.setColour(track);
-            g.fillRoundedRectangle(mr, 1.5f);
-            g.setColour(lv > 0.95f ? rec : lv > 0.7f ? muted : Palette::trackColour(effectiveColour(song.tracks[(size_t) t])));
-            g.fillRoundedRectangle(mr.withWidth(mr.getWidth() * lv), 1.5f);
-        }
 
     }
     // Clear separation between tracks: a dark band (with a thin edge) under every lane and header.
@@ -1343,19 +1337,24 @@ void TimelineComponent::paintRulerBand(juce::Graphics& g)
                 hidden = hidden || ((double) k * barLen >= r.s - 1.0e-9 && (double) k * barLen < r.e - 1.0e-9);
             if (hidden)
                 continue;
-            if (ppb >= 34.0)   // room enough: bar.beat numbers (1.1, 1.2, 1.3, 1.4, 2.1 ...)
+            // Top row: the bar number. Bottom row: the beats of the bar, while there is room for them.
+            if (ppb >= 13.0 || k % labelStep == 0)
             {
+                g.setColour(dim);
+                g.setFont(Palette::fs(12.0f));
+                g.drawText(juce::String(k + 1), (int) x + 4, 3, 40, 17, juce::Justification::left);
+            }
+            if (ppb >= 13.0)
+            {
+                g.setColour(dim.withAlpha(0.65f));
+                g.setFont(Palette::fs(10.0f));
                 for (int j = 0; (double) j < barLen - 1.0e-9; ++j)
                 {
                     const float bx = beatToX((double) k * barLen + j);
-                    g.setColour(dim.withAlpha(j == 0 ? 1.0f : 0.65f));
-                    g.drawText(juce::String(k + 1) + "." + juce::String(j + 1), (int) bx + 4, 4, 40, 18, juce::Justification::left);
+                    if (j > 0)
+                        g.fillRect(bx, (float) rulerH - 16.0f, 1.0f, 15.0f);
+                    g.drawText(juce::String(j + 1), (int) bx + 4, 21, 20, 15, juce::Justification::left);
                 }
-            }
-            else if (k % labelStep == 0)
-            {
-                g.setColour(dim);
-                g.drawText(juce::String(k + 1), (int) x + 4, 4, 40, 18, juce::Justification::left);
             }
         }
         for (int i = 0; i < (int) song.markers.size(); ++i)   // section marker flags
@@ -1417,11 +1416,14 @@ void TimelineComponent::setFilterFromX(int t, int which, int x)
         onSetFilter(t, which, juce::jlimit(0.0f, 1.0f, (float) (x - f.getX()) / (float) f.getWidth()));
 }
 
-void TimelineComponent::setVolumeFromY(int t, int y)
+void TimelineComponent::setVolumeFromX(int t, int x)
 {
-    const auto v = volumeRect(t);
-    if (onSetVolume)
-        onSetVolume(t, juce::jlimit(0.0f, 1.0f, (float) (v.getBottom() - y) / (float) v.getHeight()));
+    const auto v = volumeDragLane < 1 ? volumeRect(t) : laneVolumeRect(t, volumeDragLane);
+    const float value = juce::jlimit(0.0f, 1.0f, (float) (x - v.getX()) / (float) v.getWidth());
+    if (volumeDragLane < 1 && onSetVolume)
+        onSetVolume(t, value);
+    else if (volumeDragLane >= 1 && onSetLaneVolume)
+        onSetLaneVolume(t, volumeDragLane, value);
     repaint();
 }
 
@@ -1497,7 +1499,7 @@ void TimelineComponent::deselectEverything()
 juce::Rectangle<int> TimelineComponent::markerRect(int i, double beat) const
 {
     const float tw = juce::Font(juce::FontOptions(Palette::fs(12.0f))).boldened().getStringWidthFloat(juce::String::fromUTF8(song.markers[(size_t) i].name.c_str()));
-    return { (int) beatToX(beat), 3, juce::jlimit(22, 180, (int) tw + 12), rulerH - 7 };
+    return { (int) beatToX(beat), 3, juce::jlimit(22, 180, (int) tw + 12), 17 };
 }
 
 int TimelineComponent::markerAt(int x, int y) const
@@ -1952,7 +1954,15 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         if (!isCollapsed(t) && volumeRect(t).expanded(4, 3).contains(e.getPosition()))
         {
             volumeDragTrack = t;
-            setVolumeFromY(t, e.y);
+            volumeDragLane = -1;
+            setVolumeFromX(t, e.x);
+            return;
+        }
+        if (!isCollapsed(t) && laneAtY(t, e.y) >= 1 && laneVolumeRect(t, laneAtY(t, e.y)).expanded(4, 3).contains(e.getPosition()))
+        {
+            volumeDragTrack = t;
+            volumeDragLane = laneAtY(t, e.y);
+            setVolumeFromX(t, e.x);
             return;
         }
 
@@ -2209,6 +2219,12 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
             volumeDragTrack = -1;
             repaint();
         }
+        else if (!isCollapsed(t) && laneAtY(t, e.y) >= 1 && laneVolumeRect(t, laneAtY(t, e.y)).expanded(4, 3).contains(e.getPosition()) && onSetLaneVolume)
+        {
+            onSetLaneVolume(t, laneAtY(t, e.y), 1.0f);
+            volumeDragTrack = -1;
+            repaint();
+        }
         return;
     }
 
@@ -2366,7 +2382,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     }
     if (volumeDragTrack >= 0)
     {
-        setVolumeFromY(volumeDragTrack, e.y);
+        setVolumeFromX(volumeDragTrack, e.x);
         return;
     }
     if (filterDragTrack >= 0)

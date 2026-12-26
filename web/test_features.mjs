@@ -157,6 +157,9 @@ assert.ok(Math.abs(E.toSlider('release', E.fromSlider('release', 0.3)) - 0.3) < 
   const store = (text) => ({ getItem: () => text });
   assert.ok(!loadSettings(store(null)).followLine && !loadSettings(store(null)).followClip);
   assert.ok(loadSettings(store('{"followLine":true}')).followLine);
+  assert.equal(loadSettings(store(null)).dockWidth, 310);
+  assert.equal(loadSettings(store('{"dockWidth":420}')).dockWidth, 420);
+  assert.equal(loadSettings(store('{"dockWidth":5000}')).dockWidth, 310);
 }
 // a closed dock or Sound view stays closed, and stays docked
 {

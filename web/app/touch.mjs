@@ -118,10 +118,10 @@ export class TimelineTouch extends Fingers {
     } else if (g.on === 'header') {
       if (g.t < 0) return;
       if (g.param) {   // a tap sets the level there, a double tap resets it
-        const key = 'fader ' + g.param.t;
+        const key = 'fader ' + g.param.t + ':' + (g.param.lane ?? 0);
         if (this.last?.key === key && e.timeStamp - this.last.at < DOUBLE_MS) { this.last = null; return tl.resetParam(g.param); }
         this.last = { key, at: e.timeStamp };
-        return app.setParam(g.param.t, g.param.key, v.paramValue(g.param, y), ++tl.drags);
+        return tl.setParamAt(g.param, x, ++tl.drags);
       }
       if (v.hitHeader(x, y)) return tl.headerDown(x, y);
       app.arm(g.t); return app.trackTapped?.(g.t);

@@ -43,7 +43,8 @@ namespace engine
     // then all note-ons, so that back-to-back notes retrigger cleanly. `samplesPerBeat` places them inside the block of `n` samples.
     // `restartInside`: playback just started or jumped, so notes already sounding at b0 are started right away.
     inline void scheduleTrack(const Song& song, int track, const PlaybackFilter& filter, double b0, double b1, double samplesPerBeat,
-                              int n, bool restartInside, std::vector<MidiEvent>& out, unsigned laneMask = ~0u)
+                              int n, bool restartInside, std::vector<MidiEvent>& out, unsigned laneMask = ~0u,
+                              bool laneVolumeByVelocity = false)   // lanes without engines of their own (hosted plugin, track arpeggiator)
     {
         const auto& trk = song.tracks[(size_t) track];
         const auto& clips = trk.clips;
@@ -93,7 +94,14 @@ namespace engine
             {
                 if (note.muted)
                     return;
-                const int velocity = std::clamp((int) std::lround(note.velocity * 127.0f), 0, 127);
+                int velocity = std::clamp((int) std::lround(note.velocity * 127.0f), 0, 127);
+                const float fader = laneVolumeByVelocity ? laneSettingsOf(trk, clip.lane).volume : 1.0f;
+                if (fader < 1.0f)
+                {
+                    if (fader <= 0.0f)
+                        return;
+                    velocity = std::max(1, (int) std::lround((float) velocity * fader));
+                }
                 if (start >= b0 && start < b1)
                     out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, offsetOf(start)));
                 else if (restartInside && start < b0 && start + length > b0)

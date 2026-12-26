@@ -1,5 +1,5 @@
 // Loopcake web app: ties the timeline view to the song history and the engine.
-import { uiScale, setUiScale, local } from './scale.mjs';
+import { uiScale, setUiScale, local, viewWidth } from './scale.mjs';
 import { EngineClient } from '../host/engine-client.mjs';
 import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
@@ -19,7 +19,7 @@ import { Chords, chordKey, scaleMask, keyName } from './chords.mjs';
 import { midiFile, songEndBeat } from './export.mjs';
 import { initMobile, PHONE } from './mobile.mjs';
 import { SoundPanel } from './sound-panel.mjs';
-import { copyClips, copyTracks, pasteCopied, pasteForeign, pasteAtHeld, pastedText } from './clipboard.mjs';
+import { copyClips, copyTracks, pasteCopied, pasteForeign, pasteAtHeld, pastedText, otherTakes } from './clipboard.mjs';
 import { popupMenu, popupText, closePopup, popupOpen } from './popup.mjs';
 import { notesFromEvents, addRecordedClip, addLoopTakes } from './record.mjs';
 import { noMarks, markLoop, marksSet, clearLooped, noteRange, onlyLooped, chosenRange, playingClip } from './loop-follow.mjs';
@@ -37,7 +37,7 @@ import { isDrums } from './steps-model.mjs';
 import * as files from './local-file.mjs';
 import { heardBeat, clipSounds, trackActivity, canSound } from './highlight.mjs';
 import { loadText } from './load-meter.mjs';
-import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS } from './settings.mjs';
+import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS, DOCK_MIN, DOCK_MAX } from './settings.mjs';
 
 const $ = (id) => document.getElementById(id);
 let rec = null, engine = null, ctx = null, playing = false, loadSeq = 0, lastBeats = 0, ready = false, seekCount = 0, soughtAt = 0;
@@ -223,6 +223,12 @@ const app = {
     if (history.current.tracks[t][key] === v) return;
     const r = M.changeTrack(history.current, t, (tr) => { tr[key] = v; });
     if (r) { history.commit(r.song, `${key}-${t}-${drag}`); afterEdit(true); }   // (keeps the sheet with the slider open)
+  },
+  // The fader of a take lane (below the first), one drag one undo step like setParam.
+  setLaneVolume(t, lane, value, drag) {
+    if (rec) return;
+    const r = M.setLaneVolume(history.current, t, lane, value);
+    if (r) { history.commit(r.song, `lanevol-${t}-${lane}-${drag}`); afterEdit(true); }
   },
   arm(t) { if (this.armed !== t) this.toggleArm(t); },
   toggleSolo(t) { this.solo = this.solo === t ? -1 : t; engine?.setSoloTrack(this.solo); timeline.redraw(); mixer.refresh(); },
@@ -435,9 +441,33 @@ function closeDock() {
   dock.restore();   // (an instrument still being tried out)
   set('instrumentDockClosed', true); refreshDock(); $('tl').focus();
 }
+// Its width: dragged at the left edge, remembered; never more than half the window.
+function sizeDock() {
+  const wide = Math.min(settings.dockWidth, Math.max(DOCK_MIN, viewWidth() / 2));
+  document.body.style.setProperty('--dockw', Math.round(wide) + 'px');
+}
+{
+  const el = $('dock'), onEdge = (e) => local(e.clientX - el.getBoundingClientRect().left) < 8;
+  let from = null;   // { x, width } while the edge is dragged
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button || !onEdge(e)) return;
+    e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId);
+    from = { x: e.clientX, width: el.offsetWidth };
+  }, true);
+  el.addEventListener('pointermove', (e) => {
+    el.classList.toggle('sizing', !!from || onEdge(e));
+    if (!from) return;
+    settings.dockWidth = Math.round(Math.min(DOCK_MAX, Math.max(DOCK_MIN, from.width - local(e.clientX - from.x))));
+    sizeDock();
+  }, true);
+  const done = () => { if (from) { from = null; saveSettings(settings); } };
+  el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
+}
+window.addEventListener('resize', sizeDock);
 // Between the top bar and the bottom tabs.
 function placeDock() {
   if (!dockShowing()) return;
+  sizeDock();
   const top = $('tl').getBoundingClientRect().top, bottom = $('tabs').getBoundingClientRect().top, s = $('dock').style;
   s.top = local(top) + 'px'; s.height = Math.max(0, local(bottom - top)) + 'px';
 }
@@ -612,7 +642,7 @@ async function boot() {
     updateLoop(); followPlayingClip();
     if (app.followsLine()) { timeline.centre(app.heard()); roll.followHead(); }
     else if (playing && !settings.followLine) timeline.follow(engine.beats);
-    timeline.redraw(); roll.redraw(); steps.tick(); showPos(); mixer.meters(m.peaks);
+    timeline.redraw(); roll.redraw(); steps.tick(); showPos(); mixer.meters(m.peaks); timeline.meters(m.peaks);
   };
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   engine.setMetronome($('metro').classList.contains('on'));
@@ -866,21 +896,18 @@ function shortcut(e, k, ctrl) {
   if (!onSong) return false;
   if ((k === 'tab' && !e.shiftKey) || (k === 'arrowdown' && !timeline.sel.length)) { app.arm((app.armed + 1) % song.tracks.length); return true; }
   if ((k === 'tab' && e.shiftKey) || (k === 'arrowup' && !timeline.sel.length)) { app.arm(app.armed > 0 ? app.armed - 1 : song.tracks.length - 1); return true; }
-  if ((k === 'home' || k === 'end') && armed()) {
-    const clips = song.tracks[app.armed].clips;
-    const beat = !clips.length ? 0 : k === 'home' ? Math.min(...clips.map((c) => c.start)) : Math.max(...clips.map((c) => c.start + c.length));
-    app.seek(beat); showPlayhead(); return true;
-  }
+  if ((k === 'home' || k === 'end') && armed()) { goToEdge(k === 'end'); return true; }
   if (k === 'j') { showPlayhead(); return true; }
   if (k === '+' || k === '=') { $('zin').click(); return true; }
   if (k === '-') { $('zout').click(); return true; }
-  if (k === '0') { timeline.view.zoomAt(40 / timeline.view.ppb, timeline.view.headerW + 200); timeline.redraw(); return true; }
+  if (k === '0') { resetZoom(); return true; }
   if (input.keysOn || e.repeat) return false;   // letters play notes
   if (k === 'x') { toggleMixer(); return true; }
-  if (k === 'k') { if (!rec) app.edit(M.addMarker(song, app.position(), `Part ${song.markers.length + 1}`), 'Add marker'); return true; }
+  if (k === 'k') { addMarker(); return true; }
   if (k === 'm' && !timeline.sel.length) { $('metro').click(); return true; }   // (with clips highlighted, M mutes them)
   return false;
 }
+function resetZoom() { timeline.view.zoomAt(40 / timeline.view.ppb, timeline.view.headerW + 200); timeline.redraw(); }
 function showPlayhead() { const v = timeline.view; v.viewStart = Math.max(0, v.warp(app.position()) - 1); timeline.redraw(); }
 function renameTrack(t) {
   const r = $('tl').getBoundingClientRect();
@@ -1053,27 +1080,82 @@ function takeInvite() {
 }
 window.addEventListener('hashchange', takeInvite);
 takeInvite();
+// The parts of the menus (as in Source/MainMenu.cpp) that need more than one line.
+const chosenClips = () => timeline.sel.filter(([t, i]) => history.current.tracks[t]?.clips[i]);
+const hasClip = () => !rec && chosenClips().length > 0;
+const clipKey = (key) => () => timeline.key({ key });
+function moreClipActions() {
+  const song = history.current, sel = chosenClips(), one = !rec && sel.length === 1 ? sel[0] : null;
+  return [
+    ['Combine highlighted clips', () => { const r = M.combineClips(history.current, sel); if (r) timeline.menus.place(r, 'Combine clips', [[r.track, r.clip]]); }, { enabled: !rec && M.canCombine(song, sel) }],
+    ['Keep only this take', () => timeline.menus.keepTake(...one), { enabled: !!one && otherTakes(song, ...one).length > 0 }],
+  ];
+}
+function addMarker() { if (!rec) app.edit(M.addMarker(history.current, app.position(), `Part ${history.current.markers.length + 1}`), 'Add marker'); }
+function sectionItems() {
+  const sec = M.sectionAt(history.current, app.position());
+  const repeat = [[1, 'once more'], [2, '2 more times'], [3, '3 more times'], [7, '7 more times']].map(([times, label]) =>
+    [label, () => { if (!rec) app.edit(M.repeatSection(history.current, sec.start, sec.end, times), 'Repeat part'); }]);
+  return [['Add marker at playhead', addMarker, { shortcut: 'K', enabled: !rec }],
+    ['Repeat section at playhead', { sub: repeat }, { enabled: !!sec && !rec }]];
+}
+// The start / end of the highlighted track (Home / End).
+function goToEdge(end) {
+  const clips = history.current.tracks[app.armed]?.clips;
+  if (!clips) return;
+  const beat = !clips.length ? 0 : end ? Math.max(...clips.map((c) => c.start + c.length)) : Math.min(...clips.map((c) => c.start));
+  app.seek(beat); showPlayhead();
+}
+const toggleMetronome = () => $('metro').click();
+function metronomeItems() {
+  return [['On', toggleMetronome, { checked: $('metro').classList.contains('on'), shortcut: 'M' }], null,
+    ...choices(CLICK_STEPS, 'clickStep', (v) => engine?.setClickStep(v)).sub()];
+}
+let quantizeGrid = '0.25';
+function setQuantize(value) { if (value !== '0') quantizeGrid = value; $('rq').value = value; }
+function recordingItems() {
+  const now = $('rq').value;
+  return [['Count-in first', () => set('countIn', !settings.countIn), { checked: settings.countIn }],
+    ['Quantize notes', () => { if (now !== '0') quantizeGrid = now; setQuantize(now === '0' ? quantizeGrid : '0'); }, { checked: now !== '0' }],
+    'Quantize grid',
+    ...[['1', '1/4 note'], ['0.5', '1/8 note'], ['0.25', '1/16 note'], ['0.125', '1/32 note']].map(([v, label]) => [label, () => setQuantize(v), { checked: now === v }])];
+}
+function chordItems() {
+  return [['Chord mode', toggleChords, { checked: chords.on, shortcut: 'H' }],
+    ['Key for empty tracks', { sub: Array.from({ length: 24 }, (_, k) => [keyName(k), () => { chordFallback = k; }, { checked: k === chordFallback }]) }]];
+}
+const theme = () => choices(THEME_NAMES.map((n, i) => [i, n]), 'theme', (v) => { setTheme(v); repaint(); });
+const appearanceItems = () => [['Theme', theme()],
+  ['Interface size', choices(UI_PERCENTS.map((p) => [p, p + ' %']), 'uiPct', (v) => { setUiScale(v); repaint(); })],
+  ['Font size', choices(FONT_PERCENTS.map((p) => [p, p + ' %']), 'fontPct', (v) => { scaleCanvasFonts(v); document.body.style.fontSize = 14 * v / 100 + 'px'; repaint(); })],
+  ['Track height', choices(TRACK_PERCENTS.map((p) => [p, p + ' %']), 'trackPct', applyTrackHeight)]];
 menuBar($('menubar'), [
-  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('open')], ['Save', 'Ctrl+S', press('save')], ['Save as...', 'Ctrl+Shift+S', () => save(true)], ['Export MIDI...', '', () => exportSong('mid')], ['Export WAV...', '', () => exportSong('wav')], null,
-    ['Open from cloud...', '', () => cloud.openList()], ['Save to cloud', '', () => cloud.save()], ['Cloud account...', '', () => cloud.account()],
-    ['Auto-save cloud projects', '', () => set('cloudAutoSave', !settings.cloudAutoSave), null, () => settings.cloudAutoSave], null, ['Demo song', '', press('demo')]]],
+  ['File', [['New song', '', () => openSong(M.newSong(), 'Untitled', 'New song')], ['Open...', 'Ctrl+O', press('open')], ['Save', 'Ctrl+S', press('save')], ['Save as...', 'Ctrl+Shift+S', () => save(true)],
+    ['Cloud', '', { sub: () => [['Open...', () => cloud.openList()], ['Save', () => cloud.save()],
+      ['Auto-save', () => set('cloudAutoSave', !settings.cloudAutoSave), { checked: settings.cloudAutoSave }], null, ['Account...', () => cloud.account()]] }],
+    ['Export', '', { sub: [['MIDI file...', () => exportSong('mid')], ['WAV (audio)...', () => exportSong('wav')]] }],
+    null, ['Demo song', '', press('demo')]]],
   ['Edit', [['Undo', 'Ctrl+Z', press('undo'), () => history.canUndo], ['Redo', 'Ctrl+Y', press('redo'), () => history.canRedo], null,
-    ['Cut', 'Ctrl+X', () => app.cut()], ['Copy', 'Ctrl+C', () => app.copy()], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()]]],
-  ['Track', [['Add track', '', () => app.addTrack()], ['Change instrument...', '', () => app.pickInstrument(app.armed, below()), armed],
-    ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed],
-    ['Effects...', 'E', () => app.openSound({ t: app.armed }), armed], ['Sound...', '', () => app.openSoundView(app.armed), armed],
-    ['Rename...', 'F2', () => renameTrack(app.armed), armed], ['Colour', '', { sub: () => colourItems() }, armed], ['Add lane', 'Ctrl+L', addLane, armed],
-    null, ['Chord mode', 'H', toggleChords, null, () => chords.on]]],
-  ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', '', press('rec')], ['Back to the start', '', press('rewind')],
-    ['Metronome', 'M', press('metro')], ['Metronome speed', '', choices(CLICK_STEPS, 'clickStep', (v) => engine?.setClickStep(v))],
-    ['Count-in before recording', '', () => set('countIn', !settings.countIn), null, () => settings.countIn],
-    null, ['Play with computer keys', '', press('keys')], ['MIDI learn...', '', () => { input.startMidi(); learnPanel.open(); }]]],
-  ['View', [['Zoom in', '+', press('zin')], ['Zoom out', '-', press('zout')], ['Show the playhead', 'J', showPlayhead], null,
-    ['Notes', '', toggleNotes], ['Step sequencer', 'G', toggleSteps], ['Mixer', 'X', toggleMixer], ['Keyboard', '', toggleKeyboard], null,
-    ['Theme', '', choices(THEME_NAMES.map((n, i) => [i, n]), 'theme', (v) => { setTheme(v); repaint(); })],
-    ['Interface size', '', choices(UI_PERCENTS.map((p) => [p, p + ' %']), 'uiPct', (v) => { setUiScale(v); repaint(); })],
-    ['Font size', '', choices(FONT_PERCENTS.map((p) => [p, p + ' %']), 'fontPct', (v) => { scaleCanvasFonts(v); document.body.style.fontSize = 14 * v / 100 + 'px'; repaint(); })],
-    ['Track height', '', choices(TRACK_PERCENTS.map((p) => [p, p + ' %']), 'trackPct', applyTrackHeight)]]],
+    ['Cut', 'Ctrl+X', () => app.cut(), hasClip], ['Copy', 'Ctrl+C', () => app.copy(), hasClip], ['Paste', 'Ctrl+V', () => app.paste(), () => app.canPaste()],
+    ['Duplicate', 'D', clipKey('d'), hasClip], ['Delete', 'Del', clipKey('delete'), hasClip], null,
+    ['Edit notes', 'Enter', () => app.openRoll(...chosenClips()[0]), hasClip], ['Split at playhead', 'S', clipKey('s'), hasClip],
+    ['Loop clip', 'L', clipKey('l'), hasClip, () => chosenClips().some(([t, i]) => history.current.tracks[t].clips[i].loop > 0)],
+    ['More clip actions', '', { sub: moreClipActions }], null, ['Sections', '', { sub: sectionItems }]]],
+  ['Track', [['Add track', 'T', () => app.addTrack()], ['Add lane', 'Ctrl+L', addLane, armed], null,
+    ['Instrument...', 'I', () => app.pickInstrument(app.armed, below()), armed], ['Sound...', '', () => app.openSoundView(app.armed), armed],
+    ['Add effect...', 'E', () => app.openSound({ t: app.armed }), armed], ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed], null,
+    ['Rename', 'F2', () => renameTrack(app.armed), armed], ['Colour', '', { sub: () => colourItems() }, armed],
+    ['Next track', 'Tab', () => app.arm((app.armed + 1) % history.current.tracks.length)], null, ['Chords', '', { sub: chordItems }]]],
+  ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', 'R', press('rec')], ['Loop', '', press('loop'), null, () => loopOn], null,
+    ['Go to start', 'Home', () => goToEdge(false), armed], ['Go to end', 'End', () => goToEdge(true), armed], ['Show position line', 'J', showPlayhead], null,
+    ['Metronome', '', { sub: metronomeItems }], ['Recording', '', { sub: recordingItems }]]],
+  ['View', [['Piano roll', 'Enter', toggleNotes, () => roll.isOpen || hasClip(), () => roll.isOpen],
+    ['Step sequencer', 'G', toggleSteps, null, () => steps.isOpen], ['Mixer', 'X', toggleMixer, null, () => mixer.isOpen],
+    ['Keyboard', '', toggleKeyboard, null, () => $('kbwrap').style.display === 'flex'], null,
+    ['Zoom', '', { sub: [['In', press('zin'), { shortcut: '+' }], ['Out', press('zout'), { shortcut: '-' }], ['Reset', resetZoom, { shortcut: '0' }]] }],
+    ['Appearance', '', { sub: appearanceItems }]]],
+  ['Settings', [['MIDI input devices...', '', () => { input.startMidi(); const r = $('menubar').getBoundingClientRect(); midiMenu(r.left + r.width / 3, r.bottom + 2); }],
+    ['MIDI learn...', '', () => { input.startMidi(); learnPanel.open(); }], ['Virtual keyboard', '', press('keys'), null, () => input.keysOn]]],
 ]);
 function set(key, value) { settings[key] = value; saveSettings(settings); }
 // The second level of a menu item: the values of one setting, or the track colours. (A declaration: the menu bar is built above.)

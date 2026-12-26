@@ -31,9 +31,10 @@ enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugi
                         whiteNoise, pinkNoise, brownNoise, wind, waves, steam, crackle,
                         reeseBass, fmBass, moogBass, wobbleBass, rumbleBass, pluckBass,
                         clarinet, oboe, bassoon, saxophone, trumpet, trombone, frenchHorn, recorder, panFlute,    // wood and brass
-                        xylophone, woodBlock, templeBlock, logDrum, claves };   // wooden percussion (the last one is `lastInstrument`)
+                        xylophone, woodBlock, templeBlock, logDrum, claves,     // wooden percussion
+                        bloom };   // (new sounds go at the end; the last one is `lastInstrument`)
 
-constexpr Instrument lastInstrument = Instrument::claves;
+constexpr Instrument lastInstrument = Instrument::bloom;
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -109,6 +110,7 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::templeBlock:return "Temple block";
         case Instrument::logDrum:    return "Log drum";
         case Instrument::claves:     return "Claves";
+        case Instrument::bloom:      return "Bloom";
     }
     return "Synth";
 }
@@ -225,8 +227,9 @@ struct LaneSettings
     bool ownArp = false;                        // own arpeggiator
     Arp arp;
     bool muted = false;                         // the whole lane is silent (its clips stay)
+    float volume = 1.0f;                        // the lane's own fader, on top of the track's
     bool any() const { return ownSound || ownPan || ownFx || ownArp; }   // (own engines are needed for these; a mute is not one of them)
-    bool isDefault() const { return !any() && !muted; }
+    bool isDefault() const { return !any() && !muted && volume == 1.0f; }
 };
 
 struct Clip
@@ -342,6 +345,8 @@ inline void clearLooped(Clip& c)
         n.looped = false;
 }
 
+constexpr int numSoundExtras = 5;
+
 // The extra sound controls of the built-in instruments (not the drum machine), all 0..1. The defaults leave the sound as it is.
 struct SoundPatch
 {
@@ -349,6 +354,8 @@ struct SoundPatch
     float glide = 0.0f;                                        // slide from the previous note
     float lfoDelay = 0.0f, lfoFreq = 0.4f, lfoAmt = 0.0f;      // pitch LFO (vibrato)
     float osc2Level = 0.0f, osc2Pitch = 0.5f, osc2Detune = 0.5f;   // second oscillator: pitch -24..+24 semitones, detune -50..+50 cents
+    float extra[numSoundExtras] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };   // the instrument's own settings (InstrumentExtras.h); -1 = standard
+    int extraFor = -1;                                             // the instrument they were set for
 };
 
 // Every track has its own instrument. cutoff/resonance mean "filter cutoff / resonance" for the
@@ -422,7 +429,7 @@ inline const std::vector<AutoPoint>& laneAutoOf(const Track& t, int lane)
     return lane >= 0 && lane < (int) t.laneAuto.size() ? t.laneAuto[(size_t) lane] : none;
 }
 // A lane that has a volume line or own settings is played by engines of its own (see Core).
-inline bool laneHasOwnEngines(const Track& t, int lane) { return !laneAutoOf(t, lane).empty() || laneSettingsOf(t, lane).any(); }
+inline bool laneHasOwnEngines(const Track& t, int lane) { return !laneAutoOf(t, lane).empty() || laneSettingsOf(t, lane).any() || laneSettingsOf(t, lane).volume != 1.0f; }
 
 // ---- Engine slots. Core plays a track through its own engines plus up to 32 extra sets ("slots"): slots 0..15 are take lanes with
 // settings or a volume line, slots 16..31 are single clips with sound settings of their own (the first 16 of the track, by clip number).

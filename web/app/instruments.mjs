@@ -43,6 +43,7 @@ Wooden percussion|Log drum|Round slit-drum tone that drops in pitch|log drum sli
 Wooden percussion|Claves|Two hard sticks: a very short tick|claves sticks wood tick percussion wooden
 Pads and strings|Strings|Warm detuned pad with a slow attack|strings pad ensemble warm ambient orchestra
 Pads and strings|Warm pad|Slow, dark and wide pad|pad warm ambient soft atmosphere
+Ambient|Bloom|Soft pad that swells and slowly opens up|bloom pad ambient swell open evolving soft flower
 Ambient|Drone|Deep, slowly breathing low drone|drone ambient dark low sustain atmosphere
 Ambient|Glass pad|Pure, glassy pad with slow shimmer|glass pad ambient pure crystal atmosphere
 Ambient|Choir pad|Soft, airy vocal-like pad|choir pad voice vocal ambient aah

@@ -66,6 +66,7 @@ public:
         return !anySolo() || soloed[t] || soloedLanes[t] != 0;
     }
     std::function<void(int track, float volume)> onSetVolume;
+    std::function<void(int track, int lane, float volume)> onSetLaneVolume;   // a lane's own fader (lanes below the first)
     std::function<void(int track, int lane, std::vector<AutoPoint> points)> onSetAutomation;   // lane -1: the track line, -2: clear every lane line
     std::function<void(std::vector<std::pair<int, int>> clips, double delta, int dTrack, int dLane)> onMoveClips;   // several highlighted clips dragged
     std::function<void(int track)> onToggleTrack;   // the highlighted track's header was clicked again: un-highlight it
@@ -286,7 +287,7 @@ private:
     juce::uint64 clipSoloSig = 0;   // highlighted clips + playing: when it changes the dimming / hint is redrawn
     juce::uint64 trackSoundSig[maxTracks] = {};
 
-    static constexpr int minHeaderW = 216, maxHeaderW = 420, rulerH = 28;
+    static constexpr int minHeaderW = 184, maxHeaderW = 420, rulerH = 40;   // two rows: bar numbers, and the beats within each bar
     int headerW = minHeaderW;                     // the track / lane header: dragged at its right edge
 public:
     void setHeaderWidth(int w) { headerW = juce::jlimit(minHeaderW, maxHeaderW, w); resized(); repaint(); }
@@ -349,13 +350,18 @@ private:
     int headerRow(int t, int close, int spread) const { return roomy(t) ? spread : close; }
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + headerRow(t, 4, 7), 16, 16 }; }
 
-    juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + headerRow(t, 4, 7), headerW - 154, 18 }; }
+    juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + headerRow(t, 4, 7), headerW - 96, 18 }; }
     // Take lanes below the first have their own small button row in the header: Tone, ENV, Pan, FX (lit when the lane has its own).
     juce::Rectangle<int> laneSoloRect(int t, int lane) const { return { buttonsRight() - 50, clipTop(t, lane) + headerRow(t, 3, 7), 18, 16 }; }
     juce::Rectangle<int> laneMuteRect(int t, int lane) const { return { buttonsRight() - 30, clipTop(t, lane) + headerRow(t, 3, 7), 22, 16 }; }
-    juce::Rectangle<int> laneBtnRect(int t, int lane, int k) const { return { 10 + k * 34, clipTop(t, lane) + headerRow(t, 22, 32), 30, 14 }; }
-    juce::Rectangle<int> arpRect(int t) const        { return { buttonsRight() - 122, laneTop(t) + headerRow(t, 21, 29), 24, 14 }; }   // arpeggiator on / off
-    juce::Rectangle<int> arpMoreRect(int t) const    { return { buttonsRight() - 97, laneTop(t) + headerRow(t, 21, 29), 11, 14 }; }    // little arrow: opens the arpeggiator popup
+    juce::Rectangle<int> laneBtnRect(int t, int lane, int k) const
+    {
+        const int step = headerW - 27;   // five buttons from the lane's name to the right edge of M
+        const int x0 = 22 + k * step / 5, x1 = 22 + (k + 1) * step / 5 - 3;
+        return { x0, clipTop(t, lane) + headerRow(t, 22, 32), x1 - x0, 14 };
+    }
+    juce::Rectangle<int> arpRect(int t) const        { return { buttonsRight() - 90, laneTop(t) + headerRow(t, 21, 29), 24, 14 }; }   // arpeggiator on / off
+    juce::Rectangle<int> arpMoreRect(int t) const    { return { buttonsRight() - 65, laneTop(t) + headerRow(t, 21, 29), 11, 14 }; }    // little arrow: opens the arpeggiator popup
     juce::Rectangle<int> autoRect(int t) const       { return { buttonsRight() - 70, laneTop(t) + headerRow(t, 3, 6), 18, 16 }; }   // toggle: edit the volume line
     // Volume lines: a track with one lane has one line over its whole height; with several lanes every lane has its own line (in its row).
     bool perLane(int t) const { return laneCount(t) > 1; }
@@ -373,15 +379,21 @@ private:
     int autoMode[maxTracks] = {};   // volume button: 0 = nothing shown, 1 = show the volume line, 2 = editable
     bool autoEdit(int t) const { return autoMode[t] == 2; }
     int autoDragTrack = -1, autoDragLane = -1, autoDragIdx = -1;
-    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + headerRow(t, 21, 29), headerW - 164, 14 }; }
-    juce::Rectangle<int> soundRect(int t) const      { return { buttonsRight() - 90, laneTop(t) + headerRow(t, 21, 29), 42, 14 }; }   // opens the sound knobs
+    juce::Rectangle<int> instrumentRect(int t) const { return { 10, laneTop(t) + headerRow(t, 21, 29), headerW - 104, 14 }; }
+    juce::Rectangle<int> soundRect(int t) const      { return { buttonsRight() - 50, laneTop(t) + headerRow(t, 21, 29), 42, 14 }; }   // opens the sound knobs
     juce::Rectangle<int> fxRect(int t) const         { return soundRect(t); }   // where the effects popup opens (from the Sound view)
     juce::Rectangle<int> soloRect(int t) const       { return { buttonsRight() - 50, laneTop(t) + headerRow(t, 3, 6), 18, 16 }; }
     juce::Rectangle<int> muteRect(int t) const       { return { buttonsRight() - 30, laneTop(t) + headerRow(t, 3, 6), 22, 16 }; }
-    juce::Rectangle<int> volumeRect(int t) const     { return { headerW - 23, laneTop(t) + 9, 16, laneHeight(t) - 22 }; }   // the track fader, upright at the right edge
+    // The faders lie along the bottom of their row (on low rows the track's ends left of ARP, where the name would be).
+    juce::Rectangle<int> volumeRect(int t) const
+    {
+        return { 7, laneTop(t) + laneHeight(t) - 20, laneHeight(t) < 56 ? arpRect(t).getX() - 15 : headerW - 15, 14 };   // from the fold arrow to the M button
+    }
     int buttonsRight() const { return headerW - faderColumn; }   // the header buttons end left of the fader
-    static constexpr int faderColumn = 26;
-    void setVolumeFromY(int track, int y);
+    static constexpr int faderColumn = 0;   // (the faders are horizontal: the buttons go to the right edge)
+    void setVolumeFromX(int track, int x);   // the fader being dragged: volumeDragLane < 1 is the track's, else that lane's
+    juce::Rectangle<int> laneVolumeRect(int t, int lane) const { return { 22, clipTop(t, lane) + laneHeight(t) - 20, headerW - 30, 14 }; }
+    int volumeDragLane = -1;
     juce::Rectangle<int> filterRect(int t, int which) const { return { 8, laneTop(t) + headerRow(t, 40, 52) + which * 14, headerW - 16, 12 }; }
     void setFilterFromX(int t, int which, int x);
     juce::Rectangle<int> masterRect() const { return { headerW - 50, 9, 42, 10 }; }
