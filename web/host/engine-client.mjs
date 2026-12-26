@@ -11,6 +11,7 @@
 //   { type: 'midi', at, status, d1, d2 }   (at = audio-clock seconds)
 //   { type: 'panic' }
 //   { type: 'loop', on, start, end }                          { type: 'passes', passes }   (answer to recording: false)
+//                                                             { type: 'load', load }       (once a second: percent of the audio deadline, or null)
 
 export class EngineClient {
   static async create(ctx, { wasmUrl, workletUrl }) {
@@ -30,7 +31,7 @@ export class EngineClient {
   }
 
   #onReady; #pending = new Map(); #nextId = 1;
-  onStatus = null; onRecorded = null; onError = null;
+  onStatus = null; onRecorded = null; onError = null; onLoad = null;
   beats = 0;
   loopPasses = 0;                                             // of the recording that was stopped last
   #arp = new Map(); #arpDelay = 0;
@@ -47,6 +48,7 @@ export class EngineClient {
         this.onStatus?.(m);
       }
       else if (m.type === 'passes') this.loopPasses = m.passes;
+      else if (m.type === 'load') this.onLoad?.(m.load);
       else if (m.type === 'recorded') this.onRecorded?.(m.events);
       else if (m.type === 'snapshotLoaded') { this.#pending.get(m.id)?.(m.tracks); this.#pending.delete(m.id); }
     };
@@ -84,6 +86,9 @@ export class EngineClient {
 
   // What the player hears lags what the worklet renders by this much (seconds). Chrome reports it; elsewhere the base latency is the best guess.
   get outputLatency() { return this.ctx.outputLatency > 0 ? this.ctx.outputLatency : (this.ctx.baseLatency || 0); }
+
+  // Gaps the audio device reports since the engine started, or 0 where the browser cannot tell (only some have playbackStats).
+  get dropouts() { return this.ctx.playbackStats?.underrunEvents ?? 0; }
 
   // How brightly to light the held note `pitch` of a track: 1 while its arpeggiator plays it (as heard now), then fading.
   arpLevel(track, pitch) { return this.#arp.get(track * 128 + pitch) ?? 0; }

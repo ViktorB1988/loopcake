@@ -36,6 +36,7 @@ jobs:
           node web/test_noteops.mjs
           node web/test_rollgroup.mjs
           node web/test_features.mjs
+          node web/test_load.mjs
           for f in server/*.mjs; do node --check "$f"; done
           node server/test_cloud.mjs
       - name: Build the audio engine

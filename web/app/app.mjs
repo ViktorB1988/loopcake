@@ -35,6 +35,7 @@ import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
 import * as files from './local-file.mjs';
 import { heardBeat, clipSounds, trackActivity, canSound } from './highlight.mjs';
+import { loadText } from './load-meter.mjs';
 import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS } from './settings.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -434,6 +435,11 @@ const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so t
 window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, steps, stepRec, mixer, midiLearn, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
 function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
+// The load meter next to the MIDI devices; hidden while there is nothing true to show.
+function showLoad(load) {
+  const { text, level } = loadText(load, engine?.dropouts ?? 0), el = $('cpu');
+  el.hidden = !text; el.textContent = text; el.className = level;
+}
 function buttons() { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; }
 // Soloed lanes are played by handing the engine the clips that may sound.
 function applyLaneSolo() {
@@ -588,6 +594,8 @@ async function boot() {
     engine = await EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' });
   } catch (e) { ctx?.close(); ctx = engine = null; setStatus('Audio engine: ' + e.message, true); return false; }
   engine.onError = (e) => setStatus(e.message, true);
+  engine.onLoad = showLoad;
+  ctx.addEventListener('statechange', () => { if (ctx.state !== 'running') $('cpu').hidden = true; });   // (no audio, no load)
   engine.setMidiLatency(QUEUE_LATENCY);
   engine.onRecorded = (ev) => { if (rec) rec.events.push(...ev); };
   engine.onStatus = (m) => {

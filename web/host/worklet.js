@@ -1,9 +1,35 @@
 // AudioWorklet host for the Loopcake engine (engine.wasm, see web/host/host.cpp). Message protocol: see engine-client.mjs.
+
+// How much of the audio deadline rendering uses. A worklet only has Date.now(), in whole milliseconds, and a block lasts under
+// 3 ms: one block cannot be timed. Many can: the milliseconds counted over a quarter second of blocks add up to the time spent
+// (to about 1 %). Once a second it reports the highest quarter, or null when the clock is too coarse to say anything (a browser
+// that hides the time from fingerprinting ticks every 16 or 100 ms).
+class LoadMeter {
+  constructor(rate) { this.rate = rate; this.fine = false; this.last = NaN; this.busy = 0; this.frames = 0; this.quarters = 0; this.peak = 0; this.bad = false; }
+  // One rendered block of `n` frames, started and ended at these Date.now() times. Returns the load in percent, null, or undefined (not due).
+  add(start, end, n) {
+    const step = start - this.last, took = end - start;
+    this.last = end;
+    if ((step > 0 && step <= 3) || (took > 0 && took <= 3)) this.fine = true;   // the clock has been seen to tick finely
+    if (took < 0 || took > 1000) this.bad = true;   // the system clock was set
+    else this.busy += took;
+    this.frames += n;
+    if (this.frames < this.rate / 4) return undefined;
+    if (!this.bad) this.peak = Math.max(this.peak, (this.busy * this.rate) / (this.frames * 10));
+    this.busy = 0; this.frames = 0; this.bad = false;
+    if (++this.quarters < 4) return undefined;
+    const load = this.fine ? Math.round(this.peak) : null;
+    this.quarters = 0; this.peak = 0;
+    return load;
+  }
+}
+
 class LoopcakeProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
     const { module } = options.processorOptions;
     this.blocks = 0;
+    this.load = new LoadMeter(sampleRate);
     this.arpDelay = 0;   // audio output delay in seconds: the arpeggiator's lights wait for the sound
     this.statusEvery = Math.max(1, Math.round(sampleRate / 128 / 30));   // ~30 status messages per second
     const self = this;
@@ -60,6 +86,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs, outputs) {
+    const started = Date.now();
     const out = outputs[0];
     const n = out[0].length;
     const e = this.e;
@@ -81,6 +108,8 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
       const count = e.host_take_recorded(this.recPtr, 256);
       if (count > 0) this.port.postMessage({ type: 'recorded', events: new Float64Array(e.memory.buffer, this.recPtr, count * 4).slice() });
     }
+    const load = this.load.add(started, Date.now(), n);   // (the whole of process(), except this line's own message)
+    if (load !== undefined) this.port.postMessage({ type: 'load', load });
     return true;
   }
 }

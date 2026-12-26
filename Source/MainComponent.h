@@ -359,6 +359,11 @@ private:
     Song song;
     Sequencer sequencer;
     juce::AudioDeviceManager deviceManager;
+    // The load meter in the status row: the highest share of the audio deadline used in the last second, and the dropouts.
+    void updateCpuMeter();
+    float cpuPeak = 0.0f;
+    int cpuPercent = 0, dropouts = 0;
+    juce::uint32 cpuShownMs = 0;
     juce::AudioSourcePlayer player;
 
     juce::String statusMessage;               // a short message in the status row (MIDI controller found / disconnected)

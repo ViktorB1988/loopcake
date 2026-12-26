@@ -2,17 +2,17 @@
 // use; setTheme() overwrites it, so everything that reads it at drawing time follows.
 export const THEME_NAMES = ['Midnight berry (dark)', 'Vanilla sponge (light)', 'Vanilla sponge (dark)'];
 const THEMES = [
-  { bg: '#2b1f38', text: '#fbeef8', dim: '#b9a3c4', control: '#473659', accent: '#ff85bd', alert: '#ff6b6b', edge: '#5a4670',
+  { bg: '#2b1f38', text: '#fbeef8', dim: '#b9a3c4', control: '#473659', accent: '#ff85bd', alert: '#ff6b6b', amber: '#d9a43f', edge: '#5a4670',
     deep: '#1f1629', gridBeat: '#7a62a0', gridSub: '#5f4a82', gridBar: '#b89ad8', playhead: '#fff0b8',
     panel: '#3a2c4a', panelEdge: '#6d5688', highlight: '#7a2f55', faint: '#8f7a9e', recording: '#d9453f', armedMark: '#f0b46a', muteWash: '#1c1c20',
     headerArmed: '#45304f', laneSunk: '#281e37', laneLit: '#3b2846',   // lanes are lane.darker(0.35); lit = 55 % towards laneArmed
     rollBg: '#1d1428', rowWhite: '#271b34', rowBlack: '#1d1428', rollSub: '#2f2340', rollBar: '#6e5a82', card: '#30243f', accentOn: '#b65f87', play: '#f2799f', soundingNote: '#ffffff' },
-  { bg: '#fff6ea', text: '#5a3a2e', dim: '#9c7a68', control: '#ffd9e6', accent: '#e8588a', alert: '#d6453f', edge: '#ecd2b8',
+  { bg: '#fff6ea', text: '#5a3a2e', dim: '#9c7a68', control: '#ffd9e6', accent: '#e8588a', alert: '#d6453f', amber: '#d9922f', edge: '#ecd2b8',
     deep: '#f1e2cf', gridBeat: '#ddc4ac', gridSub: '#e6d3bd', gridBar: '#bc9a80', playhead: '#6a3a20',
     panel: '#ffe6c8', panelEdge: '#d9b48c', highlight: '#ffc7d9', faint: '#b79a86', recording: '#d9453f', armedMark: '#e8588a', muteWash: '#e3d3bf',
     headerArmed: '#ffd5b8', laneSunk: '#ffeed8', laneLit: '#ffe4cb',
     rollBg: '#f6e6d2', rowWhite: '#fff1de', rowBlack: '#eedcc4', rollSub: '#e9d2b8', rollBar: '#b08a6a', card: '#fff0dd', accentOn: '#ffb3cf', play: '#e8588a', soundingNote: '#6a3a20' },
-  { bg: '#2a1d17', text: '#fff1dc', dim: '#c4a58c', control: '#4d392d', accent: '#f4c987', alert: '#ff6b6b', edge: '#5e4636',
+  { bg: '#2a1d17', text: '#fff1dc', dim: '#c4a58c', control: '#4d392d', accent: '#f4c987', alert: '#ff6b6b', amber: '#d9a43f', edge: '#5e4636',
     deep: '#251a14', gridBeat: '#665543', gridSub: '#5e4d3c', gridBar: '#9b8469', playhead: '#ffe9b8',
     panel: '#3a2a21', panelEdge: '#7a5c46', highlight: '#6a4a2e', faint: '#8a7060', recording: '#d9453f', armedMark: '#f4c987', muteWash: '#1c1410',
     headerArmed: '#3f2e24', laneSunk: '#35261e', laneLit: '#412f25',

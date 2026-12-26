@@ -1123,6 +1123,7 @@ void MainComponent::timerCallback()
         return;   // the export drives the engine: nothing else may touch it meanwhile
     pollRecordHold();
     updateLaunchkey();
+    updateCpuMeter();
     if (statusMessage.isNotEmpty() && (juce::int32) (juce::Time::getMillisecondCounter() - statusMessageUntilMs) >= 0)
     {
         statusMessage = {};   // the 5 seconds are over
@@ -1443,6 +1444,23 @@ void MainComponent::resized()
     layoutEffectsPopup();
 }
 
+void MainComponent::updateCpuMeter()
+{
+    cpuPeak = juce::jmax(cpuPeak, (float) deviceManager.getCpuUsage());
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - cpuShownMs < 1000)
+        return;
+    cpuShownMs = now;
+    const int percent = juce::roundToInt(cpuPeak * 100.0f), lost = juce::jmax(0, deviceManager.getXRunCount());
+    cpuPeak = 0.0f;
+    if (percent != cpuPercent || lost != dropouts)
+    {
+        cpuPercent = percent;
+        dropouts = lost;
+        repaint(0, getHeight() - statusH, getWidth(), statusH);
+    }
+}
+
 void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(bg);
@@ -1454,12 +1472,27 @@ void MainComponent::paint(juce::Graphics& g)
     g.setFont(Palette::fs(12.0f));
     auto area = juce::Rectangle<int>(12, getHeight() - statusH, getWidth() - 24, statusH);
     g.drawText("MIDI: " + deviceNames.trim().replace("\n", ", ") + (virtualKeyboard ? "  +  virtual keyboard" : ""), area.removeFromLeft(virtualKeyboard ? 420 : 220), juce::Justification::centredLeft);
+    // The load meter takes only the width of its text, and stands to the right of the "Chords" button while that is there.
+    if (chordButton.isVisible())
+        area.setLeft(chordButton.getRight());
+    area.removeFromLeft(chordButton.isVisible() ? 12 : 16);
+    const juce::String load = "Audio CPU " + juce::String(cpuPercent) + " %"
+                              + (dropouts > 0 ? "   " + juce::String(dropouts) + (dropouts == 1 ? " dropout" : " dropouts") : juce::String());
+    g.setColour(cpuPercent >= 90 ? Palette::alert : cpuPercent >= 70 ? Palette::amber : dim);
+    g.drawText(load, area.removeFromLeft(juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), load) + 4), juce::Justification::centredLeft);
+    area.removeFromLeft(12);
+    g.setColour(dim);
     if (statusMessage.isNotEmpty())
     {
         // Just text, in the pink the messages at the top are filled with.
         g.setFont(Palette::fs(12.0f));
         g.setColour(Palette::toolButton);
-        g.drawText(statusMessage, juce::Rectangle<int>(0, getHeight() - statusH, getWidth(), statusH), juce::Justification::centred);
+        // In the middle of the window, or further right where the texts on the left reach there; the shortcuts get what remains.
+        const int w = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), statusMessage) + 4;
+        auto message = juce::Rectangle<int>(juce::jmax(area.getX(), (getWidth() - w) / 2), area.getY(), w, statusH)
+                           .getIntersection(area);
+        g.drawText(statusMessage, message, juce::Justification::centredLeft);
+        area.setLeft(juce::jmin(area.getRight(), message.getRight() + 12));
         g.setColour(dim);   // (back to the normal status colour for the text drawn below)
     }
     g.drawText("Space play   R rec   T track   I instrument   E effects   J find line   Enter edit   D copy   S split   Del   Ctrl+Z undo   Ctrl+S save",
