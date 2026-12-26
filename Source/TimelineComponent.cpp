@@ -1263,7 +1263,9 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         if (lit(t))
         {
             g.setColour((sequencer.isRecording() && t == armedTrack ? rec : Palette::armedMark).withAlpha(0.7f));
-            g.drawRect(0, laneTop(t), w, blockH(t), 2);
+            g.fillRect(0, laneTop(t), w, 2);                 // top, bottom and left only: the track goes on to the right
+            g.fillRect(0, laneTop(t) + blockH(t) - 2, w, 2);
+            g.fillRect(0, laneTop(t) + 2, 2, blockH(t) - 4);
         }
     g.setColour(gridBar);
     g.drawVerticalLine(headerW - 1, 0.0f, (float) getHeight());
@@ -1493,20 +1495,6 @@ void TimelineComponent::mouseMove(const juce::MouseEvent& e)
     int t = 0, c = 0;
     const bool resize = nearPlayhead(e.x, e.y) || (e.y >= rulerH && edgeAt(e.x, e.y, t, c) != 0);
     setMouseCursor(resize ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
-}
-
-// Clicking outside of any track: no clip stays highlighted. The track keeps its highlight (Esc or its pad takes it away).
-void TimelineComponent::deselectEverything()
-{
-    selectedClip = -1;
-    extraSel.clear();
-    if (onSelect && armedTrack >= 0)
-    {
-        deselectingClip = true;   // the highlighted track stays as it is
-        onSelect(armedTrack, -1);
-        deselectingClip = false;
-    }
-    repaint();
 }
 
 juce::Rectangle<int> TimelineComponent::markerRect(int i, double beat) const
@@ -1771,9 +1759,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         }
         if (t < 0 || t >= numTracks())
         {
-            if (e.y >= rulerH)
-                deselectEverything();   // empty space below the tracks
-            return;
+            return;   // empty space below the tracks: the selection stays
         }
 
         if (!e.mods.isPopupMenu() && collapseRect(t).expanded(3).contains(e.getPosition()))
@@ -2018,8 +2004,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 
     if (t < 0 || t >= numTracks())
     {
-        deselectEverything();   // clicked outside of any track
-        return;
+        return;   // clicked outside of any track: the selection stays
     }
 
     // Shift+click: add a clip to the highlighted ones, or take it out again.

@@ -50,6 +50,8 @@ public:
     std::function<void(int track, juce::Rectangle<int> screenArea)> onOpenArp;   // opens the track's arpeggiator popup
 
     void setClip(int track, int index);
+    // Neither a track nor a clip is selected: the view is empty.
+    void setNothingSelected(bool none) { if (none != nothing) { nothing = none; resized(); repaint(); } }
     bool animating() const { return pickingTemplate || pickingGap; }   // a banner pulses: keep redrawing
     void followHead();   // scrolls so the position line is in the middle (while it is inside what is being edited)
     // Several highlighted clips at once: their notes are shown and edited together (the first one is the "main" clip).
@@ -108,6 +110,7 @@ private:
     bool prepareBlank();
     Clip blank;
     bool showBlank = false;
+    bool nothing = false;
     juce::uint32 startedClipMs = 0;   // the second click of a double-click must not delete the note just made
     double ppb() const;
     bool isDrumTrack() const { return trackIndex >= 0 && trackIndex < (int) song.tracks.size() && song.tracks[(size_t) trackIndex].instrument == Instrument::drums; }

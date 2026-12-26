@@ -11,6 +11,10 @@ import * as N from './app/note-ops.mjs';
 import { copyClips } from './app/clipboard.mjs';
 import { writeSnapshot } from './snapshot.mjs';
 import { loadSettings } from './app/settings.mjs';
+import { splitColumn, dockIcon, SIDE_LEAST } from './app/column.mjs';
+import { nothingSelected } from './app/highlight.mjs';
+globalThis.window ??= { addEventListener() {} };   // (the timeline's popups listen on it)
+const { Timeline } = await import('./app/timeline.mjs');
 
 // a dragged clip lines up with another clip's start or end, also off the grid
 {
@@ -181,3 +185,48 @@ assert.ok(Math.abs(E.toSlider('release', E.fromSlider('release', 0.3)) - 0.3) < 
   assert.ok(kept.instrumentDock && kept.instrumentDockClosed && kept.soundPinned && !kept.soundOpen);
 }
 console.log('features ok');
+
+// Docked at the right: the Sound view below the instrument list, or either one alone
+{
+  assert.deepStrictEqual(splitColumn(900, 300, 0, true, true), { list: 600, sound: 301 });        // as high as it needs
+  assert.deepStrictEqual(splitColumn(900, 800, 0, true, true), { list: 360, sound: 541 });        // up to three fifths
+  assert.deepStrictEqual(splitColumn(900, 800, 700, true, true), { list: 200, sound: 701 });      // the height dragged to
+  assert.deepStrictEqual(splitColumn(900, 300, 5000, true, true), { list: SIDE_LEAST, sound: 751 });
+  assert.deepStrictEqual(splitColumn(900, 300, 1, true, true), { list: 750, sound: SIDE_LEAST + 1 });
+  assert.deepStrictEqual(splitColumn(900, 300, 400, false, true), { list: 0, sound: 900 });
+  assert.deepStrictEqual(splitColumn(900, 300, 400, true, false), { list: 900, sound: 0 });
+  for (const kind of ['right', 'bottom', 'undock']) assert.ok(dockIcon(kind).startsWith('<svg') && !dockIcon(kind).includes('undefined'));
+  // remembered
+  const read = (v) => loadSettings({ getItem: () => JSON.stringify(v) });
+  assert.deepStrictEqual([read({}).soundRight, read({}).sideSoundHeight], [false, 0]);
+  assert.deepStrictEqual([read({ soundRight: true, sideSoundHeight: 420 }).soundRight, read({ sideSoundHeight: 420 }).sideSoundHeight], [true, 420]);
+  assert.deepStrictEqual([read({ soundRight: 1, sideSoundHeight: -3 }).soundRight, read({ sideSoundHeight: -3 }).sideSoundHeight], [false, 0]);
+}
+
+// Neither a track nor a clip highlighted: nothing to show in Notes and Steps
+{
+  const song = M.newSong();
+  song.tracks[0].clips.push(M.newClip(0, 4));
+  assert.strictEqual(nothingSelected(song, -1, []), true);
+  assert.strictEqual(nothingSelected(song, -1, [[0, 7]]), true);   // (a clip that is gone)
+  assert.strictEqual(nothingSelected(song, -1, [[0, 0]]), false);
+  assert.strictEqual(nothingSelected(song, 0, []), false);
+}
+
+// A press outside of the tracks keeps the highlighted clips; a frame dragged from there still selects
+{
+  const run = (t, moveTo) => {
+    let changed = 0;
+    const view = { headerW: 100, hitMarker: () => -1, hitSection: () => null, hitClip: () => null, trackAt: () => t, clipsIn: () => [[1, 0]] };
+    const tl = Object.assign(Object.create(Timeline.prototype), { view, sel: [[0, 0]], autoModes: [], redraw() {}, setSong() {},
+      pos: (e) => e, canvas: { setPointerCapture() {}, focus() {} }, app: { history: { current: M.newSong() }, selectionChanged: () => ++changed } });
+    tl.down({ x: 300, y: 500, button: 0, pointerId: 1 });
+    if (moveTo) tl.move(moveTo);
+    tl.up();
+    return [tl.sel, changed];
+  };
+  assert.deepStrictEqual(run(-1), [[[0, 0]], 0]);
+  assert.deepStrictEqual(run(-2, { x: 301, y: 501 }), [[[0, 0]], 0]);
+  assert.deepStrictEqual(run(-1, { x: 400, y: 200 }), [[[1, 0]], 1]);
+  assert.deepStrictEqual(run(0), [[], 1]);   // an empty lane of a track still does
+}

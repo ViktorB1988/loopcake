@@ -331,16 +331,35 @@ void MainComponent::toggleSound()
         fxPanel.setVisible(false);
     }
     soundPanel.pinned = soundPinned;
+    hostSoundPanel();   // (docked right: it must know before it fills itself)
     soundPanel.refresh();
     soundPanel.setVisible(soundOpen);
     resized();
 }
 
-void MainComponent::pinSound(bool pin)
+// The Sound view lives in the scrolling column while it is docked right, else directly in the window.
+void MainComponent::hostSoundPanel()
+{
+    const bool right = soundPinned && soundSide;
+    soundPanel.side = right;
+    if (right && soundScroll.getViewedComponent() != &soundPanel)
+        soundScroll.setViewedComponent(&soundPanel, false);
+    else if (! right && soundScroll.getViewedComponent() == &soundPanel)
+    {
+        soundScroll.setViewedComponent(nullptr, false);
+        addChildComponent(soundPanel);
+    }
+    soundPanel.setVisible(soundOpen);
+    soundScroll.setVisible(soundOpen && right);
+}
+
+void MainComponent::pinSound(bool pin, bool right)
 {
     soundPinned = pin;
+    soundSide = pin && right;
     soundOpen = true;   // (unpinned it floats on; the x closes it)
     soundPanel.pinned = pin;
+    hostSoundPanel();
     soundPanel.refresh();
     soundPanel.setVisible(soundOpen);
     resized();

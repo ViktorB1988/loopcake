@@ -30,6 +30,8 @@ public:
     bool keepHeadCentred = false;   // setting "Follow line"
     bool noteLooping = false;       // single notes are looped: the others are silent and stay dark
     void setClip(int track, int index);
+    // Neither a track nor a clip is selected: the view is empty.
+    void setNothingSelected(bool none) { if (none != nothing) { nothing = none; resized(); repaint(); } }
     void setGroup(const std::vector<std::pair<int, int>>& members, int mainTrack, int mainClip);   // several highlighted clips edited together
     void reload();
     bool inGroup() const { return group.active; }
@@ -66,6 +68,7 @@ private:
     struct Row { int pitch; juce::String label; bool drum; };
 
     Clip* clip();
+    bool nothing = false;
     const Clip* clip() const;
     bool isDrums() const;
     double contentBeats() const;                      // what the grid shows: one pattern of a looped clip, else the whole clip

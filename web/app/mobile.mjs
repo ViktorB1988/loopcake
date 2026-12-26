@@ -58,6 +58,7 @@ export function initMobile(h) {
   function show(tab) {
     closePopup(); h.closePanels();
     if (tab !== 'pads') { view.releaseAll(); pads = false; }
+    if ((tab === 'notes' || tab === 'steps') && app.nothingSelected()) app.arm(current());   // (a phone has nothing else to show)
     if (tab === 'song') { roll.close(); h.closeSteps(); }
     if (tab === 'notes' && !roll.isOpen) {
       // the selected clip, else the armed track's clip at (or next to) the position line, else the empty grid

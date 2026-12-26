@@ -5,6 +5,7 @@
 import { local, viewHeight } from './scale.mjs';
 import { ITEMS, search } from './instruments.mjs';
 import { HOLD_MS } from './touch.mjs';
+import { dockIcon } from './column.mjs';
 
 const categories = (items) => [...new Set(items.map((it) => it.category))];
 const button = (className, textContent) => Object.assign(document.createElement('button'), { type: 'button', className, textContent });
@@ -27,8 +28,9 @@ export class Picker {
     if (!update) this.tried = null;
     if (this.tried === current) this.tried = null;
     this.items = [...(hooks.first ?? []), ...ITEMS];
+    const words = this.docked ? 'Undock: show the list under the track header again' : 'Dock right: show this list at the right side of the window';
     this.el.innerHTML = '<div class="top"><input type="search" placeholder="Search instruments..." aria-label="Search instruments">'
-      + (hooks.pin ? `<button type="button" class="pin" title="${this.docked ? 'Show the list under the track header again' : 'Show this list at the right side of the window'}">${this.docked ? 'Undock' : 'Dock right'}</button>` : '')
+      + (hooks.pin ? `<button type="button" class="pin" title="${words}" aria-label="${words}">${dockIcon(this.docked ? 'undock' : 'right')}</button>` : '')
       + (hooks.shut ? '<button type="button" class="shut" title="Close the list" aria-label="Close the list">\u00d7</button>' : '')
       + '</div><div class="cols"><div class="types"></div><div class="list"></div></div>'
       + '<div class="hint">Click one and play to try it; Use or double-click to choose.</div>';

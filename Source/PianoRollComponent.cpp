@@ -140,6 +140,8 @@ void PianoRollComponent::applyColours()
 
 Clip* PianoRollComponent::clip()
 {
+    if (nothing)
+        return nullptr;
     if (showBlank)
         return &blank;
     if (group.active)
@@ -152,7 +154,7 @@ Clip* PianoRollComponent::clip()
 
 bool PianoRollComponent::prepareBlank()
 {
-    if (clip() != nullptr || trackIndex < 0 || trackIndex >= (int) song.tracks.size())
+    if (nothing || clip() != nullptr || trackIndex < 0 || trackIndex >= (int) song.tracks.size())
         return false;
     blank = Clip();
     blank.length = song.barBeats();
@@ -162,6 +164,8 @@ bool PianoRollComponent::prepareBlank()
 
 const Clip* PianoRollComponent::clip() const
 {
+    if (nothing)
+        return nullptr;
     if (showBlank)
         return &blank;
     if (group.active)
@@ -950,10 +954,18 @@ void PianoRollComponent::paint(juce::Graphics& g)
     const bool empty = prepareBlank();
     const juce::ScopedValueSetter<bool> preview(showBlank, empty);
     for (auto* b : std::initializer_list<juce::Button*> { &barsLess, &barsMore, &quantizeNotesButton, &gapButton, &equalButton })
-        b->setEnabled(! empty);   // nothing to work on yet
+        b->setEnabled(! empty && ! nothing);   // nothing to work on yet
     auto* c = clip();
     if (c == nullptr)
+    {
+        if (nothing)
+        {
+            g.setColour(Palette::dim);
+            g.setFont(Palette::fs(14.0f));
+            g.drawText("Select a track or a clip to see its notes", getLocalBounds(), juce::Justification::centred);
+        }
         return;
+    }
     updateScrollBar();
     if (needsCentre)
         centreOnNotes();

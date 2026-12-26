@@ -84,13 +84,18 @@ public:
     std::function<void()> onDragStart;
     std::function<void(int totalDy)> onDrag;   // pixels moved since the drag started (negative = up)
 
+    bool dotsOnly = false;   // lies over the line between two panels: nothing but its dots is drawn
+
     PanelGrip() { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); }
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(Palette::bg);   // solid: the tracks must not show through
-        g.setColour(Palette::accent.withAlpha(0.55f));
-        g.drawHorizontalLine(0, 0.0f, (float) getWidth());
+        if (! dotsOnly)
+        {
+            g.fillAll(Palette::bg);   // solid: the tracks must not show through
+            g.setColour(Palette::accent.withAlpha(0.55f));
+            g.drawHorizontalLine(0, 0.0f, (float) getWidth());
+        }
         g.setColour(Palette::dim.withAlpha(0.6f));
         for (int k = -2; k <= 2; ++k)
             g.fillRect(getWidth() / 2 + k * 8, 3, 3, 2);

@@ -25,6 +25,8 @@ export class Roll {
   get isOpen() { return !!this.ref; }
   // A track without any clip (ref.i = -1) shows the empty grid.
   get blank() { return !!this.ref && this.ref.i < 0; }
+  // Neither a track nor a clip is selected: the view is empty.
+  get nothing() { return !!this.app.nothingSelected?.(); }
   song() { return this.preview ?? this.app.history.current; }
   // The clip being edited. With several highlighted clips (`group`: their [track, clip] pairs) it is the temporary clip that holds all their
   // notes; it is kept per song, so that note numbers stay the same across the roll's own edits.
@@ -91,6 +93,7 @@ export class Roll {
   draw() {
     const v = this.view, ctx = this.canvas.getContext('2d'), song = this.song(), c = this.clip(song);
     if (!c) return;
+    if (this.nothing) return this.drawNothing(ctx);
     const tr = song.tracks[this.ref.t], col = trackColour(tr), gb = v.gridBottom();
     v.clipStart = c.start; v.clipLength = c.length;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -202,6 +205,14 @@ export class Roll {
     ctx.restore(); ctx.textAlign = 'left';
   }
 
+  drawNothing(ctx) {
+    const v = this.view;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, v.width, v.height);
+    ctx.fillStyle = C.dim; ctx.font = '14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Select a track or a clip to see its notes', v.width / 2, v.height / 2); ctx.textAlign = 'left';
+  }
+
   drawRuler(ctx, c, bb) {
     const v = this.view;
     ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, v.width, RULER_H);
@@ -245,8 +256,8 @@ export class Roll {
   attach() {
     const c = this.canvas;
     const finger = (e) => e.pointerType === 'touch';
-    c.addEventListener('pointerdown', (e) => { this.touchUi = finger(e); if (finger(e)) this.touch.down(e); else this.down(e); });
-    c.addEventListener('pointermove', (e) => (finger(e) ? this.touch.move(e) : this.move(e)));
+    c.addEventListener('pointerdown', (e) => { this.touchUi = finger(e); if (this.nothing) return; if (finger(e)) this.touch.down(e); else this.down(e); });
+    c.addEventListener('pointermove', (e) => { if (this.nothing) return; if (finger(e)) this.touch.move(e); else this.move(e); });
     c.addEventListener('pointerup', (e) => (finger(e) ? this.touch.up(e) : this.up()));
     c.addEventListener('pointercancel', (e) => (finger(e) ? this.touch.cancel(e) : this.cancel()));
     c.addEventListener('dblclick', (e) => { if (!this.touchUi) this.dbl(e); });
@@ -377,7 +388,7 @@ export class Roll {
   }
 
   dbl(e) {   // double click on empty space: a new note of the last used length
-    if (e.button !== 0 || this.tools.pick) return;
+    if (e.button !== 0 || this.tools.pick || this.nothing) return;
     const { x, y } = this.pos(e), c = this.clip(this.app.history.current);
     if (c && this.view.hitNote(c.notes, x, y) < 0) this.addNote(x, y, true);
   }
@@ -425,7 +436,7 @@ export class Roll {
     if (!this.ref) return false;
     const song = this.app.history.current, c = this.clip(song), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, v = this.view;
     if (!c) return false;
-    if (this.blank) { if (k === 'escape') this.close(); return k === 'escape'; }   // (nothing to work on: the keys go to the clips)
+    if (this.blank || this.nothing) { if (k === 'escape') this.close(); return k === 'escape'; }   // (nothing to work on: the keys go to the clips)
     const sel = this.sel.filter((q) => q < c.notes.length), all = ctrl && k === 'a';
     const apply = (label, fn) => { const s = this.withClip(song, fn); if (!s) return false; if (JSON.stringify(this.clip(s).notes) === JSON.stringify(c.notes)) return true; this.commit(s, label); return true; };
     if (k === 'escape') { if (!this.tools.cancelPick()) this.close(); return true; }

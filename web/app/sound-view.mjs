@@ -1,6 +1,7 @@
 // The Sound view (as Source/SoundPanel.h): the sound of the highlighted track in one place. The instrument part stands at the
 // left (envelope, filter, glide, pitch LFO, second oscillator, unison, volume), its effect chain right of the divider. It floats
-// next to the track (a click outside or Esc closes it) or is docked at the bottom of the window.
+// next to the track (a click outside or Esc closes it) or is docked at the bottom of the window, or at its right side: a narrow
+// column there, everything stacked, below the instrument list when that is docked too.
 // A take lane's "Sound" button shows the same for that lane: its envelope, tone, volume and effects; the rest is the track's.
 // While it is open it follows a clicked clip (to its track or lane) without changing the highlighted track.
 import { local, viewWidth, viewHeight } from './scale.mjs';
@@ -8,6 +9,7 @@ import * as M from '../model.mjs';
 import * as S from './sound-model.mjs';
 import * as K from './sound-knobs.mjs';
 import { C, alpha } from './palette.mjs';
+import { dockIcon } from './column.mjs';
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const button = (textContent, title, onclick) => el('button', { type: 'button', textContent, title, onclick: (e) => { const b = e.currentTarget; onclick(e); b.blur(); } });
@@ -19,10 +21,10 @@ const paint = (input, centred) => {   // the filled part of a bar: from the left
 };
 
 export class SoundView {
-  // app: { history, armed, soundEdit(song, mergeKey), locked() }; hooks: { onClip(e) (the press is on a clip), anchor(t, lane) -> y of the track's (lane's) name, pinned(on), shown(open), phone(), resized() }
+  // app: { history, armed, soundEdit(song, mergeKey), locked() }; hooks: { onClip(e) (the press is on a clip), anchor(t, lane) -> y of the track's (lane's) name, pinned(on, side), shown(open), phone(), resized(), filled() (what it shows may need another height) }
   constructor(box, app, hooks) {
     this.box = box; this.app = app; this.hooks = hooks;
-    this.isOpen = false; this.pinned = false; this.docked = false; this.drags = 0; this.held = null; this.closedNow = ''; this.lane = -1; this.laneTrack = -1; this.followed = -1; this.chainSig = null; this.flash = -1;
+    this.isOpen = false; this.pinned = false; this.docked = false; this.side = false; this.drags = 0; this.held = null; this.closedNow = ''; this.lane = -1; this.laneTrack = -1; this.followed = -1; this.chainSig = null; this.flash = -1;
     this.build();
     // capture phase: seen before the timeline's own handler, so the "Sound" button of the same track closes instead of reopening
     window.addEventListener('pointerdown', (e) => {
@@ -50,6 +52,9 @@ export class SoundView {
     return tr && this.lane >= 1 && this.laneTrack === t && this.lane < M.laneCountOf(tr) ? this.lane : -1;
   }
 
+  // Docked at the right (`side`: where it is docked, remembered like `docked`).
+  get right() { return this.pinned && this.side; }
+
   // The "Sound" button of track t (already highlighted) or of its lane. `same`: this view of it was what it would show.
   toggle(t, same, lane = -1) {
     if (this.closedNow === t + ':' + lane) return;
@@ -60,24 +65,27 @@ export class SoundView {
   open(t) {
     this.pinned = this.docked && !this.hooks.phone();   // (no docking on a phone)
     this.isOpen = true; this.hooks.shown(true); this.box.style.display = 'flex'; this.box.classList.toggle('pinned', this.pinned);
+    this.box.classList.toggle('side', this.right);
     this.refresh(); this.place(t); this.hooks.resized();
   }
   close() {
     if (!this.isOpen) return;
-    this.pinned = false; this.box.classList.remove('pinned');   // (`docked` stays: it reopens where it was)
+    this.pinned = false; this.box.classList.remove('pinned', 'side');   // (`docked` and `side` stay: it reopens where it was)
     this.followed = -1; this.lane = -1;
     this.hooks.shown(false);
     this.isOpen = false; this.held = null; this.box.style.display = 'none'; this.hooks.resized();
   }
   // Closes it unless it is docked (the Notes view, the step sequencer or the mixer are being opened).
   dismiss() { if (!this.pinned) this.close(); }
-  pin(on) {
-    this.docked = on; this.hooks.pinned(on);
+  pin(on, side = false) {
+    this.docked = on; this.side = on && side; this.hooks.pinned(on, this.side);
     this.open(this.shownTrack());   // (undocked it floats on; a click outside closes it)
   }
   // Not docked, it floats next to the track it belongs to.
   place(t = this.shownTrack()) {
     const s = this.box.style;
+    if (this.right) { s.left = s.width = ''; return; }   // (the window decides where it is and how high)
+    s.height = '';
     if (this.pinned || !this.isOpen) { s.left = s.top = s.width = ''; return; }
     s.left = '8px'; s.width = Math.min(viewWidth() - 16, 1700) + 'px';
     const h = this.box.offsetHeight, limit = viewHeight() - 60;
@@ -101,8 +109,12 @@ export class SoundView {
       const next = lane >= 0 ? S.followTrack(song, t, lane) : M.revertSound(song, t)?.song;
       if (next) this.app.soundEdit(next, null, true);
     });
-    this.pinButton = button('', '', () => this.pin(!this.pinned));
+    // (at the right, the bottom button moves it down; each button undocks it from where it is)
+    this.pinButton = button('', '', () => this.pin(!this.pinned || this.side));
+    this.sideButton = button('', '', () => this.pin(!this.right, true));
+    this.pinButton.className = this.sideButton.className = 'sv-icon';
     this.closeButton = button('\u00d7', 'Close', () => this.close());
+    this.closeButton.className = 'sv-icon';
     this.knobs = [];
     const rows = [el('div', { className: 'sv-row' }), el('div', { className: 'sv-row' })];
     this.groups = K.GROUPS.map((group) => {
@@ -127,10 +139,12 @@ export class SoundView {
       el('p', { textContent: 'This plugin has its own sound controls. VST plugins only play in the desktop app.' }), this.pluginBody);
     this.rows = el('div', { className: 'sv-rows' }, ...rows);
     this.partTitle = el('span');
-    this.instrument = el('div', { className: 'sv-instrument' }, el('div', { className: 'sv-head' }, this.partTitle, this.revert), this.rows, this.pluginBox);
+    this.head = el('div', { className: 'sv-head' }, this.partTitle, this.revert);
+    this.instrument = el('div', { className: 'sv-instrument' }, this.head, this.rows, this.pluginBox);
     this.chainTitle = el('span');
     this.cards = el('div', { className: 'sv-cards' });
-    const chain = el('div', { className: 'sv-chain' }, el('div', { className: 'sv-head' }, this.chainTitle, this.pinButton, this.closeButton), this.cards);
+    this.chainHead = el('div', { className: 'sv-head' }, this.chainTitle, this.pinButton, this.sideButton, this.closeButton);
+    const chain = el('div', { className: 'sv-chain' }, this.chainHead, this.cards);
     this.box.replaceChildren(this.instrument, chain);
     new ResizeObserver(() => { if (this.isOpen) this.drawGraphics(); }).observe(this.box);
   }
@@ -154,12 +168,15 @@ export class SoundView {
   refresh() {
     if (!this.isOpen) return;
     const tr = this.track(), plugin = !!tr && K.isPlugin(tr), lane = this.shownLane();
-    this.partTitle.textContent = lane >= 0 ? 'Lane ' + (lane + 1) : 'Instrument';
-    this.revert.textContent = lane >= 0 ? 'Follow track' : 'Revert to default';
+    this.partTitle.textContent = lane >= 0 ? 'Lane ' + (lane + 1) + ' sound' : 'Sound settings';
+    this.revert.textContent = lane >= 0 ? 'Follow track' : this.right ? 'Revert' : 'Revert to default';
     this.revert.title = lane >= 0 ? "The lane plays the track's sound, effects and volume again (Ctrl+Z undoes it)"
       : "Back to the instrument's own sound: envelope, tone, LFO, oscillators and volume reset; effects stay (Ctrl+Z undoes it)";
-    this.pinButton.textContent = this.pinned ? 'Undock' : 'Dock bottom';
-    this.pinButton.title = this.pinned ? 'Let the sound view float next to the track again' : 'Keep the sound view at the bottom of the window';
+    this.dockButton(this.pinButton, this.pinned && !this.side, 'bottom', 'Dock bottom: keep the sound view at the bottom of the window');
+    this.dockButton(this.sideButton, this.right, 'right', 'Dock right: keep the sound view at the right side of the window');
+    // one row at the top when it is a column, else the buttons stand at the top right
+    const head = this.right ? this.head : this.chainHead;
+    if (this.pinButton.parentNode !== head) head.append(this.pinButton, this.sideButton, this.closeButton);
     this.closeButton.hidden = !this.pinned;
     this.revert.disabled = !tr; this.revert.hidden = plugin && lane < 0;
     this.rows.hidden = plugin; this.pluginBox.hidden = !plugin;
@@ -177,10 +194,18 @@ export class SoundView {
     }
     if (plugin) this.pluginName.textContent = tr.vstName || 'Plugin';
     this.refreshChain(tr);
+    if (this.right && !this.held) this.hooks.filled?.();
     this.drawGraphics();
     // (a floating view that grew stays inside the window)
     const over = this.pinned ? 0 : this.box.offsetTop + this.box.offsetHeight - (viewHeight() - 8);
     if (over > 0) this.box.style.top = Math.max(8, this.box.offsetTop - over) + 'px';
+  }
+
+  dockButton(b, undocks, picture, words) {
+    const kind = undocks ? 'undock' : picture;
+    if (b.dataset.kind === kind) return;   // (not while a press is on it: the picture must stay the same element)
+    b.dataset.kind = kind; b.innerHTML = dockIcon(kind);
+    b.title = undocks ? 'Undock: let the sound view float next to the track again' : words; b.setAttribute('aria-label', b.title);
   }
 
   // ---- the effect chain: rebuilt only when effects come, go or change places, so a dragged bar stays the same element

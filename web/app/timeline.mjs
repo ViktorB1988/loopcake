@@ -95,6 +95,7 @@ export class Timeline {
     // tracks (clipped below the ruler)
     ctx.save(); ctx.beginPath(); ctx.rect(0, RULER_H, v.width, v.height - RULER_H); ctx.clip();
     song.tracks.forEach((tr, t) => this.drawTrack(ctx, t, tr, live?.t === t ? live.takes : null));
+    this.drawArmedFrame(ctx, song);
     this.drawHint(ctx);
     this.drawSections(ctx);
     drawLines(ctx, v, song, this.autoModes);
@@ -110,6 +111,14 @@ export class Timeline {
     if (this.touchUi || v.rail) this.drawHandles(ctx);
     this.drawScrollbar(ctx);
     this.app.drawn?.();
+  }
+
+  // The highlighted track: a line above and below it (the marker makes the left side); it goes on to the right.
+  drawArmedFrame(ctx, song) {
+    const v = this.view, t = this.app.armed;
+    if (!song.tracks[t]) return;
+    ctx.fillStyle = alpha(this.app.locked?.() ? C.recording : C.armedMark, 0.7);
+    for (const y of [v.trackTop(t), v.trackTop(t) + v.blockH(t) - 2]) ctx.fillRect(0, y, v.width, 2);
   }
 
   // Large grips on the selected clips, for fingers.
@@ -434,8 +443,10 @@ export class Timeline {
     if (!hit) {
       const t = v.trackAt(y);
       if (t === -2 && x < v.headerW) return;
-      this.drag = { kind: 'marquee', x0: x, y0: y, add: e.shiftKey, base: e.shiftKey ? this.sel : [] };
-      if (!e.shiftKey) this.sel = [];
+      // outside of any track the selection stays, unless a frame is dragged from there
+      const outside = t < 0;
+      this.drag = { kind: 'marquee', x0: x, y0: y, add: e.shiftKey, base: e.shiftKey ? this.sel : [], outside, moved: false };
+      if (!e.shiftKey && !outside) this.sel = [];
       this.marquee = { x0: x, y0: y, x1: x, y1: y };
       return this.redraw();
     }
@@ -545,6 +556,8 @@ export class Timeline {
     if (d.kind === 'param') return this.setParamAt(d.p, x, d.id);
     if (d.kind === 'seek') { d.beat = v.snap(v.xToBeat(Math.max(v.headerW, x)), e.altKey); return this.app.seek(d.beat); }
     if (d.kind === 'marquee') {
+      if (d.outside && !d.moved && Math.hypot(x - d.x0, y - d.y0) < 4) return;
+      d.moved = true;
       this.marquee = { x0: Math.min(d.x0, x), y0: Math.min(d.y0, y), x1: Math.max(d.x0, x), y1: Math.max(d.y0, y) };
       const inside = v.clipsIn(this.marquee);
       this.sel = [...d.base, ...inside.filter(([t, i]) => !d.base.some(([a, b]) => a === t && b === i))];
@@ -594,7 +607,7 @@ export class Timeline {
   up() {
     const d = this.drag; this.drag = null;
     this.dropLine = null;
-    if (d?.kind === 'marquee') { this.marquee = null; this.app.selectionChanged?.(); return this.redraw(); }
+    if (d?.kind === 'marquee') { this.marquee = null; if (!d.outside || d.moved) this.app.selectionChanged?.(); return this.redraw(); }
     if (d?.kind === 'auto') {
       const song = this.preview; this.preview = null;
       if (d.moved && song) this.app.commit(song, 'Volume line', true);

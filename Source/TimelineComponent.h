@@ -169,7 +169,6 @@ public:
         clampScroll();
         repaint();
     }
-    void deselectEverything();   // no clip and no track highlighted
     void repaintMeters()
     {
         for (int t = 0; t < maxTracks; ++t)   // the sliders glide after the level: a soft rise, a slow fall

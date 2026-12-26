@@ -194,7 +194,7 @@ private:
     void layoutEffectsPopup();
     void toggleMixer();
     void toggleSound();                 // the knobs for the highlighted track
-    void pinSound(bool pin);            // docked at the bottom, or floating again
+    void pinSound(bool pin, bool right = false);            // docked at the bottom, or floating again
     void placeSoundPopup();
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
@@ -429,6 +429,10 @@ private:
     void unfollowSound() { soundTrack = soundLane = -1; }   // back to the highlighted track (numbers changed, view closed)
     void laneSoundEdited(const juce::String& key);
     bool soundOpen = false;
+    bool soundSide = false;             // docked at the right (soundPinned too), scrolled by soundScroll
+    juce::Viewport soundScroll;
+    juce::Rectangle<int> soundFrame;    // its border in the window
+    void hostSoundPanel();
     bool soundPinned = false;           // at the bottom of the window; otherwise a popup that a click outside closes
     bool soundJustOpened = false;
     bool mixerOpen = false;
@@ -437,6 +441,8 @@ private:
     float masterMeter = 0.0f;
     int mixerH = 270;              // height of the mixer panel (drag its top edge)
     PanelGrip grip;                // thin handle on the top edge of the notes / steps panel: drag to change its height
+    PanelGrip sideGrip;            // between the instrument list and the Sound view when both are docked right
+    int sideSoundH = 0, sideSoundAtDragStart = 0;   // height of the Sound view there (0: as high as it needs, up to 3/5)
     BottomTabs tabs;               // Notes | Effects tab strip above the bottom panel
     int bottomH = 280;             // height of the bottom panel incl. tab strip (dragged by the user)
     int bottomHAtDragStart = 280;

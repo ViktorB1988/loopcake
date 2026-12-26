@@ -25,7 +25,9 @@ InstrumentPicker::InstrumentPicker()
     setSize(380, 160);
 
     applyColours();
-    editor.setFont(juce::FontOptions(Palette::fs(16.0f)));
+    editor.setFont(juce::FontOptions(Palette::fs(13.0f)));   // as the entries of the list
+    editor.setJustification(juce::Justification::centredLeft);
+    editor.setIndents(8, 0);
     editor.onTextChange = [this] { refilter(); };
     editor.onKey = [this](const juce::KeyPress& k)
     {
@@ -74,8 +76,8 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
     headerH = searchable ? 54 : 8;
     editor.setReadOnly(! searchable);   // (without a search field it stays, out of sight, to take the keys)
     pinButton.setVisible(onPin != nullptr);
-    pinButton.setButtonText(docked ? "Undock" : "Dock right");
-    pinButton.setTooltip(docked ? "Show the list under the track header again" : "Show this list at the right side of the window");
+    pinButton.set(docked ? DockButton::Icon::undock : DockButton::Icon::right);
+    pinButton.setTooltip(docked ? "Undock: show the list under the track header again" : "Dock right: show this list at the right side of the window");
     closeButton.setVisible(onCloseButton != nullptr);
     resized();
     refilter();
@@ -342,10 +344,12 @@ void InstrumentPicker::choose(int row)
 
 void InstrumentPicker::resized()
 {
-    const int closeW = onCloseButton != nullptr ? 36 : 0, pinW = onPin != nullptr ? 82 : 0;
-    editor.setBounds(12, searchable ? 12 : -40, getWidth() - 24 - pinW - closeW, 30);
-    pinButton.setBounds(getWidth() - 12 - closeW - 76, 12, 76, 30);
-    closeButton.setBounds(getWidth() - 12 - 30, 12, 30, 30);
+    // "Dock right" / "Undock" and the x side by side at the top right (as in the Sound view), level with the search field.
+    const int pinW = onPin != nullptr ? 28 : 0, closeW = onCloseButton != nullptr ? 28 : 0;
+    const int buttonsW = pinW + closeW + (pinW > 0 && closeW > 0 ? 4 : 0);
+    editor.setBounds(12, searchable ? 12 : -40, juce::jmax(120, (getWidth() - 24 - buttonsW) / 2), 30);
+    pinButton.setBounds(getWidth() - 12 - buttonsW, 16, pinW, 22);
+    closeButton.setBounds(getWidth() - 12 - closeW, 16, closeW, 22);
     if (docked)
         scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }
@@ -425,12 +429,21 @@ void InstrumentPicker::mouseDoubleClick(const juce::MouseEvent& e)
 void InstrumentPicker::paint(juce::Graphics& g)
 {
     notifyHighlight();   // (called here so that every way of moving the highlight is covered)
-    g.setColour(juce::Colours::black.withAlpha(0.35f));
-    g.fillRoundedRectangle(getLocalBounds().toFloat().translated(0.0f, 3.0f), 8.0f);
-    g.setColour(Palette::rowWhite);   // the lighter of the note grid's row colours
-    g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f);
-    g.setColour(edge);
-    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f, 1.0f);
+    if (docked)   // flush, with the same plain frame as the Sound view below it
+    {
+        g.fillAll(Palette::rowWhite);
+        g.setColour(edge);
+        g.drawRect(getLocalBounds(), 1);
+    }
+    else
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.fillRoundedRectangle(getLocalBounds().toFloat().translated(0.0f, 3.0f), 8.0f);
+        g.setColour(Palette::rowWhite);   // the lighter of the note grid's row colours
+        g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f);
+        g.setColour(edge);
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 8.0f, 1.0f);
+    }
 
     if (shown.empty())
     {

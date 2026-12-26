@@ -36,7 +36,8 @@ import { setTheme, THEME_NAMES, SWATCH_NAMES, trackColour } from './palette.mjs'
 import { hasEnvelope } from './env-model.mjs';
 import { isDrums } from './steps-model.mjs';
 import * as files from './local-file.mjs';
-import { heardBeat, clipSounds, trackActivity, canSound } from './highlight.mjs';
+import { heardBeat, clipSounds, trackActivity, canSound, nothingSelected } from './highlight.mjs';
+import { splitColumn } from './column.mjs';
 import { loadText } from './load-meter.mjs';
 import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS, DOCK_MIN, DOCK_MAX } from './settings.mjs';
 
@@ -82,9 +83,10 @@ const app = {
   },
   sounds(t, i, song = history.current) { return clipSounds(song, t, i, this.solo, this.soloLanes); },
   notice(text) { setStatus(text, true); },
+  nothingSelected() { return nothingSelected(history.current, this.armed, timeline?.sel ?? []); },
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); soundPanel.close(); envPanel.close(); afterEdit(); },
   openRoll(t, i) { closeSteps(); closeMixer(); soundView.dismiss(); $('rollwrap').style.display = 'flex'; timeline.resize(); roll.resize(); roll.open(t, i, timeline.sel); },
-  rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = roll.group ? `Notes: ${roll.group.length} clips` : roll.blank ? `Notes: ${tr.name}` : `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; for (const id of ['rquant', 'requal', 'rgaps', 'rless', 'rmore', 'rmenu']) $(id).disabled = roll.blank; } timeline.resize(); },
+  rollChanged() { const open = roll.isOpen; $('tabnotes').classList.toggle('on', open); $('rollwrap').style.display = open ? 'flex' : 'none'; if (open) { const tr = history.current.tracks[roll.ref.t]; $('rolltitle').textContent = roll.group ? `Notes: ${roll.group.length} clips` : roll.blank ? `Notes: ${tr.name}` : `Notes: ${tr.name} / clip ${roll.ref.i + 1}`; for (const id of ['rquant', 'requal', 'rgaps', 'rless', 'rmore', 'rmenu']) $(id).disabled = roll.blank || roll.nothing; if (roll.nothing) $('rolltitle').textContent = 'Notes'; } timeline.resize(); },
   edit(r, label) { if (r) this.commit(r.song, label); },
   seek(beat) { ++seekCount; soughtAt = performance.now(); lastBeats = beat; if (engine) { engine.beats = beat; engine.setPosition(beat); } timeline.redraw(); steps.tick(); },
   // "Loop section" in a section's menu: highlights its clips and switches Loop on; stopped, the play bar goes to its start.
@@ -145,8 +147,14 @@ const app = {
   addTrack() { if (rec) return; const r = M.addTrack(history.current, this.armed); if (r) this.commit(r.song, 'Add track'); },
   toggleArm(t) { picker.cancel(); dock.restore(); this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); showNotesForTrack(); soundView.follow(-1); timeline.redraw(); steps.follow(); mixer.refresh(); soundView.refresh(); refreshDock(); },
   selectionChanged() { followRoll(); steps.follow(true); },
-  // an open Sound view shows the clicked clip's sound; a click on a track's header brings the highlighted track back
-  clipClicked(t, i) { const c = history.current.tracks[t]?.clips[i]; if (c && soundView.isOpen) soundView.follow(t, c.lane); },
+  // A clicked clip highlights its track too (where recording and live notes go), except while recording; an open Sound view
+  // shows the clip's sound (a click on a track's header brings the highlighted track back).
+  clipClicked(t, i) {
+    const c = history.current.tracks[t]?.clips[i];
+    if (!c) return;
+    if (!rec && !stepRec.on && this.armed !== t) { this.arm(t); followRoll(); }   // (several clips stay edited together)
+    if (soundView.isOpen) soundView.follow(t, c.lane);
+  },
   selectTrack(t) { this.arm(t); soundView.follow(-1); },
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
   renumbering() { soundView.follow(-1); this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
@@ -426,11 +434,12 @@ const arpPanel = new ArpPanel($('arp'));
 const soundView = new SoundView($('soundview'), app, {
   onClip: (e) => timeline.clipUnder(e),
   anchor: (t, lane) => $('tl').getBoundingClientRect().top + ((lane >= 1 ? timeline.view.clipTop(t, lane) : timeline.view.trackTop(t)) + 36) * uiScale,
-  pinned: (on) => set('soundPinned', on),
+  pinned: (on, side) => { set('soundPinned', on); set('soundRight', side); },
   // (a phone closes it on its own: not remembered)
   shown: (open) => { if (!matchMedia(PHONE).matches) set('soundOpen', open); },
   phone: () => matchMedia(PHONE).matches,
-  resized: () => { timeline.resize(); placeDock(); },
+  resized: () => { placeColumn(); timeline.resize(); },
+  filled: () => placeColumn(),
 });
 // ---- the instrument list stuck to the right side ("Dock right"); not on a phone
 const docked = () => settings.instrumentDock && !document.body.classList.contains('phone');
@@ -444,8 +453,8 @@ function setDock(on) {
 function refreshDock() {
   const on = dockShowing(), tr = history.current.tracks[app.armed];
   document.body.classList.toggle('docked', on);
-  if (!on) { dock.restore(); if (dock.hooks) dock.close(); dockShown = ''; return; }
-  placeDock();
+  if (!on) { dock.restore(); if (dock.hooks) dock.close(); dockShown = ''; placeColumn(); return; }
+  placeColumn();
   const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision]);
   if (!tr || (now === dockShown && dock.hooks)) return;
   dockShown = now;
@@ -455,13 +464,13 @@ function closeDock() {
   dock.restore();   // (an instrument still being tried out)
   set('instrumentDockClosed', true); refreshDock(); $('tl').focus();
 }
-// Its width: dragged at the left edge, remembered; never more than half the window.
+// What is docked at the right is as wide as each other: dragged at the left edge, remembered; never more than half the window.
 function sizeDock() {
   const wide = Math.min(settings.dockWidth, Math.max(DOCK_MIN, viewWidth() / 2));
   document.body.style.setProperty('--dockw', Math.round(wide) + 'px');
 }
-{
-  const el = $('dock'), onEdge = (e) => local(e.clientX - el.getBoundingClientRect().left) < 8;
+function widthEdge(el, active) {
+  const onEdge = (e) => active() && local(e.clientX - el.getBoundingClientRect().left) < 8;
   let from = null;   // { x, width } while the edge is dragged
   el.addEventListener('pointerdown', (e) => {
     if (e.button || !onEdge(e)) return;
@@ -471,20 +480,54 @@ function sizeDock() {
   el.addEventListener('pointermove', (e) => {
     el.classList.toggle('sizing', !!from || onEdge(e));
     if (!from) return;
+    e.stopPropagation();
     settings.dockWidth = Math.round(Math.min(DOCK_MAX, Math.max(DOCK_MIN, from.width - local(e.clientX - from.x))));
-    sizeDock();
+    placeColumn();
   }, true);
   const done = () => { if (from) { from = null; saveSettings(settings); } };
   el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
 }
-window.addEventListener('resize', sizeDock);
-// Between the top bar and the bottom tabs.
-function placeDock() {
-  if (!dockShowing()) return;
+widthEdge($('dock'), () => true);
+widthEdge($('soundview'), () => soundView.right);
+// Between the top bar and the bottom tabs: the instrument list, the Sound view docked right, or the one above the other.
+function placeColumn() {
+  const listed = dockShowing(), right = soundView.isOpen && soundView.right;
+  document.body.classList.toggle('column', listed || right);
+  const grip = $('sidegrip');
+  grip.style.display = listed && right ? 'block' : 'none';
+  if (!listed && !right) return;
   sizeDock();
-  const top = $('tl').getBoundingClientRect().top, bottom = $('tabs').getBoundingClientRect().top, s = $('dock').style;
-  s.top = local(top) + 'px'; s.height = Math.max(0, local(bottom - top)) + 'px';
+  const top = local($('tl').getBoundingClientRect().top), bottom = local($('tabs').getBoundingClientRect().top), box = $('soundview');
+  let content = 0, scrolled = 0;
+  if (right) {   // as high as its content, to begin with
+    scrolled = box.scrollTop; box.style.height = 'auto'; content = box.offsetHeight;
+  }
+  const h = splitColumn(Math.max(0, bottom - top), content, settings.sideSoundHeight, listed, right);
+  if (listed) { const s = $('dock').style; s.top = top + 'px'; s.height = h.list + 'px'; }
+  if (right) {
+    box.style.top = bottom - h.sound + 'px'; box.style.height = h.sound + 'px'; box.scrollTop = scrolled;
+    box.style.setProperty('--sbw', Math.max(0, box.offsetWidth - box.clientWidth - 2) + 'px');
+    if (listed) grip.style.top = bottom - h.sound - 3 + 'px';
+  }
 }
+// The handle between the two: dragging up makes the Sound view taller.
+{
+  const el = $('sidegrip');
+  let from = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    from = { y: e.clientY, height: $('soundview').offsetHeight - 1 };
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!from) return;
+    settings.sideSoundHeight = Math.max(1, Math.round(from.height - local(e.clientY - from.y)));
+    placeColumn();
+  });
+  const done = () => { if (from) { from = null; saveSettings(settings); } };
+  el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
+}
+window.addEventListener('resize', placeColumn);
 const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
 window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, steps, stepRec, mixer, midiLearn, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
@@ -1254,14 +1297,23 @@ const mobile = initMobile({
     close: closeSong,
   },
 });
-app.drawn = () => mobile.sync();
+// The Notes and Steps views empty themselves when the last highlight goes, and come back with the next one.
+let wasNothing = false;
+function showNothing() {
+  const nothing = app.nothingSelected();
+  if (nothing === wasNothing) return;
+  wasNothing = nothing;
+  if (roll.isOpen) { app.rollChanged(); roll.redraw(); }
+  steps.redraw();
+}
+app.drawn = () => { showNothing(); mobile.sync(); };
 // The tabs of the last visit, the one in front as it was left.
 projects.tabs.forEach((tab) => views.seen(tab));
 if (projects.current.view) { showView(); timeline.view.clampScroll(); timeline.redraw(); }
-soundView.docked = settings.soundPinned;
+soundView.docked = settings.soundPinned; soundView.side = settings.soundPinned && settings.soundRight;
 if (settings.soundPinned && settings.soundOpen && !matchMedia(PHONE).matches) soundView.open(app.armed);
 refreshDock();
-new ResizeObserver(() => placeDock()).observe($('tl'));
+new ResizeObserver(() => placeColumn()).observe($('tl'));
 matchMedia(PHONE).addEventListener('change', () => { if (matchMedia(PHONE).matches) soundView.close(); refreshDock(); });
 keepView(); lastSaved = projects.serialize();
 window.addEventListener('pagehide', saveNow);

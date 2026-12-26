@@ -23,7 +23,9 @@ export class Steps {
   get unit() { return S.UNITS[this.gridIndex]; }
   song() { return this.work ?? this.app.history.current; }
   track(song = this.song()) { return song.tracks[this.ref?.t]; }
-  clip(song = this.song()) { return this.track(song)?.clips[this.ref.i] ?? null; }
+  clip(song = this.song()) { return this.nothing ? null : this.track(song)?.clips[this.ref.i] ?? null; }
+  // Neither a track nor a clip is selected: the view is empty.
+  get nothing() { return !!this.app.nothingSelected?.(); }
 
   open() { this.isOpen = true; this.sig = ''; this.els.wrap.style.display = 'flex'; this.resize(); this.follow(); }
   close() { this.cancel(); this.closeMenu(); this.isOpen = false; this.els.wrap.style.display = 'none'; }
@@ -122,6 +124,9 @@ export class Steps {
   draw() {
     const ctx = this.canvas.getContext('2d'), song = this.song(), c = this.clip(), tr = this.track();
     if (!tr) return;
+    const nothing = this.nothing;
+    for (const b of [this.els.quantize, this.els.clear, this.els.less, this.els.more]) b.disabled = nothing;
+    if (nothing) return this.drawNothing(ctx);
     const rows = this.rows(), steps = this.steps(), unit = this.unit, W = this.width, H = this.height;
     const perBeat = Math.max(1, Math.round(1 / unit)), bar = M.barBeats(song), start = this.clipStart();
     if (this.centre) {   // on the notes of the clip, else on middle C / the first pads
@@ -201,13 +206,21 @@ export class Steps {
     ctx.restore();
   }
 
+  drawNothing(ctx) {
+    this.els.title.textContent = 'Step sequencer'; this.els.hint.textContent = '';
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = C.rollBg; ctx.fillRect(0, 0, this.width, this.height);
+    ctx.fillStyle = C.dim; ctx.font = '14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Select a track or a clip to see its steps', this.width / 2, this.height / 2); ctx.textAlign = 'left';
+  }
+
   // ---- editing --------------------------------------------------------------------------------------------------
   isSelected(n) { return !!this.selected && n.pitch === this.selected.pitch && Math.abs(n.start - this.selected.start) < 1e-6; }
   select(n) { this.selected = n ? { pitch: n.pitch, start: n.start } : null; }
   selectedIndex() { return this.clip()?.notes.findIndex((n) => this.isSelected(n)) ?? -1; }
   // Runs fn(clip, song, track) on a copy of the song and commits it when fn says it changed something.
   edit(fn, label = 'Steps') {
-    if (!this.ref || this.app.locked()) return false;
+    if (!this.ref || this.nothing || this.app.locked()) return false;
     const song = structuredClone(this.app.history.current), tr = song.tracks[this.ref.t], c = tr?.clips[this.ref.i];
     if (!c || !fn(c, song, tr)) return false;
     this.app.commit(song, label, true);
@@ -258,7 +271,7 @@ export class Steps {
   pos(e) { return pointIn(this.canvas, e); }
 
   down(e) {
-    if (!this.ref || this.drag) return;
+    if (!this.ref || this.drag || this.nothing) return;
     const { x, y } = this.pos(e);
     this.canvas.setPointerCapture(e.pointerId); this.canvas.focus();
     if (e.button === 1) { e.preventDefault(); this.drag = { kind: 'pan', x, y, step: this.scrollStep, sy: this.scrollY }; return; }
@@ -345,6 +358,7 @@ export class Steps {
   }
 
   dbl(e) {   // double click on a step: cycle its loudness
+    if (this.nothing) return;
     const { x, y } = this.pos(e), r = this.rowAt(y), step = this.stepAt(x);
     if (r < 0 || step < 0) return;
     const hit = S.findNote(this.clip(), this.rows()[r], step, this.unit);

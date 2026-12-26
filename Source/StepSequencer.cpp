@@ -110,6 +110,8 @@ void StepSequencer::applyColours()
 
 Clip* StepSequencer::clip()
 {
+    if (nothing)
+        return nullptr;
     if (group.active)
         return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
@@ -120,6 +122,8 @@ Clip* StepSequencer::clip()
 
 const Clip* StepSequencer::clip() const
 {
+    if (nothing)
+        return nullptr;
     if (group.active)
         return &group.merged;
     if (trackIndex < 0 || trackIndex >= (int) song.tracks.size())
@@ -269,7 +273,7 @@ void StepSequencer::addNote(int row, int step)
         return;
     if (clip() == nullptr)
     {
-        if (!onCreateClip || trackIndex < 0)
+        if (nothing || !onCreateClip || trackIndex < 0)
             return;
         const int idx = onCreateClip(trackIndex);
         if (idx < 0)
@@ -457,6 +461,13 @@ void StepSequencer::paint(juce::Graphics& g)
     g.fillAll(Palette::rollBg);
     buildRows();
     updateScrollBar();
+    if (nothing)
+    {
+        g.setColour(Palette::dim);
+        g.setFont(Palette::fs(14.0f));
+        g.drawText("Select a track or a clip to see its steps", getLocalBounds(), juce::Justification::centred);
+        return;
+    }
 
     const auto grid = gridArea();
     const int totalRows = (int) rows.size();

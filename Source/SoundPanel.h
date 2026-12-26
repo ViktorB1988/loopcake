@@ -9,6 +9,7 @@
 #include "../engine/InstrumentExtras.h"
 #include "Palette.h"
 #include "EffectsPanel.h"
+#include "DockButton.h"
 
 // The sound of the highlighted track in one view. Left, at a fixed place: envelope, filter, glide, pitch LFO,
 // second oscillator, unison and volume. Right of the divider: its effect chain. Values are 0..1 and written
@@ -23,9 +24,12 @@ public:
     std::function<void()> onRevert;                         // "Revert to default"
     std::function<void()> onOpenPlugin;                     // the window of a plugin instrument
     std::function<void()> onPin;                            // "Dock bottom" / "Undock"
+    std::function<void()> onPinSide;                        // "Dock right" / "Undock"
+    std::function<void(int width)> onResize;                // dragged at its left edge (docked right)
     std::function<void()> onClose;                          // the x of the pinned panel
     std::function<int()> trackIndex;                        // of the highlighted track (-1: none)
     bool pinned = false;
+    bool side = false;   // docked at the right: a column, everything stacked (the window scrolls it)
     int lane = -1;   // >= 1: the sound of this take lane (`track` then hands out a stand-in carrying the lane's values)
 
     SoundPanel()
@@ -38,7 +42,8 @@ public:
         openPlugin.setWantsKeyboardFocus(false);
         openPlugin.setMouseClickGrabsKeyboardFocus(false);
         addChildComponent(openPlugin);
-        for (auto* b : { &revert, &pin })
+        pinSide.onClick = [this] { if (onPinSide) onPinSide(); };
+        for (auto* b : std::initializer_list<juce::TextButton*> { &revert, &pin, &pinSide })
         {
             b->setWantsKeyboardFocus(false);
             b->setMouseClickGrabsKeyboardFocus(false);
@@ -99,18 +104,24 @@ public:
     {
         auto* t = track ? track() : nullptr;
         revert.setEnabled(t != nullptr);
-        pin.setButtonText(pinned ? "Undock" : "Dock bottom");
-        revert.setButtonText(lane >= 1 ? "Follow track" : "Revert to default");
+        pin.set(pinned && ! side ? DockButton::Icon::undock : DockButton::Icon::bottom);
+        pinSide.set(pinned && side ? DockButton::Icon::undock : DockButton::Icon::right);
+        for (auto& k : knobs)
+            k->slider.setScrollWheelEnabled(! side);   // (there the wheel scrolls the column)
+        const juce::String revertText = lane >= 1 ? "Follow track" : side ? "Revert" : "Revert to default";
+        const bool renamed = revertText != revert.getButtonText();   // (in the column its width follows its words)
+        revert.setButtonText(revertText);
         close.setVisible(pinned);
-        for (auto* b : { &revert, &pin, &close })
+        for (auto* b : std::initializer_list<juce::TextButton*> { &revert, &pin, &pinSide, &close })
             colour(*b, Palette::control);
         if (chain != nullptr)
         {
             chain->track = trackIndex ? trackIndex() : -1;
             chain->lane = lane >= 1 ? lane : -1;
-            fitChain();
+            if (! side)
+                fitChain();
         }
-        bool changed = false;
+        bool changed = side && renamed;
         if (t != nullptr && (int) t->instrument != extrasFor)
         {
             extrasFor = (int) t->instrument;
@@ -171,22 +182,71 @@ public:
             shown = now;
             repaint();
         }
+        if (side)
+            fitSide(false);
+    }
+
+    // Docked right: as high as its content, at least as high as the space it has.
+    // It leaves room for the scroll bar only while there is one. `relayout`: lay out even if the size stays.
+    void fitSide(bool relayout)
+    {
+        const auto* view = findParentComponentOfClass<juce::Viewport>();
+        if (view == nullptr || view->getWidth() <= 0)
+            return;
+        int width = view->getWidth();
+        if (sideHeight(width) > view->getHeight())
+            width -= view->getScrollBarThickness();
+        const int h = juce::jmax(sideHeight(width), view->getHeight());
+        if (width != getWidth() || h != getHeight())
+            setSize(width, h);   // (lays out)
+        else if (relayout)
+            resized();
+    }
+
+    int sideHeight(int width) const
+    {
+        std::vector<juce::Rectangle<int>> boxes;
+        int h = sideBoxes(width, boxes);
+        if (chain != nullptr)
+            h += 4 + EffectsPanel::sizeFor(cardCount(), width - 12).y + 6;
+        return h;
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        setMouseCursor(side && e.x < 8 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const auto* view = findParentComponentOfClass<juce::Viewport>();
+        resizeFrom = side && e.x < 8 && view != nullptr ? view->getWidth() + 2 : 0;   // the column: the view and its frame
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (resizeFrom > 0 && onResize)
+            onResize(resizeFrom - (e.getScreenX() - e.getMouseDownScreenX()));
     }
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(Palette::card);
+        g.fillAll(side ? Palette::rowWhite : Palette::card);   // docked right: as the instrument list above it
         g.setColour(Palette::accent.withAlpha(0.7f));
-        if (pinned)
+        if (side)
+        {
+            if (chain != nullptr)
+                g.drawHorizontalLine(chainView.getY() - 4, 8.0f, (float) getWidth() - 8.0f);
+        }
+        else if (pinned)
             g.drawHorizontalLine(0, 0.0f, (float) getWidth());
         else
             g.drawRect(getLocalBounds(), 2);
         const auto* t = track ? track() : nullptr;
         g.setColour(Palette::dim);
         g.setFont(Palette::fs(11.5f));
-        g.drawText(lane >= 1 ? "Lane " + juce::String(lane + 1) : juce::String("Instrument"), 10, headerH - 12, 120, 14, juce::Justification::left);
+        g.drawText(lane >= 1 ? "Lane " + juce::String(lane + 1) + " sound" : juce::String("Sound settings"), 10, side ? 14 : headerH - 12, side ? juce::jmax(0, revert.getX() - 14) : 120, 14, juce::Justification::left);
         g.setColour(Palette::control);
-        g.fillRect(divider, 8, 1, getHeight() - 16);
+        if (! side)
+            g.fillRect(divider, 8, 1, getHeight() - 16);
         if (pluginTrack)   // one box in the place of all the others: the plugin's name, its window and the volume
         {
             const auto r = pluginBox.toFloat().reduced(3.0f);
@@ -201,7 +261,8 @@ public:
             g.setFont(Palette::fs(13.0f));
             g.drawText("This plugin has its own sound controls.", pluginBox.getX(), pluginBox.getY() + 42, pluginBox.getWidth(), 20, juce::Justification::centred);
             g.setColour(Palette::control);
-            g.fillRect(pluginBox.getCentreX() - 170, pluginBox.getY() + 130, 340, 1);
+            const int ruleW = juce::jmin(340, pluginBox.getWidth() - 20);
+            g.fillRect(pluginBox.getCentreX() - ruleW / 2, pluginBox.getY() + 130, ruleW, 1);
         }
         for (const auto& group : groups)
         {
@@ -213,7 +274,8 @@ public:
             g.setColour(Palette::bg.withAlpha(0.55f));
             g.fillRoundedRectangle(r, 7.0f);
             g.setColour(Palette::control.withAlpha(0.8f));
-            g.fillRoundedRectangle(r.withHeight(20.0f), 7.0f);
+            const float titleH = side ? (float) sideTitleH : 20.0f;
+            g.fillRoundedRectangle(r.withHeight(titleH), 7.0f);
             g.setColour(Palette::text);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
             auto title = group.title;
@@ -221,7 +283,7 @@ public:
                 title = juce::String(instrumentLabel(t->instrument)).toUpperCase();
             if (title == "FILTER" && t != nullptr && t->instrument != Instrument::synth)
                 title = "TONE";
-            g.drawText(title, r.withHeight(20.0f).toNearestInt(), juce::Justification::centred);
+            g.drawText(title, r.withHeight(titleH).toNearestInt(), juce::Justification::centred);
         }
         for (auto& k : knobs)
         {
@@ -234,12 +296,12 @@ public:
             auto label = k->name;
             if (t != nullptr && t->instrument != Instrument::synth && k->group == "FILTER")
                 label = k->name == "Cutoff" ? "Tone" : k->name == "Resonance" ? "Decay" : k->name;
-            g.drawText(label, b.getX() - labelW, b.getY(), labelW - 4, b.getHeight(), juce::Justification::centredLeft);
+            g.drawText(label, b.getX() - labelWidth(), b.getY(), labelWidth() - 4, b.getHeight(), juce::Justification::centredLeft);
             if (t != nullptr && k->slider.isEnabled())
             {
                 const auto v = (float) k->slider.getValue();
                 g.setColour(Palette::text);
-                g.drawText(k->text ? k->text(v) : juce::String(juce::roundToInt(v * 100.0f)) + " %", b.getRight() + 2, b.getY(), valueW - 2, b.getHeight(), juce::Justification::centredRight);
+                g.drawText(k->text ? k->text(v) : juce::String(juce::roundToInt(v * 100.0f)) + " %", b.getRight() + 2, b.getY(), valueWidth() - 2, b.getHeight(), juce::Justification::centredRight);
             }
         }
     }
@@ -247,7 +309,15 @@ public:
     void resized() override
     {
         close.setBounds(getWidth() - 30, 6, 24, 22);
-        pin.setBounds(getWidth() - 140, 6, 104, 22);
+        if (side)   // the same button, at the same distance from the edge, as the instrument list's above it
+            close.setBounds(sideRight() - 28, 10, 28, 22);
+        if (side)
+        {
+            resizedSide();
+            return;
+        }
+        pin.setBounds(getWidth() - 64, 6, 28, 22);
+        pinSide.setBounds(getWidth() - 96, 6, 28, 22);
         // The instrument part keeps its place and size at the left (narrower only in a narrow window); the chain gets the rest.
         const float scale = juce::jlimit(0.6f, 1.0f, (float) (getWidth() - minChainW) / (float) instrumentW);
         const int width = juce::roundToInt(scale * (float) instrumentW);
@@ -314,6 +384,88 @@ public:
     }
 
 private:
+    static constexpr int sideTop = 40, sidePluginH = 184, graphicH = 58, sideLineH = 18, sideTitleH = 17, twoColumnsFrom = 420;
+    struct Group;
+
+    int cardCount() const { return juce::jmin(chain->numEffects() + 1, maxEffects); }
+    int rowsOf(const Group& g) const { return g.title == extraTitle ? extraCount : g.count; }
+    static bool hasGraphic(const Group& g) { return g.title == "AMP ENVELOPE" || g.title == "FILTER"; }
+    int labelWidth() const { return side ? 66 : labelW; }
+    int valueWidth() const { return side ? 52 : valueW; }
+    int sideRight() const   // where the buttons end: 12 from the column's edge (which includes a scroll bar)
+    {
+        const auto* holder = getParentComponent();
+        const auto* view = holder != nullptr ? holder->getParentComponent() : nullptr;
+        return juce::jmin(getWidth() - 4, (view != nullptr ? view->getWidth() : getWidth()) - 12);
+    }
+
+    // Where the boxes go in the column: two beside each other when there is room, each into the shorter side.
+    // One entry per group (empty: not shown); returns where they end.
+    int sideBoxes(int width, std::vector<juce::Rectangle<int>>& boxes) const
+    {
+        boxes.assign(groups.size(), {});
+        if (pluginTrack)
+            return sideTop + sidePluginH;
+        const int columns = width >= twoColumnsFrom ? 2 : 1, boxWidth = (width - 12) / columns;
+        int y[2] = { sideTop, sideTop };
+        for (size_t i = 0; i < groups.size(); ++i)
+        {
+            const auto& group = groups[i];
+            if (! shownGroup(group))
+                continue;
+            const int c = columns == 2 && y[1] < y[0] ? 1 : 0;
+            const int h = sideTitleH + 12 + rowsOf(group) * sideLineH + (hasGraphic(group) ? graphicH : 0);
+            boxes[i] = { 6 + c * boxWidth, y[c], boxWidth, h };
+            y[c] += h;
+        }
+        return juce::jmax(y[0], y[1]);
+    }
+
+    void resizedSide()
+    {
+        const int width = getWidth();
+        // One row: the name at the left; at the right "Revert", then the two dock buttons beside the x.
+        const int right = sideRight();
+        pin.setBounds(right - 92, 10, 28, 22);
+        pinSide.setBounds(right - 60, 10, 28, 22);
+        const int revertW = revert.getBestWidthForHeight(22);
+        revert.setBounds(right - 100 - revertW, 10, revertW, 22);
+        std::vector<juce::Rectangle<int>> boxes;
+        const int end = sideBoxes(width, boxes);
+        if (pluginTrack)
+        {
+            pluginBox = { 8, sideTop, width - 16, sidePluginH };
+            openPlugin.setBounds(pluginBox.getCentreX() - 80, sideTop + 76, 160, 32);
+            const int rowW = juce::jmin(340, width - 36);
+            for (auto& group : groups)
+                if (group.title == "OUTPUT")
+                    knobs[(size_t) group.first]->slider.setBounds(pluginBox.getCentreX() - rowW / 2 + labelWidth(), sideTop + 150, rowW - labelWidth() - valueWidth(), sideLineH);
+        }
+        else
+            for (size_t g = 0; g < groups.size(); ++g)
+            {
+                auto& group = groups[g];
+                group.area = boxes[g];
+                if (group.area.isEmpty())
+                    continue;
+                const int top = group.area.getY() + sideTitleH + 6, w = group.area.getWidth();
+                for (int i = 0; i < group.count; ++i)
+                    knobs[(size_t) (group.first + i)]->slider.setBounds(group.area.getX() + 8 + labelWidth(), top + i * sideLineH, juce::jmax(20, w - 14 - labelWidth() - valueWidth()), sideLineH);
+                const juce::Rectangle<int> spare(group.area.getX() + 10, top + rowsOf(group) * sideLineH + 1, w - 20, graphicH - 3);
+                if (group.title == "AMP ENVELOPE")
+                    curve.setBounds(spare);
+                else if (group.title == "FILTER")
+                    pad.setBounds(spare);
+            }
+        if (chain != nullptr)
+        {
+            const int h = EffectsPanel::sizeFor(cardCount(), width - 12).y;
+            chainView.setBounds(6, end + 4, width - 12, h);
+            chain->setSize(width - 12, h);
+            chain->repaint();
+        }
+    }
+
     // The bar of the effect chain's cards: it fills up to the value (from the middle for one with a plus and a minus side).
     struct BarLook : juce::LookAndFeel_V4
     {
@@ -701,7 +853,7 @@ private:
     BarLook look;
     static constexpr int headerH = 34, boxW = 204, lineH = 21, labelW = 58, valueW = 66;
     static constexpr int instrumentW = 3 * boxW + 130 + 100, minChainW = 430;
-    int divider = 0;
+    int divider = 0, resizeFrom = 0;
     bool pluginTrack = false;
     int extraCount = 0, extrasFor = -1;
     juce::Rectangle<int> pluginBox;
@@ -712,7 +864,8 @@ private:
     EffectsPanel* chain = nullptr;
     juce::Viewport chainView;
     int shownEffects = 0, shownTrack = -1;
-    juce::TextButton revert { "Revert to default" }, pin { "Dock bottom" }, close;
+    juce::TextButton revert { "Revert to default" }, close;
+    DockButton pin, pinSide;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<Group> groups;
     juce::String shown;

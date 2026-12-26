@@ -17,6 +17,9 @@ export function noteLevel(song, t, i, pitch, start, length, head, arpLevel) {
   return arp ? arpLevel(t, pitch) : 1;
 }
 
+// Neither a track nor a clip is selected: the Notes and Steps views are empty then.
+export const nothingSelected = (song, armed, sel) => armed < 0 && !sel.some(([t, i]) => song.tracks[t]?.clips[i]);
+
 // Is a clip heard: not muted (itself, its lane or its track) and not silenced by a solo of another track or lane.
 export function clipSounds(song, t, i, solo, soloLanes) {
   const tr = song.tracks[t], c = tr?.clips[i];

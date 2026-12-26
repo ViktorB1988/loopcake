@@ -204,8 +204,17 @@ MainComponent::MainComponent()
         }
         if (clip >= 0 || timeline.deselectingClip)
         {
-            // Clicking a clip selects the clip only: the highlighted track (the one recording and live notes go to) stays as it is,
-            // even if it is another track than the clip's.
+            // Clicking a clip highlights its track too (where recording and live notes go), except while recording.
+            if (clip >= 0 && t >= 0 && t < (int) song.tracks.size() && ! tracksLocked() && ! stepRecording.load()
+                && (t != armedTrack || ! trackActive))
+            {
+                endInstrumentTrial();
+                armedTrack = t;   // (not setArmedTrack: the view must not scroll under the mouse)
+                trackActive = true;
+                soundTrack = -1;
+                syncEngines();
+                showNotesForTrack(t);   // (Notes or Steps, as this track prefers; the clip is set below)
+            }
         }
         else
         {
@@ -721,7 +730,25 @@ MainComponent::MainComponent()
         syncEngines();
         timeline.repaint();
     };
-    soundPanel.onPin = [this] { pinSound(! soundPinned); };
+    soundPanel.onPin = [this] { pinSound(! soundPinned || soundSide); };
+    soundPanel.onPinSide = [this] { pinSound(! soundSide, true); };
+    soundPanel.onResize = [this](int width)
+    {
+        dockW = juce::jlimit(InstrumentPicker::minDockWidth, InstrumentPicker::maxDockWidth, width);
+        resized();
+    };
+    soundScroll.setScrollBarsShown(true, false);
+    soundScroll.setScrollBarThickness(8);
+    soundScroll.setWantsKeyboardFocus(false);
+    addChildComponent(soundScroll);
+    sideGrip.onDragStart = [this] { sideSoundAtDragStart = soundFrame.getHeight() - 1; };   // (without the line shared with the list)
+    sideGrip.onDrag = [this](int dy)
+    {
+        sideSoundH = juce::jmax(1, sideSoundAtDragStart - dy);   // dragging up makes the Sound view taller
+        resized();
+    };
+    sideGrip.dotsOnly = true;
+    addChildComponent(sideGrip);
     soundPanel.onClose = [this] { toggleSound(); };
     soundPanel.onOpenPlugin = [this] { openInstrumentPluginWindow(shownSoundTrack()); };
     soundPanel.onRevert = [this]
@@ -856,9 +883,11 @@ void MainComponent::applyColours()
     getLookAndFeel().setColour(juce::PopupMenu::highlightedBackgroundColourId, Palette::accentOn);
     getLookAndFeel().setColour(juce::PopupMenu::highlightedTextColourId, Palette::text);
     getLookAndFeel().setColour(juce::PopupMenu::headerTextColourId, Palette::dim);
+    getLookAndFeel().setColour(juce::ScrollBar::thumbColourId, Palette::control.brighter(0.3f));   // (not JUCE's blue)
     for (auto* laf : { &flatLook })
     {
         laf->setColour(juce::PopupMenu::backgroundColourId, Palette::panel);
+        laf->setColour(juce::ScrollBar::thumbColourId, Palette::control.brighter(0.3f));
         laf->setColour(juce::PopupMenu::textColourId, Palette::text);
         laf->setColour(juce::PopupMenu::highlightedBackgroundColourId, Palette::accentOn);
         laf->setColour(juce::PopupMenu::highlightedTextColourId, Palette::text);
@@ -1348,7 +1377,11 @@ void MainComponent::timerCallback()
         timeline.clipSnap = snaps[juce::jlimit(0, 3, pianoRoll.getSnapIndex())];
     }
     {
-        const int et = pianoRollOpen ? pianoRoll.getTrack() : -1, ec = pianoRollOpen ? pianoRoll.getClip() : -1;
+        const bool noSelection = ! trackActive && timeline.selectedClip < 0 && timeline.allSelected().empty();
+        pianoRoll.setNothingSelected(noSelection);
+        stepSeq.setNothingSelected(noSelection);
+        const bool edits = pianoRollOpen && ! noSelection;
+        const int et = edits ? pianoRoll.getTrack() : -1, ec = edits ? pianoRoll.getClip() : -1;
         if (et != timeline.editTrack || ec != timeline.editClip)
         {
             timeline.editTrack = et;
@@ -1519,12 +1552,38 @@ void MainComponent::resized()
         tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
         dock.setVisible(instrumentDock && ! instrumentDockClosed && dock.isVisible());
-        if (instrumentDock && ! instrumentDockClosed)
-            dock.setBounds(r.removeFromRight(juce::jmin(dockW, juce::jmax(InstrumentPicker::minDockWidth, getWidth() / 2))));   // (the track view and the open panel make room)
+        hostSoundPanel();
+        const bool listed = instrumentDock && ! instrumentDockClosed, right = soundOpen && soundPinned && soundSide;
+        sideGrip.setVisible(listed && right);
+        if (listed || right)
         {
-            if (soundOpen && soundPinned)
+            auto column = r.removeFromRight(juce::jmin(dockW, juce::jmax(InstrumentPicker::minDockWidth, getWidth() / 2)));   // (the track view and the open panel make room)
+            if (right)
+            {
+                // Below the instrument list when that is docked too, which keeps at least two fifths of the column.
+                if (listed)
+                {
+                    constexpr int least = 150;   // either of the two stays usable
+                    const int wanted = sideSoundH > 0 ? sideSoundH : juce::jmin(soundPanel.sideHeight(column.getWidth()), column.getHeight() * 3 / 5);
+                    soundFrame = column.removeFromBottom(juce::jlimit(least, juce::jmax(least, column.getHeight() - least), wanted));
+                    soundFrame.setTop(soundFrame.getY() - 1);   // one line between the two
+                    sideGrip.setBounds(soundFrame.getX(), soundFrame.getY() - PanelGrip::height / 2, soundFrame.getWidth(), PanelGrip::height);
+                }
+                else
+                    soundFrame = column;
+                soundScroll.setBounds(soundFrame.reduced(1));
+                soundPanel.fitSide(true);
+            }
+            if (listed)
+                dock.setBounds(column);
+            sideGrip.toFront(false);
+        }
+        {
+            if (soundOpen && soundPinned && ! soundSide)
                 soundPanel.setBounds(r.removeFromBottom(SoundPanel::height));   // (notes, steps and mixer open above it)
             auto tl = r;   // (the clip sound panel takes the right edge of the track view)
+            if (listed || right)
+                tl.removeFromRight(14);   // clips and highlight outlines do not stick to the panels at the right
             if (clipPanelOpen)
                 tl.removeFromRight(clipPanel.panelWidth);
             timeline.setBounds(tl);   // r is now everything above the tab strip
@@ -1568,6 +1627,13 @@ void MainComponent::updateCpuMeter()
 void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(bg);
+    if (soundScroll.isVisible())   // the frame of the Sound view docked right (also below its content)
+    {
+        g.setColour(Palette::rowWhite);
+        g.fillRect(soundFrame);
+        g.setColour(Palette::panelEdge);
+        g.drawRect(soundFrame, 1);
+    }
     g.setColour(Palette::rollBg);   // the transport row: the same dark colour as the piano roll's tool bar (and the notice strip below it)
     g.fillRect(0, menuH + tabsH, getWidth(), topBarH);
     g.setColour(Palette::gridBar.withAlpha(0.45f));   // divider between the project tabs and the transport row

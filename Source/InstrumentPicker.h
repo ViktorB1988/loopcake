@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "DockButton.h"
 
 // Searchable list used for instruments and effects: type to filter, Up/Down to move,
 // Enter to pick, Esc to cancel.
@@ -112,7 +113,8 @@ private:
     bool rowLit = false;   // is that entry drawn as marked?
     std::function<void(int)> chooseCallback;
     FilterEditor editor;
-    juce::TextButton pinButton, closeButton;
+    DockButton pinButton;
+    juce::TextButton closeButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(InstrumentPicker)
 };

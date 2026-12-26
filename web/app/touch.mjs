@@ -131,7 +131,7 @@ export class TimelineTouch extends Fingers {
       this.last = { key, at: e.timeStamp };
       // once something is selected, further taps add to the selection (or take a clip out of it)
       tl.sel = tl.isSel(t, i) ? tl.sel.filter(([a, b]) => !(a === t && b === i)) : [...tl.sel, [t, i]];
-    } else tl.sel = [];
+    } else if (!(g.on === 'empty' && g.t < 0)) tl.sel = [];   // (below the tracks the selection stays)
     app.selectionChanged?.(); tl.redraw();
     if (g.on === 'clip' && tl.isSel(g.hit.t, g.hit.i)) app.clipClicked(g.hit.t, g.hit.i);
   }
