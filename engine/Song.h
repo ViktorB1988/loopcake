@@ -32,9 +32,12 @@ enum class Instrument { synth, drums, piano, vst,   // vst = a hosted VST3 plugi
                         reeseBass, fmBass, moogBass, wobbleBass, rumbleBass, pluckBass,
                         clarinet, oboe, bassoon, saxophone, trumpet, trombone, frenchHorn, recorder, panFlute,    // wood and brass
                         xylophone, woodBlock, templeBlock, logDrum, claves,     // wooden percussion
-                        bloom };   // (new sounds go at the end; the last one is `lastInstrument`)
+                        bloom,
+                        neonBrass, syncLead, chromeBass, hologram, megacity,   // cyberpunk
+                        airRaid, brokenRadio, doomBell, ironClang, reactorHum,   // dystopian
+                        analogBrass, brassStab, braam, softBrass, laserBrass };   // synth brass   // (new sounds go at the end; the last one is `lastInstrument`)
 
-constexpr Instrument lastInstrument = Instrument::bloom;
+constexpr Instrument lastInstrument = Instrument::laserBrass;
 
 inline bool isToneInstrument(Instrument i) { return (int) i >= (int) Instrument::bass; }
 
@@ -111,6 +114,21 @@ inline const char* instrumentLabel(Instrument i)
         case Instrument::logDrum:    return "Log drum";
         case Instrument::claves:     return "Claves";
         case Instrument::bloom:      return "Bloom";
+        case Instrument::neonBrass:  return "Neon brass";
+        case Instrument::syncLead:   return "Sync lead";
+        case Instrument::chromeBass: return "Chrome bass";
+        case Instrument::hologram:   return "Hologram";
+        case Instrument::megacity:   return "Megacity drone";
+        case Instrument::airRaid:    return "Air raid siren";
+        case Instrument::brokenRadio: return "Broken radio";
+        case Instrument::doomBell:   return "Doom bell";
+        case Instrument::ironClang:  return "Iron clang";
+        case Instrument::reactorHum: return "Reactor hum";
+        case Instrument::analogBrass: return "Analog brass";
+        case Instrument::brassStab:  return "Brass stab";
+        case Instrument::braam:      return "Braam";
+        case Instrument::softBrass:  return "Soft brass";
+        case Instrument::laserBrass: return "Laser brass";
     }
     return "Synth";
 }

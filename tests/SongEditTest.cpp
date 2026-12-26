@@ -644,11 +644,14 @@ int main()
         CHECK(lastStart == bar * 3);                             // the later clip moved left by one bar
         CHECK(s.markers[0].beat == bar * 2);
     }
-    // The extra bass sounds all make a finite, audible tone.
+    // The extra sounds all make a finite, audible tone.
     for (Instrument inst : { Instrument::reeseBass, Instrument::fmBass, Instrument::moogBass, Instrument::wobbleBass, Instrument::rumbleBass, Instrument::pluckBass,
                              Instrument::clarinet, Instrument::oboe, Instrument::bassoon, Instrument::saxophone, Instrument::trumpet, Instrument::trombone,
                              Instrument::frenchHorn, Instrument::recorder, Instrument::panFlute,
-                             Instrument::xylophone, Instrument::woodBlock, Instrument::templeBlock, Instrument::logDrum, Instrument::claves })
+                             Instrument::xylophone, Instrument::woodBlock, Instrument::templeBlock, Instrument::logDrum, Instrument::claves,
+                             Instrument::neonBrass, Instrument::syncLead, Instrument::chromeBass, Instrument::hologram, Instrument::megacity,
+                             Instrument::airRaid, Instrument::brokenRadio, Instrument::doomBell, Instrument::ironClang, Instrument::reactorHum,
+                             Instrument::analogBrass, Instrument::brassStab, Instrument::braam, Instrument::softBrass, Instrument::laserBrass })
     {
         engine::Core core;
         core.prepare(44100.0);
@@ -672,6 +675,19 @@ int main()
             for (float x : l) { peak = std::max(peak, std::abs(x)); finite = finite && std::isfinite(x); }
         }
         CHECK(finite && peak > 0.02f && peak < 2.0f);
+    }
+    // No instrument blows up at a low sample rate, at the ends of the keyboard and with the tone fully open.
+    for (int id = (int) Instrument::bass; id <= (int) lastInstrument; ++id)
+    {
+        engine::SynthParams p; p.cutoff = 1.0f; p.resonance = 1.0f;
+        engine::ToneEngine tone; tone.setKind((Instrument) id); tone.setParams(&p); tone.prepare(22050.0);
+        std::vector<float> l(11025, 0.0f), r(11025, 0.0f);
+        engine::AudioView v; v.numChannels = 2; v.numSamples = 11025; v.channel[0] = l.data(); v.channel[1] = r.data();
+        tone.render(v, { engine::MidiEvent::noteOn(1, 0, 100, 0), engine::MidiEvent::noteOn(1, 127, 100, 0) }, 0, 11025);
+        bool sane = true;
+        for (float x : l) sane = sane && std::isfinite(x) && std::abs(x) < 4.0f;
+        if (! sane) std::printf("blows up: %s\n", instrumentLabel((Instrument) id));
+        CHECK(sane);
     }
     // Loop playback wraps sample-accurately inside a block; recorded events keep counting on over the passes.
     {

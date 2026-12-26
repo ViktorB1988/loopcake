@@ -43,6 +43,21 @@ Wooden percussion|Log drum|Round slit-drum tone that drops in pitch|log drum sli
 Wooden percussion|Claves|Two hard sticks: a very short tick|claves sticks wood tick percussion wooden
 Pads and strings|Strings|Warm detuned pad with a slow attack|strings pad ensemble warm ambient orchestra
 Pads and strings|Warm pad|Slow, dark and wide pad|pad warm ambient soft atmosphere
+Cyberpunk|Neon brass|Swelling film-score synth brass|neon brass cyberpunk blade runner synthwave cinematic cs80
+Cyberpunk|Sync lead|Tearing hard-sync lead|sync lead cyberpunk neon scream aggressive synthwave
+Cyberpunk|Chrome bass|Distorted, moving bass with a clean sub|chrome bass cyberpunk distorted grit industrial synthwave
+Cyberpunk|Hologram|Glassy, flickering digital keys|hologram cyberpunk digital glass fm keys bell data
+Cyberpunk|Megacity drone|Dark city wall of sound with faint rain|megacity drone cyberpunk city rain dark ambient
+Dystopian|Air raid siren|Wailing siren that winds up and down|air raid siren dystopian alarm war warning
+Dystopian|Broken radio|Crushed static that cuts out|broken radio dystopian static glitch noise lofi transmission
+Dystopian|Doom bell|Huge cracked bell that tolls for a long time|doom bell dystopian toll funeral dark metal
+Dystopian|Iron clang|Struck metal from a dead factory|iron clang dystopian metal factory industrial percussion anvil
+Dystopian|Reactor hum|Throbbing electrical hum|reactor hum dystopian electric power drone buzz
+Synth brass|Analog brass|Classic 80s synth brass|analog brass synth 80s poly jump horn
+Synth brass|Brass stab|Short, punchy brass hit|brass stab synth hit short punchy funk
+Synth brass|Braam|Huge, snarling trailer horn|braam brass synth trailer cinematic huge dark inception
+Synth brass|Soft brass|Mellow brass that swells in|soft brass synth mellow swell warm horn
+Synth brass|Laser brass|Resonant brass that swoops onto the note|laser brass synth neon swoop resonant synthwave
 Ambient|Bloom|Soft pad that swells and slowly opens up|bloom pad ambient swell open evolving soft flower
 Ambient|Drone|Deep, slowly breathing low drone|drone ambient dark low sustain atmosphere
 Ambient|Glass pad|Pure, glassy pad with slow shimmer|glass pad ambient pure crystal atmosphere
@@ -72,11 +87,14 @@ Plucked and mallets|Vibraphone|Soft mallet tone with tremolo|vibraphone vibes ma
 Plucked and mallets|Marimba|Short, woody mallet|marimba xylophone mallet wood
 Plucked and mallets|Kalimba|Plinky thumb piano|kalimba thumb piano mbira pluck`;
 
+// The categories are shown in alphabetical order, ignoring case (the picker puts the favourites above them); within a
+// category the order of the list holds.
+const byCategory = (a, b) => { const x = a.category.toLowerCase(), y = b.category.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; };
 export const ITEMS = LIST.trim().split('\n').map((line) => {
   const [category, label, detail, words] = line.split('|');
   const [shown, name = shown.toLowerCase()] = label.split('=');
   return { category, label: shown, detail, words, index: INSTRUMENTS.indexOf(name) };
-});
+}).sort(byCategory);
 
 // Every word typed has to appear in the label or the search words.
 export function search(query, items = ITEMS) {

@@ -398,6 +398,21 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
         { "Claves", "Two hard sticks: a very short tick", "claves sticks wood tick percussion wooden", (int) Instrument::claves, "Wooden percussion" },
         { "Strings", "Warm detuned pad with a slow attack", "strings pad ensemble warm ambient orchestra", (int) Instrument::strings, "Pads and strings" },
         { "Warm pad", "Slow, dark and wide pad", "pad warm ambient soft atmosphere", (int) Instrument::warmPad, "Pads and strings" },
+        { "Neon brass", "Swelling film-score synth brass", "neon brass cyberpunk blade runner synthwave cinematic cs80", (int) Instrument::neonBrass, "Cyberpunk" },
+        { "Sync lead", "Tearing hard-sync lead", "sync lead cyberpunk neon scream aggressive synthwave", (int) Instrument::syncLead, "Cyberpunk" },
+        { "Chrome bass", "Distorted, moving bass with a clean sub", "chrome bass cyberpunk distorted grit industrial synthwave", (int) Instrument::chromeBass, "Cyberpunk" },
+        { "Hologram", "Glassy, flickering digital keys", "hologram cyberpunk digital glass fm keys bell data", (int) Instrument::hologram, "Cyberpunk" },
+        { "Megacity drone", "Dark city wall of sound with faint rain", "megacity drone cyberpunk city rain dark ambient", (int) Instrument::megacity, "Cyberpunk" },
+        { "Air raid siren", "Wailing siren that winds up and down", "air raid siren dystopian alarm war warning", (int) Instrument::airRaid, "Dystopian" },
+        { "Broken radio", "Crushed static that cuts out", "broken radio dystopian static glitch noise lofi transmission", (int) Instrument::brokenRadio, "Dystopian" },
+        { "Doom bell", "Huge cracked bell that tolls for a long time", "doom bell dystopian toll funeral dark metal", (int) Instrument::doomBell, "Dystopian" },
+        { "Iron clang", "Struck metal from a dead factory", "iron clang dystopian metal factory industrial percussion anvil", (int) Instrument::ironClang, "Dystopian" },
+        { "Reactor hum", "Throbbing electrical hum", "reactor hum dystopian electric power drone buzz", (int) Instrument::reactorHum, "Dystopian" },
+        { "Analog brass", "Classic 80s synth brass", "analog brass synth 80s poly jump horn", (int) Instrument::analogBrass, "Synth brass" },
+        { "Brass stab", "Short, punchy brass hit", "brass stab synth hit short punchy funk", (int) Instrument::brassStab, "Synth brass" },
+        { "Braam", "Huge, snarling trailer horn", "braam brass synth trailer cinematic huge dark inception", (int) Instrument::braam, "Synth brass" },
+        { "Soft brass", "Mellow brass that swells in", "soft brass synth mellow swell warm horn", (int) Instrument::softBrass, "Synth brass" },
+        { "Laser brass", "Resonant brass that swoops onto the note", "laser brass synth neon swoop resonant synthwave", (int) Instrument::laserBrass, "Synth brass" },
         { "Bloom", "Soft pad that swells and slowly opens up", "bloom pad ambient swell open evolving soft flower", (int) Instrument::bloom, "Ambient" },
         { "Drone", "Deep, slowly breathing low drone", "drone ambient dark low sustain atmosphere", (int) Instrument::drone, "Ambient" },
         { "Glass pad", "Pure, glassy pad with slow shimmer", "glass pad ambient pure crystal atmosphere", (int) Instrument::glassPad, "Ambient" },
@@ -438,6 +453,12 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
             mine.push_back({ favourites[k].name, {}, favourites[k].name + " favourite favorite", favouriteId + (int) k, "Favourites" });
         items.insert(items.begin(), mine.begin(), mine.end());
     }
+    // The categories in alphabetical order, the favourites staying on top (within a category the order above holds).
+    std::stable_sort(items.begin(), items.end(), [](const InstrumentPicker::Item& a, const InstrumentPicker::Item& b)
+    {
+        const auto key = [](const InstrumentPicker::Item& i) { return i.group == "Favourites" ? juce::String() : juce::String(i.group); };
+        return key(a).compareIgnoreCase(key(b)) < 0;
+    });
     list.onRightClick = [this, shown = favourites](int id)
     {
         if (id < favouriteId || id - favouriteId >= (int) shown.size())

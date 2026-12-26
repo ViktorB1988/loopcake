@@ -100,6 +100,21 @@ Env instrumentDefaultEnv(Instrument kind, float decay)
         case Instrument::logDrum:    return env(0.001f, 0.4f + 1.0f * decay, 0.0f, 0.15f);
         case Instrument::claves:     return env(0.001f, 0.05f + 0.15f * decay, 0.0f, 0.02f);
         case Instrument::bloom:      return env(0.7f, 0.5f, 0.9f, 2.0f + 2.5f * decay);
+        case Instrument::neonBrass:  return env(0.22f, 0.4f, 0.85f, 0.8f + 1.5f * decay);
+        case Instrument::syncLead:   return env(0.005f, 0.15f, 0.8f, 0.15f);
+        case Instrument::chromeBass: return env(0.003f, 0.2f + 0.4f * decay, 0.7f, 0.10f);
+        case Instrument::hologram:   return env(0.002f, 1.2f + 2.0f * decay, 0.2f, 1.2f);
+        case Instrument::megacity:   return env(1.5f, 0.5f, 0.95f, 3.0f + 3.0f * decay);
+        case Instrument::airRaid:    return env(0.8f, 0.3f, 1.0f, 1.0f + 2.0f * decay);
+        case Instrument::brokenRadio: return env(0.005f, 0.1f, 0.9f, 0.1f);
+        case Instrument::doomBell:   return env(0.002f, 4.0f + 4.0f * decay, 0.0f, 3.0f);
+        case Instrument::ironClang:  return env(0.001f, 0.35f + 0.7f * decay, 0.0f, 0.2f);
+        case Instrument::reactorHum: return env(0.6f, 0.2f, 1.0f, 1.0f);
+        case Instrument::analogBrass: return env(0.04f, 0.3f, 0.8f, 0.2f + 0.4f * decay);
+        case Instrument::brassStab:  return env(0.008f, 0.2f + 0.5f * decay, 0.0f, 0.15f);
+        case Instrument::braam:      return env(0.12f, 1.0f, 0.8f, 1.0f + 2.0f * decay);
+        case Instrument::softBrass:  return env(0.18f, 0.3f, 0.85f, 0.4f + 0.8f * decay);
+        case Instrument::laserBrass: return env(0.02f, 0.25f, 0.8f, 0.2f + 0.4f * decay);
         case Instrument::synth: return env(0.005f, 0.25f, 0.6f, 0.25f);
         default: return env(0.005f, 0.25f, 0.6f, 0.25f);
     }
@@ -392,6 +407,181 @@ float ToneVoice::nextSample(float tone)
             const double pulse = sawOf(ph[0], inc) - sawOf(wrap(ph[0] + 0.25), inc);   // 25 % pulse
             ph[0] = wrap(ph[0] + inc);
             return (float) (pulse * 0.6);
+        }
+        case Instrument::neonBrass:
+        {
+            // The big film-score synth brass: wide detuned saws and an octave below, with a vibrato that comes in late.
+            const double vib = 1.0 + 0.005 * std::sin(twoPi * 5.0 * age) * std::clamp(age - 0.5, 0.0, 1.0);
+            static const double detune[3] = { 0.991, 1.0, 1.009 };
+            double s = 0.0;
+            for (int k = 0; k < 3; ++k)
+            {
+                const double i = inc * detune[k] * vib;
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            s += 0.6 * sawOf(ph[3], inc * 0.5 * vib);
+            ph[3] = wrap(ph[3] + inc * 0.5 * vib);
+            return (float) (s * 0.3);
+        }
+        case Instrument::syncLead:
+        {
+            // Hard sync: a second saw restarts with every cycle of the first; its pitch sweeps down, which "tears" the start.
+            const double ratio = 1.6 + 2.4 * std::exp(-age * (2.0 + 3.0 * (1.0 - decay))) + 0.25 * std::sin(twoPi * 0.6 * age);
+            const double s = sawOf(ph[1], inc * ratio);
+            ph[0] += inc;
+            ph[1] = wrap(ph[1] + inc * ratio);
+            if (ph[0] >= 1.0)
+            {
+                ph[0] -= std::floor(ph[0]);   // (a very high note can pass more than one cycle in a sample)
+                ph[1] = wrap(ph[0] * ratio);
+            }
+            return (float) (std::tanh(1.8 * s) * 0.55);
+        }
+        case Instrument::chromeBass:
+        {
+            // A saw and a moving pulse driven hard into distortion, on top of a clean sub.
+            const double duty = 0.5 + 0.35 * std::sin(twoPi * 1.3 * age);
+            const double saw = sawOf(ph[0], inc);
+            const double pulse = sawOf(ph[1], inc * 1.006) - sawOf(wrap(ph[1] + duty), inc * 1.006);
+            const double sub = std::sin(twoPi * ph[2]);
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 1.006);
+            ph[2] = wrap(ph[2] + inc * 0.5);
+            return (float) (0.55 * std::tanh(2.8 * (saw + 0.8 * pulse)) + 0.4 * sub);
+        }
+        case Instrument::hologram:
+        {
+            // Glassy digital keys: FM with a high modulator that fades, doubled slightly apart so it shimmers.
+            const double idx = (0.8 + 2.5 * tone) * std::exp(-age * 2.5) + 0.25;
+            const double a = std::sin(twoPi * ph[0] + idx * std::sin(twoPi * ph[1]));
+            const double b = std::sin(twoPi * ph[2] + 0.5 * idx * std::sin(twoPi * ph[3]));
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 7.0);
+            ph[2] = wrap(ph[2] + inc * 2.004);
+            ph[3] = wrap(ph[3] + inc * 2.004);
+            const double flicker = 0.85 + 0.15 * std::sin(twoPi * 7.0 * age);
+            return (float) ((0.6 * a + 0.35 * b) * flicker * 0.75);
+        }
+        case Instrument::megacity:
+        {
+            // A wall of low detuned saws with a fifth and a sub, and a little hiss like distant rain.
+            static const double ratio[4] = { 0.994, 1.006, 1.4983, 0.5 };
+            static const double amp[4] = { 0.8, 0.8, 0.35, 0.9 };
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k)
+            {
+                const double i = inc * ratio[k];
+                s += amp[k] * sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            return (float) (s * 0.28 + (rng.nextFloat() * 2.0f - 1.0f) * 0.04);
+        }
+        case Instrument::airRaid:
+        {
+            // A siren: the pitch winds up and down around the key.
+            const double wail = std::pow(2.0, (5.0 * std::sin(twoPi * 0.22 * age - 1.57)) / 12.0);
+            const double i = inc * wail;
+            const double a = sawOf(ph[0], i) - sawOf(wrap(ph[0] + 0.5), i);
+            const double b = sawOf(ph[1], i * 1.012);
+            ph[0] = wrap(ph[0] + i);
+            ph[1] = wrap(ph[1] + i * 1.012);
+            return (float) (0.4 * a + 0.3 * b);
+        }
+        case Instrument::brokenRadio:
+        {
+            // A tone through a dying receiver: held in coarse steps, buried in static, now and then cutting out.
+            if (holdLeft <= 0)
+            {
+                holdLeft = std::max(1, (int) (getSampleRate() / (2500.0 + 6000.0 * tone)));
+                const double square = ph[0] < 0.5 ? 1.0 : -1.0;
+                held = (float) (std::round((0.55 * square + 0.45 * (rng.nextFloat() * 2.0f - 1.0f)) * 5.0) / 5.0);
+            }
+            --holdLeft;
+            if (gustLeft <= 0)
+            {
+                gustLeft = (int) (getSampleRate() * (0.03 + 0.14 * rng.nextFloat()));
+                gust = rng.nextFloat() < 0.22f ? 0.08f : 0.6f + 0.4f * rng.nextFloat();
+            }
+            --gustLeft;
+            ph[0] = wrap(ph[0] + inc * (1.0 + 0.01 * std::sin(twoPi * 0.8 * age)));
+            return held * gust * 0.6f;
+        }
+        case Instrument::doomBell:
+        {
+            // A huge cracked bell: partials that do not fit together, the high ones dying first, the low ones beating.
+            static const double ratio[6] = { 0.5, 0.503, 1.19, 1.56, 2.0, 2.74 };
+            static const double amp[6]   = { 0.8, 0.7, 0.6, 0.45, 0.35, 0.3 };
+            static const double fade[6]  = { 0.15, 0.15, 0.4, 0.7, 1.0, 1.8 };
+            double s = 0.0;
+            for (int k = 0; k < 6; ++k)
+            {
+                s += amp[k] * std::exp(-age * fade[k]) * std::sin(twoPi * ph[k]);
+                ph[k] = wrap(ph[k] + inc * ratio[k]);
+            }
+            return (float) (s * 0.42);
+        }
+        case Instrument::ironClang:
+        {
+            // Struck metal: two FM pairs at ratios that never line up, and a burst of noise for the hit.
+            const double idx = (2.0 + 5.0 * tone) * std::exp(-age * 6.0) + 0.8;
+            const double a = std::sin(twoPi * ph[0] + idx * std::sin(twoPi * ph[1]));
+            const double b = std::sin(twoPi * ph[2] + idx * std::sin(twoPi * ph[3]));
+            ph[0] = wrap(ph[0] + inc);
+            ph[1] = wrap(ph[1] + inc * 1.414);
+            ph[2] = wrap(ph[2] + inc * 2.31);
+            ph[3] = wrap(ph[3] + inc * 3.73);
+            const double hit = (rng.nextFloat() * 2.0f - 1.0f) * std::exp(-age * 60.0);
+            return (float) (std::tanh(1.6 * (a + 0.7 * b + hit)) * 0.5);
+        }
+        case Instrument::reactorHum:
+        {
+            // An electrical hum: low harmonics, a throb, and a thin buzz on top.
+            const double base = std::sin(twoPi * ph[0]) + 0.6 * std::sin(twoPi * ph[1]) + 0.35 * std::sin(twoPi * ph[2]);
+            const double buzz = std::tanh(6.0 * std::sin(twoPi * ph[3])) * (0.05 + 0.2 * tone);
+            ph[0] = wrap(ph[0] + inc * 0.5);
+            ph[1] = wrap(ph[1] + inc);
+            ph[2] = wrap(ph[2] + inc * 1.5);
+            ph[3] = wrap(ph[3] + inc * 2.003);
+            const double throb = 0.8 + 0.2 * std::sin(twoPi * 6.3 * age);
+            return (float) ((0.45 * base + buzz) * throb);
+        }
+        case Instrument::analogBrass:
+        case Instrument::brassStab:
+        case Instrument::braam:
+        case Instrument::softBrass:
+        case Instrument::laserBrass:
+        {
+            // The synth brass family: a few detuned saws. What sets them apart is here and in their filter sweeps.
+            const int count = kind == Instrument::brassStab ? 5 : kind == Instrument::softBrass ? 2 : 3;
+            const double spread = kind == Instrument::brassStab ? 0.007 : kind == Instrument::softBrass ? 0.003 : 0.008;
+            double pitch = 1.0;
+            if (kind == Instrument::laserBrass)        // swoops down onto the note from above
+                pitch = std::pow(2.0, 7.0 * std::exp(-age * 18.0) / 12.0);
+            else if (kind == Instrument::braam)        // sags a little, like a huge horn running out of breath
+                pitch = std::pow(2.0, -0.35 * (1.0 - std::exp(-age * 0.7)) / 12.0);
+            else if (kind == Instrument::softBrass)
+                pitch = 1.0 + 0.004 * std::sin(twoPi * 5.0 * age) * std::clamp(age - 0.4, 0.0, 1.0);
+            const double low = kind == Instrument::braam ? 0.5 : 1.0;
+            double s = 0.0;
+            for (int k = 0; k < count; ++k)
+            {
+                const double i = inc * pitch * low * (1.0 + spread * (k - 0.5 * (count - 1)));
+                s += sawOf(ph[k], i);
+                ph[k] = wrap(ph[k] + i);
+            }
+            s /= 0.7 * count + 0.6;
+            if (kind == Instrument::analogBrass)       // a square an octave below gives it body
+            {
+                s = 0.8 * s + 0.2 * (sawOf(ph[5], inc * 0.5) - sawOf(wrap(ph[5] + 0.5), inc * 0.5));
+                ph[5] = wrap(ph[5] + inc * 0.5);
+            }
+            else if (kind == Instrument::braam)        // two octaves of weight, driven until it snarls
+            {
+                s = std::tanh(2.4 * (s + 0.6 * sawOf(ph[5], inc * pitch * 0.251))) * 0.6;
+                ph[5] = wrap(ph[5] + inc * pitch * 0.251);
+            }
+            return (float) s;
         }
         case Instrument::bloom:
         {
@@ -843,6 +1033,10 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
     const bool filtered = kind == Instrument::bass || kind == Instrument::strings || kind == Instrument::lead
                        || kind == Instrument::acidBass || kind == Instrument::brass || kind == Instrument::sawLead
                        || kind == Instrument::warmPad || kind == Instrument::chip || kind == Instrument::bloom
+                       || kind == Instrument::neonBrass || kind == Instrument::syncLead || kind == Instrument::chromeBass
+                       || kind == Instrument::megacity || kind == Instrument::airRaid
+                       || kind == Instrument::analogBrass || kind == Instrument::brassStab || kind == Instrument::braam
+                       || kind == Instrument::softBrass || kind == Instrument::laserBrass
                        || kind == Instrument::drone || kind == Instrument::choirPad || kind == Instrument::darkPad
                        || kind == Instrument::airPad || kind == Instrument::bowed
                        || kind == Instrument::acidSquare || kind == Instrument::acidLead || kind == Instrument::squelch
@@ -854,11 +1048,13 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
                        || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass
                        || kind == Instrument::clarinet || kind == Instrument::oboe || kind == Instrument::bassoon || kind == Instrument::saxophone
                        || kind == Instrument::trumpet || kind == Instrument::trombone || kind == Instrument::frenchHorn;
+    // A filter set at or above half the sample rate blows up (only possible below about 40 kHz).
+    const float highest = std::min(18000.0f, 0.45f * (float) getSampleRate());
     if (filtered)
     {
         const bool lowKind = kind == Instrument::bass || kind == Instrument::acidBass || kind == Instrument::acidSquare
                           || kind == Instrument::reeseBass || kind == Instrument::fmBass || kind == Instrument::moogBass
-                          || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass
+                          || kind == Instrument::wobbleBass || kind == Instrument::rumbleBass || kind == Instrument::chromeBass
                           || kind == Instrument::bassoon || kind == Instrument::trombone || kind == Instrument::frenchHorn;
         const float base = lowKind ? 120.0f : 300.0f;
         float cutoff = base * std::pow(60.0f, tone);
@@ -939,6 +1135,46 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
             cutoff = std::min(cutoff, 3500.0f);
         else if (kind == Instrument::drone)
             cutoff = std::min(cutoff, 1400.0f) * (0.6f + 0.4f * (float) std::sin(twoPi * 0.08 * age + 1.0));   // slow breathing
+        else if (kind == Instrument::neonBrass)   // swells open like a brass section, then settles
+        {
+            cutoff = jlimit(400.0f, 9000.0f, cutoff) * (0.15f + 0.85f * (1.0f - (float) std::exp(-age * 4.0)))
+                   * (0.7f + 0.3f * (float) std::exp(-age * 0.8));
+            q = 1.1f + 1.2f * tone;
+        }
+        else if (kind == Instrument::chromeBass)
+        {
+            cutoff *= 0.6f + 2.5f * (float) std::exp(-age * (6.0 + 6.0 * (1.0 - decay)));
+            q = 1.8f + 2.0f * tone;
+        }
+        else if (kind == Instrument::megacity)
+        {
+            cutoff = jlimit(200.0f, 1800.0f, cutoff) * (0.55f + 0.45f * (0.5f + 0.5f * (float) std::sin(twoPi * 0.07 * age - 1.2)));
+            q = 1.6f;
+        }
+        else if (kind == Instrument::analogBrass)   // the classic "bwah": opens past its resting point, then settles
+        {
+            cutoff = jlimit(500.0f, 9000.0f, cutoff) * (0.2f + 1.1f * (1.0f - (float) std::exp(-age * 16.0)) * (0.55f + 0.45f * (float) std::exp(-age * 3.0)));
+            q = 1.2f + 1.0f * tone;
+        }
+        else if (kind == Instrument::brassStab)
+        {
+            cutoff = jlimit(600.0f, 10000.0f, cutoff) * (0.2f + 1.3f * (float) std::exp(-age * (6.0 + 6.0 * (1.0 - decay))));
+            q = 1.5f;
+        }
+        else if (kind == Instrument::braam)
+        {
+            cutoff = jlimit(250.0f, 3500.0f, cutoff) * (0.2f + 0.8f * (1.0f - (float) std::exp(-age * 3.0)));
+            q = 1.4f + 1.0f * tone;
+        }
+        else if (kind == Instrument::softBrass)
+            cutoff = jlimit(300.0f, 2600.0f, cutoff) * (0.3f + 0.7f * (1.0f - (float) std::exp(-age * 4.0)));
+        else if (kind == Instrument::laserBrass)
+        {
+            cutoff = jlimit(600.0f, 8000.0f, cutoff) * (0.5f + 1.0f * (float) std::exp(-age * 5.0));
+            q = 3.0f + 2.0f * tone;
+        }
+        else if (kind == Instrument::airRaid)
+            cutoff = jlimit(900.0f, 6000.0f, cutoff);
         else if (kind == Instrument::bloom)   // starts nearly closed and opens up; a longer "decay" opens more slowly
             cutoff = jlimit(400.0f, 7000.0f, cutoff) * (0.12f + 0.88f * (1.0f - (float) std::exp(-age * (0.5 + 1.8 * (1.0 - decay)))));
         else if (kind == Instrument::darkPad)
@@ -964,12 +1200,12 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
             cutoff = 2500.0f + 9000.0f * tone;
         else if (kind == Instrument::bowed)
             cutoff = std::min(cutoff, 5000.0f) * (0.4f + 0.6f * (1.0f - (float) std::exp(-age * 1.5)));
-        filter.setCutoffFrequency(jlimit(40.0f, 18000.0f, cutoff));
+        filter.setCutoffFrequency(jlimit(40.0f, highest, cutoff));
         filter.setResonance(q);
     }
     if (kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise)
     {
-        band.setCutoffFrequency(jlimit(40.0f, 18000.0f, extras::noiseHz(extra(0))));
+        band.setCutoffFrequency(jlimit(40.0f, highest, extras::noiseHz(extra(0))));
         band.setResonance(0.6f + 5.0f * extra(1));
     }
 

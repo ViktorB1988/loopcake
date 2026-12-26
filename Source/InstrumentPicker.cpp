@@ -430,7 +430,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
     {
         const auto all = groups();
         const auto current = highlight >= 0 && highlight < (int) shown.size() ? groupOf(highlight) : juce::String();
-        g.setFont(Palette::fs(12.5f));
+        g.setFont(Palette::fs(13.0f));   // the same size as the instrument names
         juce::String activeGroup, playingGroup;
         for (const auto& it : items)
         {

@@ -24,7 +24,9 @@ export const INSTRUMENTS = ['synth', 'drums', 'piano', 'vst', 'bass', 'organ', '
   'white noise', 'pink noise', 'brown noise', 'wind', 'waves', 'steam', 'crackle',
   'reese bass', 'fm bass', 'moog bass', 'wobble bass', 'rumble bass', 'pluck bass',
   'clarinet', 'oboe', 'bassoon', 'saxophone', 'trumpet', 'trombone', 'french horn', 'recorder', 'pan flute',
-  'xylophone', 'wood block', 'temple block', 'log drum', 'claves', 'bloom'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
+  'xylophone', 'wood block', 'temple block', 'log drum', 'claves', 'bloom',
+  'neon brass', 'sync lead', 'chrome bass', 'hologram', 'megacity drone', 'air raid siren', 'broken radio', 'doom bell', 'iron clang', 'reactor hum',
+  'analog brass', 'brass stab', 'braam', 'soft brass', 'laser brass'];   // = the Instrument enum order of engine/Song.h (the file stores the lower-case label)
 export const INSTRUMENT_VST = 3;
 export const EFFECTS = ['none', 'delay', 'reverb', 'chorus', 'distortion', 'compressor', 'plugin'];   // EffectType order; the file says "plugin" for a VST
 export const EFFECT_VST = 6;
