@@ -249,8 +249,14 @@ void MainComponent::openInstrumentPicker(int t)
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size())
         return;
     setArmedTrack(t);
-    if (instrumentDock)   // it is open already
+    if (instrumentDock)   // it is open already, or was closed: then it comes back
     {
+        if (instrumentDockClosed)
+        {
+            instrumentDockClosed = false;
+            dockShown = {};
+            resized();
+        }
         refreshInstrumentDock();
         dock.focusSearch();
         return;
@@ -276,6 +282,7 @@ void MainComponent::setInstrumentDock(bool on)
             return;
         auto& o = *safe;
         o.instrumentDock = on;
+        o.instrumentDockClosed = false;
         o.picker.close();
         o.dockShown = {};
         if (! on)
@@ -286,10 +293,25 @@ void MainComponent::setInstrumentDock(bool on)
     });
 }
 
+void MainComponent::closeInstrumentDock()
+{
+    // (called from a button of the list: it goes away once that click is over)
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)]
+    {
+        if (safe == nullptr)
+            return;
+        safe->instrumentDockClosed = true;
+        safe->dockShown = {};
+        safe->dock.close();
+        safe->resized();
+        safe->grabKeyboardFocus();
+    });
+}
+
 // Follows the highlighted track and what it plays.
 void MainComponent::refreshInstrumentDock()
 {
-    if (! instrumentDock || armedTrack < 0 || armedTrack >= (int) song.tracks.size())
+    if (! instrumentDock || instrumentDockClosed || armedTrack < 0 || armedTrack >= (int) song.tracks.size())
         return;
     const auto& tr = song.tracks[(size_t) armedTrack];
     const auto now = juce::String(activeProject) + "/" + juce::String(armedTrack) + "/" + juce::String((int) tr.instrument) + "/" + juce::String(tr.vstId)
@@ -434,7 +456,7 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
                         setTrackVst(t, vsts[(size_t) (id - 100)]);
                     else
                         setTrackInstrument(t, (Instrument) id);
-                }, "Type to search instruments...", true);
+                }, "Search instruments...", true);
 }
 
 void MainComponent::copySoundOf(int t, int lane)

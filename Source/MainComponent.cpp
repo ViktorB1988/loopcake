@@ -736,6 +736,7 @@ MainComponent::MainComponent()
     addChildComponent(picker);
     dock.docked = true;
     dock.onPin = [this] { setInstrumentDock(false); };
+    dock.onCloseButton = [this] { closeInstrumentDock(); };
     dock.onClosed = [this] { grabKeyboardFocus(); };
     addChildComponent(dock);
 
@@ -1412,8 +1413,8 @@ void MainComponent::resized()
         tabs.notesEnabled = timeline.selectedClip >= 0 || pianoRollOpen || defaultClipFor(armedTrack) >= 0;
         tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
-        dock.setVisible(instrumentDock && dock.isVisible());
-        if (instrumentDock)
+        dock.setVisible(instrumentDock && ! instrumentDockClosed && dock.isVisible());
+        if (instrumentDock && ! instrumentDockClosed)
             dock.setBounds(r.removeFromRight(InstrumentPicker::dockWidth));   // (the track view and the open panel make room)
         {
             if (soundOpen && soundPinned)

@@ -21,7 +21,7 @@ public:
     std::function<void(const juce::String& key)> onEdit;    // a knob changed it
     std::function<void()> onRevert;                         // "Revert to default"
     std::function<void()> onOpenPlugin;                     // the window of a plugin instrument
-    std::function<void()> onPin;                            // "Pin to bottom" / "Unpin"
+    std::function<void()> onPin;                            // "Dock bottom" / "Undock"
     std::function<void()> onClose;                          // the x of the pinned panel
     std::function<int()> trackIndex;                        // of the highlighted track (-1: none)
     bool pinned = false;
@@ -81,6 +81,7 @@ public:
         chainView.setScrollBarThickness(8);
         chainView.setWantsKeyboardFocus(false);
         addAndMakeVisible(chainView);
+        chainView.toBack();   // its top reaches up beside the buttons: they stay in front, so that all of each can be clicked
         refresh();
         resized();
     }
@@ -96,7 +97,7 @@ public:
     {
         auto* t = track ? track() : nullptr;
         revert.setEnabled(t != nullptr);
-        pin.setButtonText(pinned ? "Unpin" : "Pin to bottom");
+        pin.setButtonText(pinned ? "Undock" : "Dock bottom");
         close.setVisible(pinned);
         for (auto* b : { &revert, &pin, &close })
             colour(*b, Palette::control);
@@ -633,7 +634,7 @@ private:
     EffectsPanel* chain = nullptr;
     juce::Viewport chainView;
     int shownEffects = 0, shownTrack = -1;
-    juce::TextButton revert { "Revert to default" }, pin { "Pin to bottom" }, close;
+    juce::TextButton revert { "Revert to default" }, pin { "Dock bottom" }, close;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<Group> groups;
     juce::String shown;

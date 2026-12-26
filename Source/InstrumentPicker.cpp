@@ -46,6 +46,11 @@ InstrumentPicker::InstrumentPicker()
     pinButton.setMouseClickGrabsKeyboardFocus(false);
     pinButton.onClick = [this] { if (auto pin = onPin) pin(); };
     addChildComponent(pinButton);
+    closeButton.setButtonText(juce::String::charToString(0x00d7));
+    closeButton.setTooltip("Close the list");
+    closeButton.setMouseClickGrabsKeyboardFocus(false);
+    closeButton.onClick = [this] { if (auto shut = onCloseButton) shut(); };
+    addChildComponent(closeButton);
     setVisible(false);
 }
 
@@ -62,8 +67,9 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
     editor.setTextToShowWhenEmpty(placeholder, dim);
     editor.setText(search, false);
     pinButton.setVisible(onPin != nullptr);
-    pinButton.setButtonText(docked ? "Unpin" : "Pin right");
-    pinButton.setTooltip(docked ? "Close the list on the right" : "Keep this list open on the right side of the window");
+    pinButton.setButtonText(docked ? "Undock" : "Dock right");
+    pinButton.setTooltip(docked ? "Show the list under the track header again" : "Show this list at the right side of the window");
+    closeButton.setVisible(onCloseButton != nullptr);
     resized();
     refilter();
     for (int i = 0; i < (int) shown.size(); ++i)
@@ -282,9 +288,10 @@ void InstrumentPicker::choose(int row)
 
 void InstrumentPicker::resized()
 {
-    const int pinW = onPin != nullptr ? 78 : 0;
-    editor.setBounds(12, 12, getWidth() - 24 - pinW, 30);
-    pinButton.setBounds(getWidth() - 12 - 72, 12, 72, 30);
+    const int closeW = onCloseButton != nullptr ? 36 : 0, pinW = onPin != nullptr ? 82 : 0;
+    editor.setBounds(12, 12, getWidth() - 24 - pinW - closeW, 30);
+    pinButton.setBounds(getWidth() - 12 - closeW - 76, 12, 76, 30);
+    closeButton.setBounds(getWidth() - 12 - 30, 12, 30, 30);
     if (docked)
         scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }

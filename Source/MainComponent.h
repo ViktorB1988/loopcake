@@ -182,7 +182,7 @@ private:
     void layoutEffectsPopup();
     void toggleMixer();
     void toggleSound();                 // the knobs for the highlighted track
-    void pinSound(bool pin);            // stuck to the bottom, or gone again
+    void pinSound(bool pin);            // docked at the bottom, or floating again
     void placeSoundPopup();
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
@@ -389,6 +389,8 @@ private:
     InstrumentPicker picker;
     InstrumentPicker dock;            // the same list, docked
     bool instrumentDock = false;
+    bool instrumentDockClosed = false;   // docked, but closed with its x: the instrument name or I brings it back
+    void closeInstrumentDock();
     juce::String dockShown;           // what it was filled for
     EffectsPanel fxPanel { song };
     EffectsPanel soundChain { song };             // the advanced effects view inside the Sound panel

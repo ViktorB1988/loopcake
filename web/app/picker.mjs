@@ -17,15 +17,17 @@ export class Picker {
     else el.addEventListener('pointerleave', () => this.restore());   // nobody is browsing: no instrument is tried out
     el.addEventListener('keydown', (e) => this.key(e));
   }
-  // hooks: { preview(i), cancel(), choose(i), pin?() (a button that sticks the list to the right, or lets it go again), leave?(),
+  // hooks: { preview(i), cancel(), choose(i), pin?() (a button that docks the list at the right, or undocks it again),
+  //   shut?() (an x next to it), leave?(),
   //   first? (entries listed before the instruments: the favourites), menu?(i, x, y) (right click or long press; true: it has one) }
   open(current, y, hooks) {
     // the docked list shows another track or choice: keep the search and the place
     const update = this.docked && this.hooks, search = update ? this.input.value : '', scrolled = update ? this.list.scrollTop : 0;
     this.hooks = hooks; this.current = current; this.previewed = current;
     this.items = [...(hooks.first ?? []), ...ITEMS];
-    this.el.innerHTML = '<div class="top"><input type="search" placeholder="Type to search instruments..." aria-label="Search instruments">'
-      + (hooks.pin ? `<button type="button" class="pin" title="${this.docked ? 'Close the list on the right' : 'Keep this list open on the right side of the window'}">${this.docked ? 'Unpin' : 'Pin right'}</button>` : '')
+    this.el.innerHTML = '<div class="top"><input type="search" placeholder="Search instruments..." aria-label="Search instruments">'
+      + (hooks.pin ? `<button type="button" class="pin" title="${this.docked ? 'Show the list under the track header again' : 'Show this list at the right side of the window'}">${this.docked ? 'Undock' : 'Dock right'}</button>` : '')
+      + (hooks.shut ? '<button type="button" class="shut" title="Close the list" aria-label="Close the list">\u00d7</button>' : '')
       + '</div><div class="cols"><div class="types"></div><div class="list"></div></div>'
       + '<div class="hint">Point at one and play to try it, click to choose.</div>';
     this.input = this.el.querySelector('input'); this.types = this.el.querySelector('.types'); this.list = this.el.querySelector('.list');
@@ -33,6 +35,8 @@ export class Picker {
     this.input.value = search;
     const pin = this.el.querySelector('.pin');
     if (pin) pin.onclick = () => hooks.pin();
+    const shut = this.el.querySelector('.shut');
+    if (shut) shut.onclick = () => hooks.shut();
     // room for the longest type, so the panel keeps its size while the types are browsed
     const all = categories(this.items);
     this.el.style.setProperty('--rows', Math.max(all.length, ...all.map((c) => this.items.filter((it) => it.category === c).length)));

@@ -415,7 +415,7 @@ void MainComponent::refreshProjectTabs()
 juce::String MainComponent::settingsSnapshot() const
 {
     juce::String v;
-    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, cloudAutoSave ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, soundPinned ? 1 : 0, instrumentDock ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
+    for (int x : { sequencer.isMetronomeOn() ? 1 : 0, countIn ? 1 : 0, colourPerTrack ? 1 : 0, followLine ? 1 : 0, followClip ? 1 : 0, cloudAutoSave ? 1 : 0, quantizeRec ? 1 : 0, quantizeIndex, mixerOpen ? 1 : 0, soundPinned ? 1 : 0, instrumentDock ? 1 : 0, instrumentDockClosed ? 1 : 0, soundOpen && soundPinned ? 1 : 0, pianoRoll.getSnapIndex(), pianoRoll.getCloseGap() ? 1 : 0, pianoRoll.getAskedAboutGap() ? 1 : 0, armedTrack, bottomH, timeline.getHeaderWidth(), clipPanel.panelWidth, (int) (sequencer.getClickStep() * 100), keyLockIndex, Palette::currentTheme, Palette::uiPercent, Palette::fontPercent, timeline.trackHeight, (int) (timeline.getPpb() * 100), (int) (pianoRoll.getZoomX() * 100), pianoRoll.getRowZoom(), stepSeq.getCellW(), stepSeq.getRowH(), stepsOpen ? 2 : pianoRollOpen ? 1 : 0, pianoRoll.getContextMode(), (int) (timeline.getViewStart() * 100), timeline.getScrollY(), (int) (pianoRoll.getViewStart() * 100), pianoRoll.getTopPitch(), (int) (stepSeq.getScrollStep() * 100), stepSeq.getScrollRow() })
         v << x << ",";
     return v;
 }
@@ -440,6 +440,7 @@ void MainComponent::loadSettings()
         bottomH = juce::jlimit(150, 900, xml->getIntAttribute("bottomHeight", 280));
         timeline.setHeaderWidth(xml->getIntAttribute("headerWidth", 190));
         instrumentDock = xml->getBoolAttribute("instrumentDock", false);
+        instrumentDockClosed = xml->getBoolAttribute("instrumentDockClosed", false);
         clipPanel.panelWidth = juce::jlimit(ClipSoundPanel::minWidth, ClipSoundPanel::maxWidth, xml->getIntAttribute("clipPanelWidth", 316));
         if (const int th = xml->getIntAttribute("theme", 0); th != Palette::currentTheme)
             setTheme(th);
@@ -463,7 +464,11 @@ void MainComponent::loadSettings()
         if (xml->getBoolAttribute("mixerOpen", false) != mixerOpen)
             toggleMixer();
         if (xml->getBoolAttribute("soundPinned", false))
-            pinSound(true);
+        {
+            soundPinned = true;
+            if (xml->getBoolAttribute("soundOpen", true))
+                pinSound(true);
+        }
         if (!song.tracks.empty())
             setArmedTrack(juce::jlimit(0, (int) song.tracks.size() - 1, xml->getIntAttribute("armedTrack", armedTrack)));   // the active track survives restarts
     }
@@ -495,6 +500,8 @@ void MainComponent::saveSettingsIfChanged()
     xml.setAttribute("mixerOpen", mixerOpen);
     xml.setAttribute("soundPinned", soundPinned);
     xml.setAttribute("instrumentDock", instrumentDock);
+    xml.setAttribute("instrumentDockClosed", instrumentDockClosed);
+    xml.setAttribute("soundOpen", soundOpen);
     xml.setAttribute("bottomHeight", bottomH);
     xml.setAttribute("headerWidth", timeline.getHeaderWidth());
     xml.setAttribute("clipPanelWidth", clipPanel.panelWidth);

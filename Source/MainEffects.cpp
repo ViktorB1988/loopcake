@@ -239,9 +239,7 @@ void MainComponent::toggleMixer()
 void MainComponent::toggleSound()
 {
     soundOpen = ! soundOpen;
-    if (! soundOpen)
-        soundPinned = false;
-    else
+    if (soundOpen)   // (closing keeps where it was: docked or under the track header)
     {
         picker.close();
         fxOpen = false;

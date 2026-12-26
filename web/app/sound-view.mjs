@@ -1,6 +1,6 @@
 // The Sound view (as Source/SoundPanel.h): the sound of the highlighted track in one place. The instrument part stands at the
 // left (envelope, filter, glide, pitch LFO, second oscillator, unison, volume), its effect chain right of the divider. It floats
-// next to the track (a click outside or Esc closes it) or is pinned to the bottom of the window.
+// next to the track (a click outside or Esc closes it) or is docked at the bottom of the window.
 import { local, viewWidth, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './sound-model.mjs';
@@ -16,10 +16,10 @@ const paint = (input, centred) => {   // the filled part of a bar: from the left
 };
 
 export class SoundView {
-  // app: { history, armed, soundEdit(song, mergeKey), locked() }; hooks: { anchor(t) -> y of the track's name, pinned(on), resized() }
+  // app: { history, armed, soundEdit(song, mergeKey), locked() }; hooks: { anchor(t) -> y of the track's name, pinned(on), shown(open), phone(), resized() }
   constructor(box, app, hooks) {
     this.box = box; this.app = app; this.hooks = hooks;
-    this.isOpen = false; this.pinned = false; this.drags = 0; this.held = null; this.closedNow = -1; this.chainSig = null; this.flash = -1;
+    this.isOpen = false; this.pinned = false; this.docked = false; this.drags = 0; this.held = null; this.closedNow = -1; this.chainSig = null; this.flash = -1;
     this.build();
     // capture phase: seen before the timeline's own handler, so the "Sound" button of the same track closes instead of reopening
     window.addEventListener('pointerdown', (e) => {
@@ -38,21 +38,23 @@ export class SoundView {
     this.open(t);
   }
   open(t) {
-    this.isOpen = true; this.box.style.display = 'flex'; this.box.classList.toggle('pinned', this.pinned);
+    this.pinned = this.docked && !this.hooks.phone();   // (no docking on a phone)
+    this.isOpen = true; this.hooks.shown(true); this.box.style.display = 'flex'; this.box.classList.toggle('pinned', this.pinned);
     this.refresh(); this.place(t); this.hooks.resized();
   }
   close() {
     if (!this.isOpen) return;
-    if (this.pinned) { this.pinned = false; this.box.classList.remove('pinned'); this.hooks.pinned(false); }
+    this.pinned = false; this.box.classList.remove('pinned');   // (`docked` stays: it reopens where it was)
+    this.hooks.shown(false);
     this.isOpen = false; this.held = null; this.box.style.display = 'none'; this.hooks.resized();
   }
-  // Closes it unless it is pinned (the Notes view, the step sequencer or the mixer are being opened).
+  // Closes it unless it is docked (the Notes view, the step sequencer or the mixer are being opened).
   dismiss() { if (!this.pinned) this.close(); }
   pin(on) {
-    this.pinned = on; this.hooks.pinned(on);
-    this.open(this.app.armed);   // (unpinned it floats on; a click outside closes it)
+    this.docked = on; this.hooks.pinned(on);
+    this.open(this.app.armed);   // (undocked it floats on; a click outside closes it)
   }
-  // Not pinned, it floats next to the track it belongs to.
+  // Not docked, it floats next to the track it belongs to.
   place(t = this.app.armed) {
     const s = this.box.style;
     if (this.pinned || !this.isOpen) { s.left = s.top = s.width = ''; return; }
@@ -76,7 +78,7 @@ export class SoundView {
       const r = M.revertSound(this.app.history.current, this.app.armed);
       if (r) this.app.soundEdit(r.song, null);
     });
-    this.pinButton = button('', 'Keep the sound view at the bottom of the window', () => this.pin(!this.pinned));
+    this.pinButton = button('', '', () => this.pin(!this.pinned));
     this.closeButton = button('\u00d7', 'Close', () => this.close());
     this.knobs = [];
     const rows = [el('div', { className: 'sv-row' }), el('div', { className: 'sv-row' })];
@@ -125,7 +127,8 @@ export class SoundView {
   refresh() {
     if (!this.isOpen) return;
     const tr = this.track(), plugin = !!tr && K.isPlugin(tr);
-    this.pinButton.textContent = this.pinned ? 'Unpin' : 'Pin to bottom';
+    this.pinButton.textContent = this.pinned ? 'Undock' : 'Dock bottom';
+    this.pinButton.title = this.pinned ? 'Let the sound view float next to the track again' : 'Keep the sound view at the bottom of the window';
     this.closeButton.hidden = !this.pinned;
     this.revert.disabled = !tr; this.revert.hidden = plugin;
     this.rows.hidden = plugin; this.pluginBox.hidden = !plugin;

@@ -235,7 +235,10 @@ const app = {
   pickInstrument(t, y) {
     if (rec) return;
     if (this.armed !== t) this.toggleArm(t);   // so that what is played sounds the instrument being tried
-    if (docked()) return dock.input?.focus();   // it is open already
+    if (docked()) {   // it is open already, or was closed: then it comes back
+      if (settings.instrumentDockClosed) { set('instrumentDockClosed', false); refreshDock(); }
+      return dock.input?.focus();
+    }
     picker.open(history.current.tracks[t].instrument, y, { ...instrumentHooks(t), pin: () => setTimeout(() => setDock(true)) });
   },
 };
@@ -393,29 +396,37 @@ const arpPanel = new ArpPanel($('arp'));
 const soundView = new SoundView($('soundview'), app, {
   anchor: (t) => $('tl').getBoundingClientRect().top + (timeline.view.trackTop(t) + 36) * uiScale,
   pinned: (on) => set('soundPinned', on),
+  // (a phone closes it on its own: not remembered)
+  shown: (open) => { if (!matchMedia(PHONE).matches) set('soundOpen', open); },
+  phone: () => matchMedia(PHONE).matches,
   resized: () => { timeline.resize(); placeDock(); },
 });
-// ---- the instrument list stuck to the right side ("Pin right"); not on a phone
+// ---- the instrument list stuck to the right side ("Dock right"); not on a phone
 const docked = () => settings.instrumentDock && !document.body.classList.contains('phone');
+const dockShowing = () => docked() && !settings.instrumentDockClosed;   // (closed with its x: the instrument name or I brings it back)
 let dockShown = '', favouritesRevision = 0;
 function setDock(on) {
-  set('instrumentDock', on); picker.cancel(); dockShown = '';
+  set('instrumentDock', on); set('instrumentDockClosed', false); picker.cancel(); dockShown = '';
   refreshDock();
 }
 // Follows the highlighted track and what it plays.
 function refreshDock() {
-  const on = docked(), tr = history.current.tracks[app.armed];
+  const on = dockShowing(), tr = history.current.tracks[app.armed];
   document.body.classList.toggle('docked', on);
   if (!on) { if (dock.hooks) dock.close(); dockShown = ''; return; }
   placeDock();
   const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision]);
   if (!tr || (now === dockShown && dock.hooks)) return;
   dockShown = now;
-  dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), pin: () => setTimeout(() => setDock(false)), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });
+  dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), pin: () => setTimeout(() => setDock(false)), shut: () => setTimeout(closeDock), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });
+}
+function closeDock() {
+  dock.restore();   // (an instrument still being tried out)
+  set('instrumentDockClosed', true); refreshDock(); $('tl').focus();
 }
 // Between the top bar and the bottom tabs.
 function placeDock() {
-  if (!docked()) return;
+  if (!dockShowing()) return;
   const top = $('tl').getBoundingClientRect().top, bottom = $('tabs').getBoundingClientRect().top, s = $('dock').style;
   s.top = local(top) + 'px'; s.height = Math.max(0, local(bottom - top)) + 'px';
 }
@@ -1079,7 +1090,8 @@ const mobile = initMobile({
   },
 });
 app.drawn = () => mobile.sync();
-if (settings.soundPinned && !document.body.classList.contains('phone')) { soundView.pinned = true; soundView.open(app.armed); }
+soundView.docked = settings.soundPinned;
+if (settings.soundPinned && settings.soundOpen && !matchMedia(PHONE).matches) soundView.open(app.armed);
 refreshDock();
 new ResizeObserver(() => placeDock()).observe($('tl'));
 matchMedia(PHONE).addEventListener('change', () => { if (matchMedia(PHONE).matches) soundView.close(); refreshDock(); });

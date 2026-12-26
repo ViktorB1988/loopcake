@@ -21,7 +21,8 @@ public:
 
     std::function<void()> onClosed;
     std::function<bool(int id)> onRightClick;   // true: the row has a menu of its own (else the click picks it)
-    std::function<void()> onPin;   // set before open(): a button that sticks the list to the right, or lets it go again
+    std::function<void()> onPin;   // set before open(): a button that docks the list at the right, or undocks it again
+    std::function<void()> onCloseButton;   // set before open(): an x next to it
     bool docked = false;           // part of the window: stays open after a choice and takes the keyboard only when clicked
     static constexpr int dockWidth = 310;
     void focusSearch() { editor.grabKeyboardFocus(); }
@@ -87,7 +88,7 @@ private:
     int highlight = 0;
     std::function<void(int)> chooseCallback;
     FilterEditor editor;
-    juce::TextButton pinButton;
+    juce::TextButton pinButton, closeButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(InstrumentPicker)
 };

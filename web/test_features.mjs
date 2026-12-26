@@ -158,4 +158,11 @@ assert.ok(Math.abs(E.toSlider('release', E.fromSlider('release', 0.3)) - 0.3) < 
   assert.ok(!loadSettings(store(null)).followLine && !loadSettings(store(null)).followClip);
   assert.ok(loadSettings(store('{"followLine":true}')).followLine);
 }
+// a closed dock or Sound view stays closed, and stays docked
+{
+  const store = (text) => ({ getItem: () => text });
+  const fresh = loadSettings(store(null)), kept = loadSettings(store('{"instrumentDock":true,"instrumentDockClosed":true,"soundPinned":true,"soundOpen":false}'));
+  assert.ok(fresh.soundOpen && !fresh.instrumentDockClosed);
+  assert.ok(kept.instrumentDock && kept.instrumentDockClosed && kept.soundPinned && !kept.soundOpen);
+}
 console.log('features ok');
