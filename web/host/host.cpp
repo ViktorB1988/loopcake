@@ -56,6 +56,7 @@ extern "C"
     // --- transport
     void host_set_playing(int on)       { core->setPlaying(on != 0); }
     void host_set_recording(int on)     { core->setRecording(on != 0); }
+    void host_set_song_silent(int on)   { core->setSongSilent(on != 0); }   // while recording, the song itself is not played
     void host_set_metronome(int on)     { core->setMetronome(on != 0); }
     void host_set_click_step(double b)  { core->setClickStep(b); }
     void host_set_count_in_end(double b){ core->setCountInEnd(b); }

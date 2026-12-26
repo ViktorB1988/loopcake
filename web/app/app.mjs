@@ -691,19 +691,20 @@ function togglePlay() {
   stopStepRecording();
   updateLoop(); playing = true; engine.setPlaying(true); $('play').textContent = '\u25a0'; $('play').classList.add('on');
 }
-function startRecording() {
-  if (!ready) return whenReady(startRecording);
-  if (playing) return;
+function startRecording(silent = false) {
+  if (!ready) return whenReady(() => startRecording(silent));
+  const punchIn = playing;   // only a long press records into a running playback: from where it is, without a count-in
+  if (punchIn && (!silent || rec)) return;
   if (app.armed < 0) return setStatus('Arm a track first (click its header).', true);
-  let startBeat = Math.max(0, Math.floor(app.position() * 4) / 4);
+  let startBeat = Math.max(0, punchIn ? app.position() : Math.floor(app.position() * 4) / 4);
   const loop = loopOn ? chosenRange(history.current, timeline.sel, noteLoop, marks) : null;
   if (loop && (startBeat < loop[0] - 1e-9 || startBeat >= loop[1] - 1e-9)) startBeat = loop[0];   // recording starts inside the loop
   rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count, loop };
   roll.close(); updateLoop(); soundView.refresh();
-  const countIn = loop || !settings.countIn ? 0 : 3;   // no count-in when recording over a loop
-  engine.startRecording(startBeat, countIn);
+  const countIn = loop || punchIn || !settings.countIn ? 0 : 3;   // no count-in when recording over a loop
+  engine.startRecording(startBeat, countIn, silent);
   playing = true; $('play').textContent = '\u25a0'; $('play').classList.add('on'); $('rec').classList.add('on');
-  setStatus('Recording on track ' + (rec.track + 1) + (loop ? ' over the loop: every pass becomes its own take.' : (countIn ? ' after a 3-beat count-in.' : '.') + ' Stop to keep the take.'));
+  setStatus('Recording on track ' + (rec.track + 1) + (loop ? ' over the loop: every pass becomes its own take.' : (countIn ? ' after a 3-beat count-in.' : '.') + ' Stop to keep the take.') + (silent ? ' The other clips are not played.' : ''));
 }
 // How much later than the key press the engine stamps a recorded event, in seconds.
 function recordingOffset() {
@@ -747,7 +748,35 @@ function stopStepRecording() {
   if (!stepRec.on) return;
   stepRec.stop(); steps.recording = false; $('rec').classList.remove('on'); steps.redraw(); setStatus('Step recording stopped.');
 }
-$('rec').onclick = () => (playing ? stopTransport() : steps.isOpen ? toggleStepRecording() : startRecording());
+// A short press on Record (or R) records as usual (stops while playing); holding it records without playing the existing clips.
+const REC_HOLD_MS = 500;
+let recTimer = 0, recKey = false, recHeld = false, recPointer = null;
+function holdRecord(key) {
+  if (recTimer || rec || steps.isOpen) return false;   // stopping and step entry happen at once
+  recKey = key; recTimer = setTimeout(() => { recTimer = 0; recHeld = !recKey; startRecording(true); }, REC_HOLD_MS);
+  return true;
+}
+function dropRecordHold() { clearTimeout(recTimer); recTimer = 0; }
+$('rec').onpointerdown = (e) => { recHeld = false; if (e.button) return; recPointer = e.pointerId; holdRecord(false); };
+// Sliding off the button gives up the long press, coming back starts it again. (A finger sends no pointerleave before it is lifted.)
+$('rec').onpointermove = (e) => {
+  if (e.pointerId !== recPointer || recHeld) return;
+  const r = $('rec').getBoundingClientRect();
+  if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) holdRecord(false);
+  else if (!recKey) dropRecordHold();
+};
+$('rec').onpointerleave = () => { if (!recKey) dropRecordHold(); };
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, (e) => { if (e.pointerId !== recPointer) return; recPointer = null; if (!recKey) dropRecordHold(); });
+$('rec').oncontextmenu = (e) => e.preventDefault();   // (a finger held on it)
+window.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'r' && recTimer && recKey) { dropRecordHold(); $('rec').click(); } });
+window.addEventListener('blur', dropRecordHold);
+$('rec').onclick = (e) => {
+  const endsHold = recHeld && e.detail > 0;   // the click that ends a long press (not a later R, menu or controller "click")
+  recHeld = false;
+  if (endsHold) return;
+  dropRecordHold();
+  if (playing) stopTransport(); else if (steps.isOpen) toggleStepRecording(); else startRecording();
+};
 $('metro').onclick = () => { $('metro').classList.toggle('on'); engine?.setMetronome($('metro').classList.contains('on')); };
 $('keys').onclick = () => { input.keysOn = !input.keysOn; $('keys').classList.toggle('on', input.keysOn); if (!input.keysOn) input.releaseAll(); showOctave(); };
 function showOctave() { $('octave').textContent = input.keysOn ? 'A W S E D F ... Z/X octave ' + input.octave : 'off'; }
@@ -903,7 +932,7 @@ window.addEventListener('keydown', (e) => {
   else if (soundView.isOpen && !soundView.pinned && k === 'escape') soundView.close();
   else if (steps.isOpen && k === 'escape') steps.menu ? steps.closeMenu() : closeSteps();
   else if (steps.isOpen && steps.key(e)) e.preventDefault();
-  else if (!ctrl && !input.keysOn && !e.repeat && k === 'r') $('rec').click();
+  else if (!ctrl && !input.keysOn && !e.repeat && k === 'r') { if (!holdRecord(true) && !recTimer) $('rec').click(); }
   else if (!ctrl && !input.keysOn && !e.repeat && k === 'h') toggleChords();
   else if (!ctrl && !input.keysOn && !e.repeat && k === 't') app.addTrack();
   else if (!ctrl && !input.keysOn && k === 'i' && app.armed >= 0) { e.preventDefault(); app.pickInstrument(app.armed, below()); }

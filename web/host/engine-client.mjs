@@ -80,9 +80,10 @@ export class EngineClient {
   setLoop(on, start = 0, end = 0) { this.#send({ type: 'loop', on: !!on, start, end }); }
 
   // Recording with a count-in: `countIn` clicks, then the take starts at `startBeat`.
-  startRecording(startBeat = 0, countIn = 3) {
+  // `silent`: the song is not played while recording (only the metronome and live notes).
+  startRecording(startBeat = 0, countIn = 3, silent = false) {
     this.#recording = true; this.livePasses = 0;
-    this.#send({ type: 'set', recording: true, playing: false });
+    this.#send({ type: 'set', songSilent: silent, recording: true, playing: false });
     this.#send({ type: 'position', beats: startBeat - countIn });
     this.#send({ type: 'set', countInEnd: countIn > 0 ? startBeat : -1e9, playing: true });
   }

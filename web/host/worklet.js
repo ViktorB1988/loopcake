@@ -63,6 +63,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
       case 'set':
         if ('playing' in m) e.host_set_playing(m.playing ? 1 : 0);
         if ('recording' in m && !m.recording) this.port.postMessage({ type: 'passes', passes: e.host_loop_passes?.() ?? 0 });   // (before it is reset)
+        if ('songSilent' in m) e.host_set_song_silent?.(m.songSilent ? 1 : 0);
         if ('recording' in m) e.host_set_recording(m.recording ? 1 : 0);
         if ('metronome' in m) e.host_set_metronome(m.metronome ? 1 : 0);
         if ('clickStep' in m) e.host_set_click_step(m.clickStep);
