@@ -56,11 +56,11 @@ export function popupMenu(x, y, items) {
 }
 
 // Asks for a line of text; Enter accepts, Escape or a click elsewhere cancels.
-export function popupText(x, y, label, value, accept) {
+export function popupText(x, y, label, value, accept, max = 40) {
   closePopup();
   const box = document.createElement('div'); box.className = 'menu popup text';
   const h = document.createElement('small'); h.textContent = label;
-  const input = document.createElement('input'); input.type = 'text'; input.value = value; input.maxLength = 40;
+  const input = document.createElement('input'); input.type = 'text'; input.value = value; input.maxLength = max;
   box.append(h, input);
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();

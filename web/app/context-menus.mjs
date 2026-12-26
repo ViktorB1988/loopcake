@@ -78,6 +78,7 @@ export class ContextMenus {
       ['Change instrument...', () => app.pickInstrument(t, y), { shortcut: 'I' }],
       ['Copy sound (instrument and settings)', () => app.copySound(t)],
       ['Paste sound', () => app.pasteSound(t), { enabled: app.canPasteSound() }],
+      ['Save as favourite...', () => app.saveFavourite(t, x, y)],
       ['Rename...', () => popupText(x, y, 'Track name', tr.name, (n) => { if (n) change((o) => { o.name = n; }, 'Rename track'); })],
       ['Colour', { sub: [['Default', () => change((o) => { o.colour = -1; }, 'Colour'), { checked: tr.colour < 0 }],
         ...SWATCH_NAMES.map((name, k) => [name, () => change((o) => { o.colour = k; }, 'Colour'), { checked: tr.colour === k }])] }],

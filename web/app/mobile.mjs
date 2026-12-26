@@ -115,6 +115,7 @@ export function initMobile(h) {
       slider('Pan', tr.pan, -1, 1, (v, id) => app.setParam(t, 'pan', v, id)),
       ['Instrument...', () => app.pickInstrument(t, 0)], ['Sound...', () => app.openSoundView(t)],
       ['Copy sound', () => app.copySound(t)], ['Paste sound', () => app.pasteSound(t), { enabled: app.canPasteSound() }],
+      ['Save as favourite...', () => app.saveFavourite(t, 0, 0)],
       ['Arpeggiator...', () => app.openArp(t, 0)],
       ['Track: rename, colour, lanes...', () => timeline.menus.track({ clientX: 0, clientY: innerHeight }, t)],
     ]);

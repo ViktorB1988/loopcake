@@ -78,7 +78,7 @@ export const ITEMS = LIST.trim().split('\n').map((line) => {
 });
 
 // Every word typed has to appear in the label or the search words.
-export function search(query) {
+export function search(query, items = ITEMS) {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return ITEMS.filter((it) => terms.every((q) => (it.label.toLowerCase() + ' ' + it.words).includes(q)));
+  return items.filter((it) => terms.every((q) => (it.label.toLowerCase() + ' ' + it.words).includes(q)));
 }

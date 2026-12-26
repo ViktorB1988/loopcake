@@ -20,6 +20,7 @@ public:
     InstrumentPicker();
 
     std::function<void()> onClosed;
+    std::function<bool(int id)> onRightClick;   // true: the row has a menu of its own (else the click picks it)
     std::function<void()> onPin;   // set before open(): a button that sticks the list to the right, or lets it go again
     bool docked = false;           // part of the window: stays open after a choice and takes the keyboard only when clicked
     static constexpr int dockWidth = 310;

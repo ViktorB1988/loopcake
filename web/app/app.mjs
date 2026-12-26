@@ -9,6 +9,7 @@ import { Steps } from './steps.mjs';
 import { Input } from './input.mjs';
 import { Launchkey, isDawPort } from './launchkey.mjs';
 import { Picker } from './picker.mjs';
+import * as F from './favourites.mjs';
 import { ArpPanel } from './arp-panel.mjs';
 import { SoundView } from './sound-view.mjs';
 import { menuBar } from './menu.mjs';
@@ -169,6 +170,16 @@ const app = {
     setStatus(r.instrumentTaken ? 'Sound pasted.' : lane >= 0 ? "Sound settings pasted. A lane plays its track's instrument."
       : 'Settings pasted, but Novation Play can only run on one track.');
   },
+  // ---- favourite sounds (favourites.mjs): a track's, under a name asked for
+  saveFavourite(t, x, y) {
+    const tr = history.current.tracks[t];
+    if (rec || !tr) return;
+    const suggested = tr.instrument === M.INSTRUMENT_VST ? tr.vstName : tr.name;
+    popupText(x, y, 'Save as favourite: name of the sound', suggested.slice(0, F.NAME_MAX), (name) => {
+      const r = F.addFavourite(F.loadFavourites(), history.current, t, name);
+      if (r && storeFavourites(r.list)) setStatus(r.name + (r.replaced ? ' updated in the favourites.' : ' saved to the favourites.'));
+    }, F.NAME_MAX);
+  },
   // ---- effects and lane / clip sound
   openSound(at) { if (rec) return; arpPanel.close(); envPanel.close(); soundView.dismiss(); soundPanel.open(at); },
   // the "Sound" button of a track header and Track > Sound...
@@ -228,11 +239,49 @@ const app = {
     picker.open(history.current.tracks[t].instrument, y, { ...instrumentHooks(t), pin: () => setTimeout(() => setDock(true)) });
   },
 };
-const instrumentHooks = (t) => ({
-  preview: (i) => sync(M.setTrackInstrument(history.current, t, i)?.song ?? history.current),
-  cancel: () => sync(),
-  choose: (i) => { const r = M.setTrackInstrument(history.current, t, i); if (rec) return sync(); r ? app.commit(r.song, 'Instrument', true) : sync(); },
-});
+// The instrument list of track t, with the favourites as they are when it opens.
+const instrumentHooks = (t) => {
+  const favourites = F.loadFavourites();
+  return {
+    first: F.favouriteItems(favourites),
+    preview: (i) => sync(M.setTrackInstrument(history.current, t, i)?.song ?? history.current),
+    cancel: () => sync(),
+    choose: (i) => {
+      if (i >= F.FIRST_ID) return applyFavourite(t, favourites[i - F.FIRST_ID]);
+      const r = M.setTrackInstrument(history.current, t, i); if (rec) return sync(); r ? app.commit(r.song, 'Instrument', true) : sync();
+    },
+    menu: (i, x, y) => i >= F.FIRST_ID && favouriteMenu(x, y, { k: i - F.FIRST_ID, name: favourites[i - F.FIRST_ID].name }),
+  };
+};
+function applyFavourite(t, favourite) {
+  const r = !rec && F.applyFavourite(history.current, favourite, t);
+  if (!r) return sync();
+  dockShown = '';   // (the docked list marks the track's instrument again, not the favourite)
+  app.commit(r.song, 'Favourite sound', true);
+  setStatus(r.instrumentTaken ? favourite.name + ' applied.' : 'Settings pasted, but Novation Play can only run on one track.');
+}
+// false (and a message): the browser would not keep them.
+function storeFavourites(list) {
+  const stored = F.saveFavourites(list);
+  if (!stored) setStatus('Could not store the favourites (the browser storage is full or blocked).', true);
+  favouritesChanged();
+  return stored;
+}
+function favouritesChanged() { ++favouritesRevision; refreshDock(); }
+window.addEventListener('storage', (e) => { if (e.key === 'loopcake.favourites') favouritesChanged(); });   // another window
+// Right click (or long press) on a favourite in the instrument list. `at`: { k, name }.
+function favouriteMenu(x, y, at) {
+  const change = (fn) => { picker.cancel(); const list = fn(F.loadFavourites()); if (list) storeFavourites(list); };
+  popupMenu(x, y, [at.name,
+    ['Rename...', () => { picker.cancel(); popupText(x, y, 'Rename favourite', at.name, (name) => change((l) => {
+      if (F.nameTaken(l, at, name)) setStatus('There is already a favourite called ' + name + '.', true);
+      return F.renameFavourite(l, at, name);
+    }), F.NAME_MAX); }],
+    ["Overwrite with this track's sound", () => change((l) => F.overwriteFavourite(l, at, history.current, app.armed)), { enabled: !!history.current.tracks[app.armed] }],
+    ['Delete', () => change((l) => F.removeFavourite(l, at))],
+  ]);
+  return true;
+}
 var timeline = new Timeline($('tl'), app);   // (var: saveNow may look before it exists)
 const roll = new Roll($('roll'), app);
 const steps = new Steps({ wrap: $('stepwrap'), canvas: $('steps'), title: $('steptitle'), hint: $('stephint'), grid: $('sgrid'),
@@ -344,7 +393,7 @@ const soundView = new SoundView($('soundview'), app, {
 });
 // ---- the instrument list stuck to the right side ("Pin right"); not on a phone
 const docked = () => settings.instrumentDock && !document.body.classList.contains('phone');
-let dockShown = '';
+let dockShown = '', favouritesRevision = 0;
 function setDock(on) {
   set('instrumentDock', on); picker.cancel(); dockShown = '';
   refreshDock();
@@ -355,7 +404,7 @@ function refreshDock() {
   document.body.classList.toggle('docked', on);
   if (!on) { if (dock.hooks) dock.close(); dockShown = ''; return; }
   placeDock();
-  const now = JSON.stringify([projects.active, app.armed, tr?.instrument]);
+  const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision]);
   if (!tr || (now === dockShown && dock.hooks)) return;
   dockShown = now;
   dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), pin: () => setTimeout(() => setDock(false)), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });

@@ -293,7 +293,7 @@ void MainComponent::refreshInstrumentDock()
         return;
     const auto& tr = song.tracks[(size_t) armedTrack];
     const auto now = juce::String(activeProject) + "/" + juce::String(armedTrack) + "/" + juce::String((int) tr.instrument) + "/" + juce::String(tr.vstId)
-                     + "/" + juce::String((int) pluginHost.isScanning()) + "/" + juce::String((int) tr.env.custom) + "/" + juce::String(Palette::currentTheme);
+                     + "/" + juce::String((int) pluginHost.isScanning()) + "/" + juce::String((int) tr.env.custom) + "/" + juce::String(Palette::currentTheme) + "/" + juce::String(favouritesRevision);
     if (now == dockShown && dock.isVisible())
         return;
     dockShown = now;
@@ -375,6 +375,20 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
     for (size_t k = 0; k < vsts.size(); ++k)
         items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",
                           vsts[k].name + " " + vsts[k].manufacturerName + " " + vsts[k].category + " vst plugin", 100 + (int) k, "VST3 plugins" });
+    Favourites::load(favourites);   // another window of the program may have changed the file
+    {
+        std::vector<InstrumentPicker::Item> mine;   // listed first
+        for (size_t k = 0; k < favourites.size(); ++k)
+            mine.push_back({ favourites[k].name, {}, favourites[k].name + " favourite favorite", favouriteId + (int) k, "Favourites" });
+        items.insert(items.begin(), mine.begin(), mine.end());
+    }
+    list.onRightClick = [this, shown = favourites](int id)
+    {
+        if (id < favouriteId || id - favouriteId >= (int) shown.size())
+            return false;
+        showFavouriteMenu(shown[(size_t) (id - favouriteId)].name);
+        return true;
+    };
     {
         // No subtitles in the overview; an "ENV" chip marks instruments for which this track has a custom envelope.
         const auto& tr = song.tracks[(size_t) t];
@@ -403,9 +417,20 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
             if (PluginHost::identifierOf(vsts[k]).toStdString() == song.tracks[(size_t) t].vstId)
                 current = 100 + (int) k;
     list.open(std::move(items), current,
-                [this, t, vsts](int id)
+                [this, t, vsts, mine = favourites](int id)
                 {
-                    if (id >= 100 && id - 100 < (int) vsts.size())
+                    if (id >= favouriteId)
+                    {
+                        if (id - favouriteId < (int) mine.size())
+                        {
+                            const auto& favourite = mine[(size_t) (id - favouriteId)];
+                            SongEdit::SoundCopy sound;
+                            sound.track = favourite.sound;
+                            applySound(sound, t, -1, true, favourite.name + " applied.");
+                            dockShown = {};   // (the docked list marks the track's instrument again, not the favourite)
+                        }
+                    }
+                    else if (id >= 100 && id - 100 < (int) vsts.size())
                         setTrackVst(t, vsts[(size_t) (id - 100)]);
                     else
                         setTrackInstrument(t, (Instrument) id);
@@ -424,11 +449,24 @@ void MainComponent::copySoundOf(int t, int lane)
 
 void MainComponent::pasteSoundTo(int t, int lane)
 {
-    if (tracksLocked() || !soundClip || !SongEdit::validTrack(song, t))
+    if (soundClip)
+        applySound(*soundClip, t, lane, false, "Sound pasted.");
+}
+
+// keepMix: the track keeps its own volume and balance (a favourite is a sound, not a place in the mix).
+void MainComponent::applySound(const SongEdit::SoundCopy& sound, int t, int lane, bool keepMix, const juce::String& done)
+{
+    if (tracksLocked() || !SongEdit::validTrack(song, t))
         return;
     captureVstStates();
     committed = song;   // undoing the paste brings back the presets as they are now
-    const bool all = SongEdit::pasteSound(song, *soundClip, t, lane);
+    const float volume = song.tracks[(size_t) t].volume, pan = song.tracks[(size_t) t].pan;
+    const bool all = SongEdit::pasteSound(song, sound, t, lane);
+    if (keepMix && lane < 0)
+    {
+        song.tracks[(size_t) t].volume = volume;
+        song.tracks[(size_t) t].pan = pan;
+    }
     if (lane < 0)
     {
         // The pasted plugin effects are new instances (assigned here, so that the undo history knows them).
@@ -443,9 +481,118 @@ void MainComponent::pasteSoundTo(int t, int lane)
     syncEngines();
     fxPanel.repaint();
     timeline.repaint();
-    sayStatus(all ? juce::String("Sound pasted.")
+    sayStatus(all ? done
                   : lane >= 0 ? juce::String("Sound settings pasted. A lane plays its track's instrument.")
                               : juce::String("Settings pasted, but Novation Play can only run on one track."));
+}
+
+void MainComponent::saveAsFavourite(int t)
+{
+    if (tracksLocked() || !SongEdit::validTrack(song, t))
+        return;
+    const auto& tr = song.tracks[(size_t) t];
+    const juce::String suggested = tr.instrument == Instrument::vst ? juce::String(tr.vstName) : juce::String(tr.name);
+    auto* w = new juce::AlertWindow("Save as favourite", "Name of the sound:", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor("name", suggested);
+    w->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), w, t](int r)
+    {
+        const auto name = w->getTextEditorContents("name").trim().substring(0, 24);
+        if (r != 1 || safe == nullptr || name.isEmpty() || !SongEdit::validTrack(safe->song, t))
+            return;
+        safe->captureVstStates();
+        const auto sound = SongEdit::copySound(safe->song, t, -1).track;
+        bool replaced = false;
+        const bool stored = safe->changeFavourites([&](std::vector<Favourite>& list)
+        {
+            for (auto& f : list)
+                if (f.name.equalsIgnoreCase(name))   // the same name again: that one is replaced
+                {
+                    f = { name, sound };
+                    replaced = true;
+                    return;
+                }
+            list.push_back({ name, sound });
+        });
+        if (stored)
+            safe->sayStatus(name + (replaced ? " updated in the favourites." : " saved to the favourites."));
+    }), true);
+}
+
+// The file is read again before every change: another window of the program may have written it meanwhile.
+bool MainComponent::changeFavourites(const std::function<void(std::vector<Favourite>&)>& change)
+{
+    std::vector<Favourite> list;
+    bool stored = Favourites::load(list);
+    if (stored)
+    {
+        change(list);
+        stored = Favourites::save(list);
+    }
+    if (stored)
+        favourites = std::move(list);
+    else
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Favourites",
+                                               "Could not write the favourites file:\n" + Favourites::file().getFullPathName());
+    ++favouritesRevision;
+    refreshInstrumentDock();
+    return stored;
+}
+
+// Right-click on a favourite in the instrument list. Found by name: the list may change while the menu is open.
+void MainComponent::showFavouriteMenu(const juce::String& name)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader(name);
+    menu.addItem(1, "Rename...");
+    menu.addItem(2, "Overwrite with this track's sound");
+    menu.addItem(3, "Delete");
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<MainComponent>(this), name](int choice)
+    {
+        if (choice == 0 || safe == nullptr)
+            return;
+        safe->picker.close();
+        auto named = [name](const Favourite& f) { return f.name == name; };
+        if (choice == 1)
+        {
+            auto* w = new juce::AlertWindow("Rename favourite", "Name of the sound:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor("name", name);
+            w->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            w->enterModalState(true, juce::ModalCallbackFunction::create([safe, w, name, named](int r)
+            {
+                const auto renamed = w->getTextEditorContents("name").trim().substring(0, 24);
+                if (r != 1 || safe == nullptr || renamed.isEmpty())
+                    return;
+                bool taken = false;
+                safe->changeFavourites([&](std::vector<Favourite>& list)
+                {
+                    for (const auto& f : list)
+                        taken = taken || (f.name != name && f.name.equalsIgnoreCase(renamed));
+                    if (auto it = std::find_if(list.begin(), list.end(), named); it != list.end() && ! taken)
+                        it->name = renamed;
+                });
+                if (taken)
+                    safe->sayStatus("There is already a favourite called " + renamed + ".");
+            }), true);
+            return;
+        }
+        if (choice == 2)
+        {
+            if (! SongEdit::validTrack(safe->song, safe->armedTrack))
+                return;
+            safe->captureVstStates();
+            const auto sound = SongEdit::copySound(safe->song, safe->armedTrack, -1).track;
+            safe->changeFavourites([&](std::vector<Favourite>& list)
+            {
+                if (auto it = std::find_if(list.begin(), list.end(), named); it != list.end())
+                    it->sound = sound;
+            });
+        }
+        else if (choice == 3)
+            safe->changeFavourites([&](std::vector<Favourite>& list) { std::erase_if(list, named); });
+    });
 }
 
 // Lets go of the plugins of a track, so that the next sync loads them again with the settings in the song

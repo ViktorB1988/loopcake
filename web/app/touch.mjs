@@ -4,7 +4,8 @@ import * as M from '../model.mjs';
 import { RULER_H } from './timeline-geometry.mjs';
 import { RULER_H as ROLL_RULER, KEY_W, VEL_H, SB } from './roll-geometry.mjs';
 
-const HOLD_MS = 450, SLOP = 8, DOUBLE_MS = 350;
+export const HOLD_MS = 450;
+const SLOP = 8, DOUBLE_MS = 350;
 const fake = (e, more) => ({ pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, button: 0, shiftKey: false, altKey: false, ...more });
 
 // Fingers on a canvas: one finger is handed to start/drag/end, a second one turns the gesture into a pinch.

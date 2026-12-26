@@ -88,6 +88,7 @@ target_sources(CustomDAW PRIVATE
     Source/LoadingSpinner.cpp
     Source/LoadingSpinner.h
     Source/SoundPanel.h
+    Source/Favourites.h
     Source/PluginHost.cpp
     Source/PluginSafety.cpp
     Source/PluginHost.h

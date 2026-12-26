@@ -436,6 +436,7 @@ MainComponent::MainComponent()
     };
     timeline.onCopySound = [this](int t, int lane) { copySoundOf(t, lane); };
     timeline.onPasteSound = [this](int t, int lane) { pasteSoundTo(t, lane); };
+    timeline.onSaveFavourite = [this](int t) { saveAsFavourite(t); };
     timeline.onRenameTrack = [this](int t, const juce::String& name)
     {
         if (t >= 0 && t < (int) song.tracks.size())

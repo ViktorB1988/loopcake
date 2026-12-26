@@ -17,6 +17,7 @@
 #include "MixerPanel.h"
 #include "EffectInfo.h"
 #include "SoundPanel.h"
+#include "Favourites.h"
 #include "CakeDial.h"
 #include "PluginHost.h"
 #include "LoadingSpinner.h"
@@ -292,6 +293,13 @@ private:
     std::optional<SongEdit::SoundCopy> soundClip;
     int lastPasteSerial = 0;
     void releaseTrackPlugins(int track);
+    void applySound(const SongEdit::SoundCopy& sound, int track, int lane, bool keepMix, const juce::String& done);
+    static constexpr int favouriteId = 10000;          // ids of the favourites in the instrument list
+    std::vector<Favourite> favourites;                 // as last read from the file (when the list is shown)
+    int favouritesRevision = 0;                        // counts changes, so that the docked list follows
+    void saveAsFavourite(int track);                   // the track's sound, under a name asked for
+    bool changeFavourites(const std::function<void(std::vector<Favourite>&)>& change);   // false: not stored
+    void showFavouriteMenu(const juce::String& name);
     // Auto-save of projects that are stored in the cloud: does what Ctrl+S does, in the background.
     void autoSaveToCloud();
     void afterAutoSave(std::function<void()> then);   // runs `then` now, or once the running auto-save is done

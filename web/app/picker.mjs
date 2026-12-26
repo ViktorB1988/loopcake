@@ -4,6 +4,7 @@
 // Docked (`docked`), the same list stays open at the right side of the window and follows the highlighted track.
 import { local, viewHeight } from './scale.mjs';
 import { ITEMS, search } from './instruments.mjs';
+import { HOLD_MS } from './touch.mjs';
 
 const categories = (items) => [...new Set(items.map((it) => it.category))];
 const button = (className, textContent) => Object.assign(document.createElement('button'), { type: 'button', className, textContent });
@@ -12,15 +13,17 @@ export class Picker {
   constructor(el, docked = false) {
     this.el = el; this.hooks = null; this.docked = docked;
     // capture phase: seen before the timeline's own handler, so the press that opens the picker does not close it again
-    if (!docked) window.addEventListener('pointerdown', (e) => { if (this.hooks && !el.contains(e.target) && !e.target.closest('#kbwrap')) this.cancel(); }, true);
+    if (!docked) window.addEventListener('pointerdown', (e) => { if (this.hooks && !el.contains(e.target) && !e.target.closest('#kbwrap, .popup')) this.cancel(); }, true);
     else el.addEventListener('pointerleave', () => this.restore());   // nobody is browsing: no instrument is tried out
     el.addEventListener('keydown', (e) => this.key(e));
   }
-  // hooks: { preview(i), cancel(), choose(i), pin?() (a button that sticks the list to the right, or lets it go again), leave?() }
+  // hooks: { preview(i), cancel(), choose(i), pin?() (a button that sticks the list to the right, or lets it go again), leave?(),
+  //   first? (entries listed before the instruments: the favourites), menu?(i, x, y) (right click or long press; true: it has one) }
   open(current, y, hooks) {
     // the docked list shows another track or choice: keep the search and the place
     const update = this.docked && this.hooks, search = update ? this.input.value : '', scrolled = update ? this.list.scrollTop : 0;
     this.hooks = hooks; this.current = current; this.previewed = current;
+    this.items = [...(hooks.first ?? []), ...ITEMS];
     this.el.innerHTML = '<div class="top"><input type="search" placeholder="Type to search instruments..." aria-label="Search instruments">'
       + (hooks.pin ? `<button type="button" class="pin" title="${this.docked ? 'Close the list on the right' : 'Keep this list open on the right side of the window'}">${this.docked ? 'Unpin' : 'Pin right'}</button>` : '')
       + '</div><div class="cols"><div class="types"></div><div class="list"></div></div>'
@@ -31,8 +34,8 @@ export class Picker {
     const pin = this.el.querySelector('.pin');
     if (pin) pin.onclick = () => hooks.pin();
     // room for the longest type, so the panel keeps its size while the types are browsed
-    const all = categories(ITEMS);
-    this.el.style.setProperty('--rows', Math.max(all.length, ...all.map((c) => ITEMS.filter((it) => it.category === c).length)));
+    const all = categories(this.items);
+    this.el.style.setProperty('--rows', Math.max(all.length, ...all.map((c) => this.items.filter((it) => it.category === c).length)));
     this.el.style.display = 'flex';
     if (this.docked) {   // (the window decides where it is and how high)
       this.fill();
@@ -49,11 +52,11 @@ export class Picker {
   }
   fill() {
     const searching = !!this.input.value;
-    this.shown = searching ? search(this.input.value) : ITEMS;
+    this.shown = searching ? search(this.input.value, this.items) : this.items;
     this.lit = searching ? 0 : Math.max(0, this.shown.findIndex((it) => it.index === this.current));
     this.types.textContent = '';
     for (const category of categories(this.shown)) {
-      const b = button('type' + (ITEMS.some((it) => it.category === category && it.index === this.current) ? ' active' : ''), category);
+      const b = button('type' + (this.items.some((it) => it.category === category && it.index === this.current) ? ' active' : ''), category);
       b.onclick = b.onfocus = () => { if (this.shown[this.lit].category !== category) this.showType(category); };
       this.types.append(b);
     }
@@ -71,13 +74,29 @@ export class Picker {
         b.title = it.detail; b.dataset.index = it.index; b.dataset.at = k;
         b.onpointermove = () => { if (this.lit !== k || this.previewed !== it.index) { this.lit = k; this.render(); this.preview(); } };
         b.onfocus = () => { this.lit = k; this.render(); this.preview(); };
-        b.onclick = () => this.pick(it.index);
+        b.onclick = () => { if (!this.held) this.pick(it.index); };
+        this.menuOn(b, it.index);
         this.list.append(b);
       });
       if (!this.list.firstChild) this.list.textContent = 'Nothing found';
     }
     for (const b of this.list.children) b.classList.toggle('lit', +b.dataset.at === this.lit);
     for (const b of this.types.children) b.classList.toggle('on', b.textContent === at?.category);
+  }
+  // A row's own menu: right click, or a finger resting on it (not every browser turns that into a right click).
+  menuOn(b, index) {
+    const open = (x, y) => this.hooks?.menu?.(index, x, y);
+    let timer = 0, from = null;
+    const stop = () => { clearTimeout(timer); from = null; };
+    b.oncontextmenu = (e) => { e.preventDefault(); stop(); open(e.clientX, e.clientY); };
+    b.onpointerdown = (e) => {
+      stop(); this.held = false;
+      if (e.pointerType !== 'touch') return;
+      from = { x: e.clientX, y: e.clientY };
+      timer = setTimeout(() => { if (open(from.x, from.y)) { this.held = true; navigator.vibrate?.(15); } }, HOLD_MS);
+    };
+    b.addEventListener('pointermove', (e) => { if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8) stop(); });
+    b.onpointerup = b.onpointercancel = stop;
   }
   row() { return this.list.querySelector(`.item[data-at="${this.lit}"]`); }
   pick(index) {
@@ -111,6 +130,7 @@ export class Picker {
     this.preview();
   }
   key(e) {
+    this.held = false;
     if (e.key === 'Escape') { e.stopPropagation(); if (!this.docked) return this.cancel(); this.restore(); return this.hooks?.leave?.(); }
     const n = this.shown.length, on = document.activeElement;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

@@ -312,7 +312,12 @@ void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
     if (const int g = groupAt(e.x, e.y); g >= 0)
         highlightGroup(groups()[(size_t) g]);
     else if (e.y >= headerH)
-        choose(rowAt(e.x, e.y));
+    {
+        const int row = rowAt(e.x, e.y);
+        if (e.mods.isPopupMenu() && row >= 0 && row < (int) shown.size() && onRightClick && onRightClick(items[(size_t) shown[(size_t) row]].id))
+            return;
+        choose(row);
+    }
 }
 
 void InstrumentPicker::paint(juce::Graphics& g)

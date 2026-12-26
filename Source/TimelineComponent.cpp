@@ -1815,6 +1815,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             menu.addItem(2, "Change instrument...");
             menu.addItem(10, "Copy sound (instrument and settings)");
             menu.addItem(11, "Paste sound", canPasteSound);
+            menu.addItem(12, "Save as favourite...");
             menu.addItem(3, "Rename");
             {
                 juce::PopupMenu colours;
@@ -1942,6 +1943,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 else if (result == 3)                     beginRename(t);
                 else if (result == 10)                    { if (onCopySound) onCopySound(t, -1); }
                 else if (result == 11)                    { if (onPasteSound) onPasteSound(t, -1); }
+                else if (result == 12)                    { if (onSaveFavourite) onSaveFavourite(t); }
                 else if (result == 4 && onAddLane)        onAddLane(t);
             });
             return;
