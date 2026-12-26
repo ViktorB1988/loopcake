@@ -144,13 +144,14 @@ void MainComponent::cloudRequest(const juce::String& server, const juce::String&
 void MainComponent::cloudSignIn(const juce::String& server, std::function<void()> then, const juce::String& error)
 {
     const auto s = Cloud::load(cloudFile(), server);
-    auto* w = new juce::AlertWindow("Sign in to the cloud (" + Cloud::serverName(s.server) + ")",
-                                    error.isNotEmpty() ? error : juce::String("Accounts are by invitation: set your password with the invitation link first.\n" + s.server),
+    const auto text = error.isNotEmpty() ? error : juce::String("Accounts are by invitation: set your password with the invitation link first.\n" + s.server);
+    auto* w = new juce::AlertWindow("Sign in to the cloud (" + Cloud::serverName(s.server) + ")", text,
                                     juce::MessageBoxIconType::NoIcon);
     w->addTextEditor("name", s.user, "Name");
     w->addTextEditor("password", {}, "Password", true);
     w->addButton("Sign in", 1, juce::KeyPress(juce::KeyPress::returnKey));
     w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    FlatLook::compactAlert(*w, text, true);
     juce::Component::SafePointer<MainComponent> safe(this);
     w->enterModalState(true, juce::ModalCallbackFunction::create([safe, w, then, server = s.server](int result)
     {

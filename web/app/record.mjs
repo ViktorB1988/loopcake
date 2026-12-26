@@ -29,6 +29,26 @@ export function notesFromEvents(events, { bpm, sampleRate, offsetSeconds = 0, st
   return notes.filter((n) => Number.isFinite(n.start) && Number.isFinite(n.length)).sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 
+// The take as it is being played, for the timeline (TimelineComponent's "take being recorded"): one block per take, its notes
+// in absolute beats, held ones growing up to `beat`. Over a loop the finished passes stand on the lanes above the running one.
+// `rec`: { events, bpm, startBeat, loop }; `passes`: loop wraps so far. Returns [{ lane, from, to, notes }] ([] during the count-in).
+export function liveTakes(rec, track, { beat, passes = 0, sampleRate, offsetSeconds = 0 }) {
+  if (!track) return [];
+  const [lo, hi] = rec.loop ?? [0, 0], length = hi - lo, done = rec.loop ? passes : 0;
+  if (!done && beat < rec.startBeat) return [];
+  const notes = notesFromEvents(rec.events, { bpm: rec.bpm, sampleRate, offsetSeconds, startBeat: rec.startBeat, endBeat: beat + done * length });
+  const split = rec.loop ? splitIntoPasses(notes, lo, length, done) : [notes];
+  const clips = [...track.clips], takes = [];
+  split.forEach((pass, k) => {
+    const running = k === done, from = k ? lo : rec.startBeat, to = running ? beat : hi;
+    if (running ? to < from : !pass.length) return;
+    const lane = clips.length ? M.newTakeLane({ ...track, clips }) : 0;
+    clips.push({ lane });
+    takes.push({ lane, from, to, notes: pass });
+  });
+  return takes;
+}
+
 // Puts the notes into a new clip on `track`: it starts at the take's start (or at the first note when a clip already covers that spot),
 // covers everything played, and goes to a new take lane when the track already has clips. Returns { song, track, clip } or null.
 export function addRecordedClip(song, track, notes, { startBeat, endBeat, quantize = 0 }) {

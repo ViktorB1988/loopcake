@@ -1,6 +1,7 @@
 #include "InstrumentPicker.h"
 #include "Palette.h"
 #include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -30,8 +31,8 @@ InstrumentPicker::InstrumentPicker()
     {
         if (k == juce::KeyPress::escapeKey)  { if (! docked) close(); else if (onClosed) onClosed(); return true; }
         if (k == juce::KeyPress::returnKey)  { choose(highlight); return true; }
-        if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
-        if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); ensureHighlightVisible(); repaint(); return true; }
+        if (k == juce::KeyPress::downKey)    { if (!shown.empty()) highlight = (highlight + 1) % (int) shown.size(); ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
+        if (k == juce::KeyPress::upKey)      { if (!shown.empty()) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
         if (columns && editor.isEmpty() && !shown.empty() && (k == juce::KeyPress::leftKey || k == juce::KeyPress::rightKey))
         {
             const auto all = groups();
@@ -64,8 +65,13 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
     currentChoice = currentId;
     items = std::move(newItems);
     chooseCallback = std::move(onChoose);
+    if (! update)
+        cancelAudition();
+    lastNotified = -2;
     editor.setTextToShowWhenEmpty(placeholder, dim);
     editor.setText(search, false);
+    headerH = searchable ? 54 : 8;
+    editor.setReadOnly(! searchable);   // (without a search field it stays, out of sight, to take the keys)
     pinButton.setVisible(onPin != nullptr);
     pinButton.setButtonText(docked ? "Undock" : "Dock right");
     pinButton.setTooltip(docked ? "Show the list under the track header again" : "Show this list at the right side of the window");
@@ -82,6 +88,10 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
         ensureHighlightVisible();
     }
     setVisible(true);
+    if (auditions)
+        startTimerHz(30);
+    else
+        stopTimer();
     if (! docked)
     {
         toFront(false);
@@ -93,10 +103,15 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
 void InstrumentPicker::notifyHighlight(bool closing)
 {
     int id = -1;
-    if (docked && ! isMouseOver(true) && ! editor.hasKeyboardFocus(true))
-        closing = true;   // nobody is browsing: no instrument is tried out
-    if (!closing && highlight >= 0 && highlight < (int) shown.size())
-        id = items[(size_t) shown[(size_t) highlight]].id;
+    if (auditions)
+        id = closing ? -1 : auditionId;   // the clicked one, wherever the mouse is
+    else
+    {
+        if (docked && ! isMouseOver(true) && ! editor.hasKeyboardFocus(true))
+            closing = true;   // nobody is browsing: nothing is tried out
+        if (!closing && highlight >= 0 && highlight < (int) shown.size())
+            id = items[(size_t) shown[(size_t) highlight]].id;
+    }
     if (id == lastNotified)
         return;
     lastNotified = id;
@@ -109,11 +124,46 @@ void InstrumentPicker::close()
     if (!isVisible())
         return;
     notifyHighlight(true);
+    auditionId = -1;
+    stopTimer();
     lastNotified = -2;
     hoverGroup = -1;
     setVisible(false);
     if (onClosed)
         onClosed();
+}
+
+void InstrumentPicker::audition(int row)
+{
+    if (row < 0 || row >= (int) shown.size())
+        return;
+    highlight = row;
+    const int id = items[(size_t) shown[(size_t) row]].id;
+    auditionId = id < 100 ? id : -1;
+    notifyHighlight();
+    repaint();
+}
+
+void InstrumentPicker::cancelAudition()
+{
+    if (auditionId < 0)
+        return;
+    auditionId = -1;
+    notifyHighlight();
+    repaint();
+}
+
+void InstrumentPicker::paintBars(juce::Graphics& g, juce::Rectangle<int> r) const
+{
+    const float loud = juce::jlimit(0.0f, 1.0f, std::sqrt(level ? level() : 0.0f) * 1.5f);
+    const double time = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    g.setColour(Palette::accent);
+    for (int b = 0; b < 4; ++b)
+    {
+        const float wave = 0.55f + 0.45f * (float) std::sin(time * (9.0 + 2.3 * b) + b * 1.9);
+        const float h = 3.0f + ((float) r.getHeight() - 7.0f) * loud * wave;
+        g.fillRect((float) r.getRight() - 36.0f + (float) b * 5.0f, (float) r.getBottom() - 3.0f - h, 3.0f, h);
+    }
 }
 
 void InstrumentPicker::refilter()
@@ -274,6 +324,7 @@ void InstrumentPicker::choose(int row)
         return;
     const int id = items[(size_t) shown[(size_t) row]].id;
     auto callback = chooseCallback;
+    cancelAudition();
     if (docked)
     {
         currentChoice = id;
@@ -289,7 +340,7 @@ void InstrumentPicker::choose(int row)
 void InstrumentPicker::resized()
 {
     const int closeW = onCloseButton != nullptr ? 36 : 0, pinW = onPin != nullptr ? 82 : 0;
-    editor.setBounds(12, 12, getWidth() - 24 - pinW - closeW, 30);
+    editor.setBounds(12, searchable ? 12 : -40, getWidth() - 24 - pinW - closeW, 30);
     pinButton.setBounds(getWidth() - 12 - closeW - 76, 12, 76, 30);
     closeButton.setBounds(getWidth() - 12 - 30, 12, 30, 30);
     if (docked)
@@ -338,8 +389,21 @@ void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
         const int row = rowAt(e.x, e.y);
         if (e.mods.isPopupMenu() && row >= 0 && row < (int) shown.size() && onRightClick && onRightClick(items[(size_t) shown[(size_t) row]].id))
             return;
-        choose(row);
+        if (! auditions)
+            choose(row);
+        else if (row >= 0)
+        {
+            audition(row);
+            if (onClosed)
+                onClosed();   // the keyboard goes back to the window, so that its keys play
+        }
     }
+}
+
+void InstrumentPicker::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (auditions && ! onResizeEdge(e.x) && e.y >= headerH && groupAt(e.x, e.y) < 0 && ! e.mods.isPopupMenu())
+        choose(rowAt(e.x, e.y));
 }
 
 void InstrumentPicker::paint(juce::Graphics& g)
@@ -367,10 +431,14 @@ void InstrumentPicker::paint(juce::Graphics& g)
         const auto all = groups();
         const auto current = highlight >= 0 && highlight < (int) shown.size() ? groupOf(highlight) : juce::String();
         g.setFont(Palette::fs(12.5f));
-        juce::String activeGroup;
+        juce::String activeGroup, playingGroup;
         for (const auto& it : items)
+        {
             if (it.id == currentChoice)
                 activeGroup = it.group;
+            if (auditions && sounding() && it.id == (auditionId >= 0 ? auditionId : currentChoice) && it.group != "Favourites")
+                playingGroup = it.group;   // the type of what is heard now
+        }
         for (int i = 0; i < (int) all.size(); ++i)
         {
             const juce::Rectangle<int> r(6, headerH + i * slimH, leftW - 10, slimH - 1);
@@ -382,7 +450,9 @@ void InstrumentPicker::paint(juce::Graphics& g)
             }
             g.setColour(on ? text : Palette::accent);
             g.drawText(all[(size_t) i], r.reduced(8, 0), juce::Justification::centredLeft);
-            if (all[(size_t) i] == activeGroup)   // the type of the instrument in use
+            if (all[(size_t) i] == playingGroup)
+                paintBars(g, r.withTrimmedRight(-14));
+            else if (all[(size_t) i] == activeGroup)   // the type of the instrument in use
             {
                 g.setColour(Palette::accent);
                 g.fillEllipse((float) r.getRight() - 9.0f, (float) r.getCentreY() - 2.5f, 5.0f, 5.0f);
@@ -408,8 +478,14 @@ void InstrumentPicker::paint(juce::Graphics& g)
         const juce::Rectangle<int> r(listLeft() + 6, y, getWidth() - listLeft() - 12, l.h - (columns ? 1 : 2));
         if (l.item == highlight)
         {
+            g.setColour(auditions ? hilite.withAlpha(0.45f) : hilite);   // (where a click tries out, the full colour is the clicked one's)
+            g.fillRoundedRectangle(r.toFloat(), 5.0f);
+        }
+        if (auditionId >= 0 && item.id == auditionId)   // tried out: bars that move while it sounds
+        {
             g.setColour(hilite);
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
+            paintBars(g, r);
         }
         if (item.id == currentChoice)   // the instrument in use stays marked, wherever the mouse is
         {

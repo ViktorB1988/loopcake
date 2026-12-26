@@ -1090,8 +1090,7 @@ int main()
                 CHECK(play(k, specs[k].standard) == plain);
                 const float other = specs[k].standard < 0.5f ? 1.0f : 0.0f;
                 auto changed = play(k, other);
-                // (the noise "Freq" only says where "Focus" works, so it is tried together with it)
-                if (std::string(specs[k].name) == "Smooth" || (k == 0 && (std::string(specs[0].name) == "Freq" || (Instrument) id == Instrument::steam)))   // (Steam: "Speed" is that of "Pulse"; "Smooth" needs "Random")
+                if (std::string(specs[k].name) == "Smooth" || (k == 0 && (Instrument) id == Instrument::steam))   // (Steam: "Speed" is that of "Pulse"; "Smooth" needs "Random")
                     continue;
                 if (changed == plain) std::printf("no effect: %s %s\n", instrumentLabel((Instrument) id), specs[k].name);
                 CHECK(changed != plain);

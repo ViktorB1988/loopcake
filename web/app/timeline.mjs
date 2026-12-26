@@ -78,13 +78,15 @@ export class Timeline {
   // ---- drawing --------------------------------------------------------------------------------------------------
   draw() {
     const v = this.view, ctx = this.canvas.getContext('2d'), song = this.song;
+    const live = this.app.liveTake?.() ?? null;
+    v.live = live && { t: live.t, lanes: Math.max(0, ...live.takes.map((k) => k.lane + 1)) };
     v.song = song; v.clampScroll();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, v.width, v.height);
     ctx.font = '12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
     // tracks (clipped below the ruler)
     ctx.save(); ctx.beginPath(); ctx.rect(0, RULER_H, v.width, v.height - RULER_H); ctx.clip();
-    song.tracks.forEach((tr, t) => this.drawTrack(ctx, t, tr));
+    song.tracks.forEach((tr, t) => this.drawTrack(ctx, t, tr, live?.t === t ? live.takes : null));
     this.drawHint(ctx);
     this.drawSections(ctx);
     drawLines(ctx, v, song, this.autoModes);
@@ -117,7 +119,7 @@ export class Timeline {
     ctx.restore();
   }
 
-  drawTrack(ctx, t, tr) {
+  drawTrack(ctx, t, tr, takes) {
     const v = this.view, top = v.trackTop(t), h = v.blockH(t), lh = v.laneH(t);
     if (top > v.height || top + h < RULER_H) return;
     const col = trackColour(tr), coll = v.isCollapsed(t), lanes = v.laneCount(t), armed = this.app.armed === t, rail = v.rail;
@@ -129,6 +131,7 @@ export class Timeline {
     }
     this.drawGrid(ctx, top, h);
     tr.clips.forEach((c, i) => { if (!v.inCollapsedSection(t, c)) this.drawClip(ctx, t, i, c, col); });
+    if (takes) this.drawTakes(ctx, t, takes);
     if (tr.mute) { ctx.fillStyle = alpha(C.muteWash, 0.6); ctx.fillRect(v.headerW, top, v.width - v.headerW, h - 1); }   // dims clips and empty space alike
     // header
     ctx.fillStyle = armed ? C.headerArmed : C.bg; ctx.fillRect(0, top, v.headerW, h - 1);
@@ -271,6 +274,30 @@ export class Timeline {
       ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || (v.laneCount(t) > 1 ? 'Take ' + (c.lane + 1) : 'Clip ' + (i + 1))), Math.max(r.x + 5, v.headerW + 5), r.y + 7);
       ctx.font = '12px system-ui, sans-serif'; ctx.restore();
     }
+  }
+
+  // The take being recorded: grows with the playhead, the notes appear as they are played.
+  drawTakes(ctx, t, takes) {
+    const v = this.view, coll = v.isCollapsed(t);
+    // (whole octaves, at least three: a note higher or lower than the others does not make them jump)
+    const pitches = takes.flatMap((k) => k.notes.map((n) => n.pitch));
+    let lo = Math.floor((pitches.length ? Math.min(...pitches) : 60) / 12) * 12, hi = Math.floor((pitches.length ? Math.max(...pitches) : 71) / 12) * 12 + 11;
+    for (let down = true; hi - lo + 1 < 36; down = !down) if (down) lo -= 12; else hi += 12;
+    ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height); ctx.clip();
+    for (const take of takes) {
+      const x = v.beatToX(take.from), y = v.clipTop(t, take.lane), w = Math.max(0, v.beatToX(take.to) - x), h = v.laneH(t) - 3;
+      ROUND(ctx, x, y, w, h, 4); ctx.fillStyle = alpha(C.recording, 0.12); ctx.fill();
+      ctx.strokeStyle = alpha(C.recording, 0.7); ctx.lineWidth = 1; ctx.stroke();
+      const bar = !coll && take.lane > 0;
+      if (bar) {
+        ctx.fillStyle = alpha(C.recording, 0.7); ctx.fillRect(x, y, w, 13);
+        if (w > 45) { ctx.fillStyle = C.text; ctx.font = '10.5px system-ui, sans-serif'; ctx.fillText('Take ' + (take.lane + 1), Math.max(x + 5, v.headerW + 5), y + 7); }
+      }
+      const top = y + (coll ? 4 : 15), room = h - (coll ? 8 : 20);
+      ctx.fillStyle = C.recording;
+      for (const n of take.notes) ctx.fillRect(v.beatToX(n.start), top + (hi - n.pitch) * (room / (hi - lo)), Math.max(2, n.length * v.ppb), 3);
+    }
+    ctx.font = '12px system-ui, sans-serif'; ctx.restore();
   }
 
   drawSections(ctx) {

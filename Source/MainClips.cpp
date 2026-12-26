@@ -56,6 +56,7 @@ void MainComponent::renameSection(int index)
     w->addTextEditor("name", song.sections[(size_t) index].name);
     w->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
     w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    FlatLook::compactAlert(*w, "Name of the section:");
     w->enterModalState(true, juce::ModalCallbackFunction::create([this, w, index](int r)
     {
         const auto name = w->getTextEditorContents("name").trim().substring(0, 12);

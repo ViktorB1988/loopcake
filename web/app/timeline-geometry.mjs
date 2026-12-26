@@ -69,7 +69,8 @@ export class View {
   // ---- rows
   isCollapsed(t) { return !!this.song.tracks[t]?.collapsed; }
   laneH(t) { return this.isCollapsed(t) ? COLL_H : this.trackH; }
-  laneCount(t) { return this.isCollapsed(t) ? 1 : laneCountOf(this.song.tracks[t]); }
+  // (`live` = { t, lanes }: the take being recorded needs a row that no clip has yet)
+  laneCount(t) { return this.isCollapsed(t) ? 1 : Math.max(laneCountOf(this.song.tracks[t]), this.live?.t === t ? this.live.lanes : 0); }
   blockH(t) { return this.laneH(t) * this.laneCount(t); }
   // From this lane height on the header rows are spread out; lower lanes keep them close together.
   roomy(t) { return !this.rail && !this.isCollapsed(t) && this.laneH(t) >= 76; }

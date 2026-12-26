@@ -59,3 +59,23 @@ console.log('ALL RECORD CHECKS PASSED');
   check(loopRange(s, [[0, 1], [0, 0]]).join() === '8,16' && loopRange(s, [[0, 0]]).join() === '8,10', 'section loop range');
   console.log('section loop ok');
 }
+
+// the take while it is being played (drawn by the timeline)
+{
+  const { liveTakes } = await import('./app/record.mjs');
+  const M = await import('./model.mjs');
+  const { View } = await import('./app/timeline-geometry.mjs');
+  const tr = M.newSong().tracks[0], rec = { events: flat(ev(1, 0x90, 60, 127)), bpm, startBeat: 0, loop: null };
+  const at = (beat, more) => liveTakes(more?.rec ?? rec, more?.tr ?? tr, { beat, sampleRate: SR, ...more });
+  assert.deepEqual(at(2)[0].notes.map((x) => [x.start, x.length]), [[1, 1]]);   // held: it grows
+  assert.deepEqual(at(3).map((k) => [k.lane, k.from, k.to, k.notes[0].length]), [[0, 0, 3, 2]]);
+  assert.deepEqual(at(-2), []);                                                  // count-in
+  assert.equal(at(2, { tr: { ...tr, clips: [M.newClip(0, 4)] } })[0].lane, 1);    // goes to a new take lane
+  // over a loop: the finished pass stays above the running one
+  const loop = { events: flat(ev(1, 0x90, 60, 127), ev(2, 0x80, 60, 0), ev(5, 0x90, 62, 127)), bpm, startBeat: 0, loop: [0, 4] };
+  assert.deepEqual(at(2, { rec: loop, passes: 1 }).map((k) => [k.lane, k.from, k.to, k.notes.map((x) => [x.pitch, x.start, x.length])]),
+    [[0, 0, 4, [[60, 1, 1]]], [1, 0, 2, [[62, 1, 1]]]]);
+  const v = new View(); v.song = M.newSong(); v.live = { t: 0, lanes: 2 };
+  assert.equal(v.laneCount(0), 2);                                               // a row for the new lane
+  console.log('live take ok');
+}

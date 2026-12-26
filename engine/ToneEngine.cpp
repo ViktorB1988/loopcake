@@ -803,9 +803,11 @@ float ToneVoice::shaped(float s)
     }
     if (noise)
     {
+        // "Freq" says where the noise sits, "Focus" how narrow: from a wide, gentle lift to only that band.
         const float focus = extra(1);
-        if (focus > 0.0f)
-            s += focus * (2.5f * band.processSample(s) - s);
+        // (a low band holds less of the noise: made up for, so that it does not vanish)
+        const float gain = 2.5f * jlimit(0.6f, 4.0f, std::sqrt(1000.0f / extras::noiseHz(extra(0))));
+        s += (0.65f + 0.35f * focus) * (gain * band.processSample(s) - s);
     }
     if (random > 0.0f)   // the volume wanders from one random level to the next; "Smooth" says how it gets there
     {
@@ -968,7 +970,7 @@ void ToneVoice::renderNextBlock(AudioView& out, int start, int num)
     if (kind == Instrument::whiteNoise || kind == Instrument::pinkNoise || kind == Instrument::brownNoise)
     {
         band.setCutoffFrequency(jlimit(40.0f, 18000.0f, extras::noiseHz(extra(0))));
-        band.setResonance(0.7f + 5.0f * extra(1));
+        band.setResonance(0.6f + 5.0f * extra(1));
     }
 
     for (int i = 0; i < num; ++i)

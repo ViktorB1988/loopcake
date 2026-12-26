@@ -263,10 +263,12 @@ void MainComponent::pinSound(bool pin)
     resized();
 }
 
-void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel, int lane)
+void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel, int lane, bool pluginsOnly)
 {
     if (t < 0 || t >= (int) song.tracks.size() || (int) fxList(t, lane).size() >= maxEffects)
         return;
+    if (picker.auditions)
+        picker.close();   // the instrument list is reused: what was being tried out ends first
 
     std::vector<InstrumentPicker::Item> items;
     for (auto type : { EffectType::delay, EffectType::reverb, EffectType::chorus, EffectType::distortion, EffectType::compressor })
@@ -274,6 +276,8 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
         const auto& info = effectInfo(type);
         items.push_back({ info.name, {}, info.keywords, (int) type });
     }
+    if (pluginsOnly)   // (the card has its own buttons for the built-in ones)
+        items.clear();
     const auto vsts = lane >= 0 ? decltype(pluginHost.effects())() : pluginHost.effects();   // (a lane has built-in effects only)
     for (size_t k = 0; k < vsts.size(); ++k)
         items.push_back({ vsts[k].name, {},
@@ -297,6 +301,8 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.getBottom() + 8));
     }
     picker.onHighlight = nullptr;
+    picker.auditions = false;
+    picker.searchable = pluginsOnly;   // (there may be many plugins)
     picker.onPin = nullptr;
     picker.open(std::move(items), -1, [this, t, vsts, thenShowPanel, lane](int id)
                 {

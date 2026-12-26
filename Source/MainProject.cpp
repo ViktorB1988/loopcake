@@ -27,6 +27,7 @@ void MainComponent::applyProject(Song s)
     sequencer.setPlaying(false);
     sequencer.setRecording(false);
     finalizePending = false;
+    endInstrumentTrial();
     recBuffer.clear();
     closePluginWindows();
     reusePlugins(s);

@@ -585,7 +585,14 @@ MainComponent::MainComponent()
     for (auto* panel : { &fxPanel, &soundChain })
     {
         auto& chain = *panel;
-        chain.onAdd = [this, &chain](int t) { openEffectPicker(t, false, false, chain.lane); };
+        chain.onAdd = [this, &chain](int t, EffectType type)
+        {
+            fxJustOpened = true;   // the popup grows: this click must not count as one beside it
+            juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->fxJustOpened = false; });
+            addEffect(t, type, chain.lane);
+        };
+        chain.onAddPlugin = [this, &chain](int t) { openEffectPicker(t, false, false, chain.lane, true); };
+        chain.hasPlugins = [this] { return ! pluginHost.effects().empty(); };
         chain.onRemove = [this, &chain](int t, int slot)
         {
             auto& fx = fxList(t, chain.lane);
@@ -870,7 +877,8 @@ void MainComponent::mouseDown(const juce::MouseEvent& e)
     {
         if (pickerJustOpened)
             return;   // the same click opened it
-        if (!picker.getBounds().contains(e.getEventRelativeTo(this).getPosition()))
+        if (!picker.getBounds().contains(e.getEventRelativeTo(this).getPosition())
+            && e.eventComponent != &vkBar && ! vkBar.isParentOf(e.eventComponent))   // (the on-screen piano plays what is tried out)
             picker.close();
         return;
     }
@@ -993,6 +1001,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
             stepSeq.zoomY(0.0);
         return true;
     }
+    if (k == juce::KeyPress::escapeKey && ((picker.isVisible() && picker.auditions) || dock.auditioning())) { endInstrumentTrial(); return true; }
     if (k == juce::KeyPress::escapeKey && (pianoRollOpen || stepsOpen || mixerOpen || (soundOpen && ! soundPinned) || fxOpen)) { if (fxOpen) closeEffectsPopup(); else if (soundOpen && ! soundPinned) toggleSound(); else if (pianoRollOpen) closePianoRoll(); else if (stepsOpen) closeSteps(); else toggleMixer(); }
     else if (k == juce::KeyPress::escapeKey && trackActive && ! tracksLocked() && timeline.onToggleTrack)
     {

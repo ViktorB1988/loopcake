@@ -21,7 +21,7 @@ import { initMobile, PHONE } from './mobile.mjs';
 import { SoundPanel } from './sound-panel.mjs';
 import { copyClips, copyTracks, pasteCopied, pasteForeign, pasteAtHeld, pastedText, otherTakes } from './clipboard.mjs';
 import { popupMenu, popupText, closePopup, popupOpen } from './popup.mjs';
-import { notesFromEvents, addRecordedClip, addLoopTakes } from './record.mjs';
+import { notesFromEvents, addRecordedClip, addLoopTakes, liveTakes } from './record.mjs';
 import { noMarks, markLoop, marksSet, clearLooped, noteRange, onlyLooped, chosenRange, playingClip } from './loop-follow.mjs';
 import { Mixer } from './mixer.mjs';
 import { EnvPanel } from './env-panel.mjs';
@@ -72,6 +72,13 @@ const app = {
   // The position as heard: playhead and lit notes wait for the sound to reach the speakers.
   heard() { return playing ? heardBeat(this.position(), engine.outputLatency, history.current.bpm) : this.position(); },
   arpLevel: (t, pitch) => engine?.arpLevel?.(t, pitch) ?? 0,
+  // The take(s) being recorded, drawn by the timeline: { t, takes } or null. (Until the clip is made after a stop, too.)
+  liveTake() {
+    if (!rec || !engine) return null;
+    const takes = liveTakes(rec, history.current.tracks[rec.track], { beat: playing ? this.heard() : rec.loopEnd ?? rec.startBeat,
+      passes: engine.livePasses, sampleRate: ctx.sampleRate, offsetSeconds: recordingOffset() });
+    return { t: rec.track, takes };
+  },
   sounds(t, i, song = history.current) { return clipSounds(song, t, i, this.solo, this.soloLanes); },
   notice(text) { setStatus(text, true); },
   commit(song, label, keepRoll = false) { history.commit(song); if (!keepRoll) roll.close(); soundPanel.close(); envPanel.close(); afterEdit(); },
@@ -135,7 +142,7 @@ const app = {
     engine?.midi(0x90, pitch, 90); setTimeout(() => engine?.midi(0x80, pitch, 0), 170);
   },
   addTrack() { if (rec) return; const r = M.addTrack(history.current, this.armed); if (r) this.commit(r.song, 'Add track'); },
-  toggleArm(t) { this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); mixer.refresh(); soundView.refresh(); refreshDock(); },
+  toggleArm(t) { picker.cancel(); dock.restore(); this.armed = this.armed === t ? -1 : t; engine?.setArmed(this.armed); timeline.redraw(); steps.follow(); mixer.refresh(); soundView.refresh(); refreshDock(); },
   selectionChanged() { followRoll(); steps.follow(true); },
   // Before an edit that renumbers tracks, lanes or clips: what points at them by number is dropped.
   renumbering() { this.solo = -1; engine?.setSoloTrack(-1); this.soloLanes.clear(); timeline.sel = []; },
@@ -264,7 +271,7 @@ const instrumentHooks = (t) => {
   const favourites = F.loadFavourites();
   return {
     first: F.favouriteItems(favourites),
-    preview: (i) => sync(M.setTrackInstrument(history.current, t, i)?.song ?? history.current),
+    preview: (i) => { if (t === app.armed) sync(M.setTrackInstrument(history.current, t, i)?.song ?? { ...history.current }); },   // (a copy: not the song itself)
     cancel: () => sync(),
     choose: (i) => {
       if (i >= F.FIRST_ID) return applyFavourite(t, favourites[i - F.FIRST_ID]);
@@ -430,7 +437,7 @@ function setDock(on) {
 function refreshDock() {
   const on = dockShowing(), tr = history.current.tracks[app.armed];
   document.body.classList.toggle('docked', on);
-  if (!on) { if (dock.hooks) dock.close(); dockShown = ''; return; }
+  if (!on) { dock.restore(); if (dock.hooks) dock.close(); dockShown = ''; return; }
   placeDock();
   const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision]);
   if (!tr || (now === dockShown && dock.hooks)) return;
@@ -503,6 +510,7 @@ async function sync(song = history.current) {      // hand the song to the engin
   // (a new engine knows no position yet; the playhead may move while it loads, and a seek made meanwhile counts)
   else if (playing === false) engine.setPosition(seeks === seekCount ? at ?? lastBeats : lastBeats);
   applyLaneSolo();
+  if (song === history.current) { picker.reapply(); dock.reapply(); }   // an edit must not end the trying out of an instrument
 }
 // The Loop button repeats the highlighted clips (a section's clips: the section from its start to its end), else the whole song. A running loop keeps its clips when the highlight changes.
 let loopOn = false, loopSel = [], loopSent = '';
@@ -585,7 +593,7 @@ function showTab(label) {
 // Every change of tab goes through here: the view of the tab being left is kept and recording blocks the change.
 function switchTab(change, label) {
   if (rec) return setStatus('Stop the recording first.', true);
-  stopTransport(); saveNow();
+  stopTransport(); saveNow(); picker.cancel(); dock.restore();
   if (change() !== false) showTab(label);
 }
 // `from`: where the song comes from ({ cloud } or { fileId } or { fileName }), so that it is shown as it was left.
@@ -643,6 +651,7 @@ async function boot() {
     if (app.followsLine()) { timeline.centre(app.heard()); roll.followHead(); }
     else if (playing && !settings.followLine) timeline.follow(engine.beats);
     timeline.redraw(); roll.redraw(); steps.tick(); showPos(); mixer.meters(m.peaks); timeline.meters(m.peaks);
+    for (const list of [picker, dock]) list.sounding(m.peaks?.[app.armed] > 0.01);
   };
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   engine.setMetronome($('metro').classList.contains('on'));
@@ -689,14 +698,18 @@ function startRecording() {
   playing = true; $('play').textContent = '\u25a0'; $('play').classList.add('on'); $('rec').classList.add('on');
   setStatus('Recording on track ' + (rec.track + 1) + (loop ? ' over the loop: every pass becomes its own take.' : (countIn ? ' after a 3-beat count-in.' : '.') + ' Stop to keep the take.'));
 }
+// How much later than the key press the engine stamps a recorded event, in seconds.
+function recordingOffset() {
+  const latency = Number.isFinite(engine.outputLatency) ? engine.outputLatency : (ctx.outputLatency > 0 ? ctx.outputLatency : ctx.baseLatency || 0);   // (a stale cached engine-client has no outputLatency)
+  return latency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
+}
 function finishRecording() {
   const r = rec, endBeat = r.loop ? engine.beats : Math.max(r.startBeat, engine.beats);
   r.loopEnd = endBeat;
   setTimeout(() => {            // the engine hands over the last block's events a moment after stopping
     if (rec === r) rec = null;
     soundView.refresh();
-    const latency = Number.isFinite(engine.outputLatency) ? engine.outputLatency : (ctx.outputLatency > 0 ? ctx.outputLatency : ctx.baseLatency || 0);   // (a stale cached engine-client has no outputLatency)
-    const offset = latency + QUEUE_LATENCY + (+$('roff').value || 0) / 1000;
+    const offset = recordingOffset();
     // With a loop the events count on over all passes, so does the end.
     const length = r.loop ? r.loop[1] - r.loop[0] : 0, passes = r.loop ? engine.loopPasses : 0, end = endBeat + passes * length;
     const notes = notesFromEvents(r.events, { bpm: r.bpm, sampleRate: ctx.sampleRate, offsetSeconds: offset, startBeat: r.startBeat, endBeat: end });
@@ -739,6 +752,7 @@ const keptSelection = () => (steps.isOpen || document.body.classList.contains('p
 // Over undo / redo the sound panel stays only while its number still means the same track (a clip's number may not).
 function travel(step) {
   arpPanel.close();
+  picker.cancel(); dock.restore();   // (the track may be another one afterwards)
   const before = history.current, target = stepRec.on && steps.ref ? { ...steps.ref } : null;
   if (!history[step]()) return;
   // Volume-line modes go by track number: dropped when the numbers no longer mean the same tracks.

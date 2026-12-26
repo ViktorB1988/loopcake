@@ -139,7 +139,75 @@ public:
         }
     }
 
-    // ---- Dialogs (AlertWindow): same dark purple as the app, small icon badge, rounded buttons.
+    // ---- Dialogs (AlertWindow): same dark purple as the app, rounded buttons, and no bigger than their content.
+    static constexpr int alertPad = 16, alertTop = 14, alertButtonH = 30;
+
+    static juce::Font alertTitleFont()   { return juce::Font(juce::FontOptions(Palette::fs(16.0f), juce::Font::bold)); }
+    static juce::Font alertMessageFont() { return juce::Font(juce::FontOptions(Palette::fs(14.0f))); }
+
+    static juce::TextLayout alertText(const juce::String& title, const juce::String& message, int width)
+    {
+        juce::AttributedString text;
+        text.append(title, alertTitleFont(), Palette::text);
+        if (message.isNotEmpty())
+        {
+            text.append("\n \n", alertMessageFont().withHeight(6.0f), Palette::text);
+            text.append(message, alertMessageFont(), Palette::text);
+        }
+        juce::TextLayout layout;
+        layout.createLayout(text, (float) width);
+        return layout;
+    }
+
+    // Shrinks a dialog to what it holds. Call it when its fields and buttons are in (`labelled`: the fields have captions).
+    static void compactAlert(juce::AlertWindow& a, const juce::String& message, bool labelled = false)
+    {
+        std::vector<juce::TextEditor*> fields;
+        std::vector<juce::TextButton*> buttons;
+        for (auto* c : a.getChildren())
+        {
+            if (auto* field = dynamic_cast<juce::TextEditor*>(c)) fields.push_back(field);
+            if (auto* button = dynamic_cast<juce::TextButton*>(c)) buttons.push_back(button);
+        }
+        a.getProperties().set("message", message);
+
+        float textW = juce::GlyphArrangement::getStringWidth(alertTitleFont(), a.getName());
+        for (const auto& line : juce::StringArray::fromLines(message))
+            textW = juce::jmax(textW, juce::GlyphArrangement::getStringWidth(alertMessageFont(), line));
+        int buttonsW = -8;
+        for (auto* button : buttons)
+            buttonsW += juce::jmax(80, button->getWidth()) + 8;
+        const int least = juce::jmax(buttonsW + 2 * alertPad, fields.empty() ? 220 : 300);
+        const int w = juce::jlimit(least, juce::jmax(440, least), (int) std::ceil(textW) + 2 * alertPad + 4);
+        const int textH = (int) std::ceil(alertText(a.getName(), message, w - 2 * alertPad).getHeight());
+        const int fieldH = labelled ? 48 : 34;
+        const int h = alertTop + textH + (int) fields.size() * fieldH + 14 + alertButtonH + alertTop;
+        a.setBounds(a.getBounds().withSizeKeepingCentre(w, h));
+
+        int y = alertTop + textH + 8;
+        for (auto* field : fields)
+        {
+            field->setBounds(alertPad, y + fieldH - 28, w - 2 * alertPad, 24);
+            y += fieldH;
+        }
+        int x = w - alertPad - buttonsW;
+        for (auto* button : buttons)
+        {
+            const int bw = juce::jmax(80, button->getWidth());
+            button->setBounds(x, h - alertTop - alertButtonH, bw, alertButtonH);
+            x += bw + 8;
+        }
+    }
+
+    juce::AlertWindow* createAlertWindow(const juce::String& title, const juce::String& message, const juce::String& button1,
+                                         const juce::String& button2, const juce::String& button3, juce::MessageBoxIconType icon,
+                                         int numButtons, juce::Component* associated) override
+    {
+        auto* window = juce::LookAndFeel_V4::createAlertWindow(title, message, button1, button2, button3, icon, numButtons, associated);
+        compactAlert(*window, message);
+        return window;
+    }
+
     void drawAlertBox(juce::Graphics& g, juce::AlertWindow& a, const juce::Rectangle<int>& textArea, juce::TextLayout& layout) override
     {
         const auto bounds = a.getLocalBounds().toFloat();
@@ -148,20 +216,12 @@ public:
         g.setColour(Palette::control);
         g.drawRect(bounds, 1.0f);
 
-        const auto type = a.getAlertType();
-        if (type != juce::MessageBoxIconType::NoIcon)
-        {
-            const juce::String glyph = type == juce::MessageBoxIconType::WarningIcon ? "!" : type == juce::MessageBoxIconType::InfoIcon ? "i" : "?";
-            const auto badge = juce::Rectangle<float>(32.0f, 32.0f).withPosition((float) textArea.getX() - 52.0f, (float) textArea.getY() + 2.0f);
-            g.setColour(Palette::accent.withAlpha(0.18f));
-            g.fillEllipse(badge);
-            g.setColour(Palette::accent);
-            g.setFont(juce::Font(juce::FontOptions(Palette::fs(19.0f), juce::Font::bold)));
-            g.drawText(glyph, badge.toNearestInt(), juce::Justification::centred);
-        }
-
         g.setColour(Palette::text);
-        layout.draw(g, textArea.toFloat());
+        if (a.getProperties().contains("message"))
+            alertText(a.getName(), a.getProperties()["message"].toString(), a.getWidth() - 2 * alertPad)
+                .draw(g, bounds.withTrimmedTop((float) alertTop).reduced((float) alertPad, 0.0f));
+        else
+            layout.draw(g, textArea.toFloat());
     }
 
     juce::Font getAlertWindowTitleFont() override   { return juce::Font(juce::FontOptions(Palette::fs(16.0f), juce::Font::bold)); }

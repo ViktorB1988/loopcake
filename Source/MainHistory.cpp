@@ -103,6 +103,7 @@ void MainComponent::resetHistory()
 // Loaded plugins stay as they are, except on the track of a "Paste sound" that is being undone or redone.
 void MainComponent::restoreSnapshot(Song s)
 {
+    endInstrumentTrial();   // (undo / redo: the track may be another one afterwards)
     if (s.pasteSerial != song.pasteSerial)
         releaseTrackPlugins(s.pasteSerial > song.pasteSerial ? s.pasteTrack : song.pasteTrack);
 

@@ -149,6 +149,8 @@ void MainComponent::syncEngines()
 {
     refreshAutoColours();
     sequencer.applyTrackSettings(song);
+    picker.reapplyAudition();   // an edit must not end the trying out of an instrument
+    dock.reapplyAudition();
 
     if (armedTrack >= (int) song.tracks.size())
         armedTrack = (int) song.tracks.size() - 1;
@@ -163,10 +165,20 @@ void MainComponent::syncEngines()
     syncEffects();
 }
 
+// An instrument being tried out belongs to the track it was clicked for: before the highlighted track, the track numbers or the
+// song change, it ends. The list under the track header goes with it (it would pick for the old track).
+void MainComponent::endInstrumentTrial()
+{
+    dock.cancelAudition();
+    if (picker.isVisible() && picker.auditions)
+        picker.close();
+}
+
 void MainComponent::setArmedTrack(int t)
 {
     if (tracksLocked() || t < 0 || t >= (int) song.tracks.size() || t == armedTrack)
         return;
+    endInstrumentTrial();
     armedTrack = t;
     trackActive = true;   // choosing another track highlights it
     syncEngines();
@@ -453,8 +465,11 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
         // Playing a key while hovering an instrument sounds that instrument (audio only; the song is unchanged).
         if (t >= (int) song.tracks.size())
             return;
-        sequencer.setInstrument(t, id >= 0 && id < 100 ? (Instrument) id : song.tracks[(size_t) t].instrument);
+        sequencer.setInstrument(t, id >= 0 && id < 100 && t == armedTrack ? (Instrument) id : song.tracks[(size_t) t].instrument);
     };
+    list.auditions = true;
+    list.searchable = true;
+    list.level = [this] { return armedTrack >= 0 && armedTrack < maxTracks ? meterLevels[armedTrack] : 0.0f; };
     int current = (int) song.tracks[(size_t) t].instrument;
     if (song.tracks[(size_t) t].instrument == Instrument::vst)   // a plugin track starts on its plugin
         for (size_t k = 0; k < vsts.size(); ++k)
@@ -540,6 +555,7 @@ void MainComponent::saveAsFavourite(int t)
     w->addTextEditor("name", suggested);
     w->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    FlatLook::compactAlert(*w, "Name of the sound:");
     w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), w, t](int r)
     {
         const auto name = w->getTextEditorContents("name").trim().substring(0, 24);
@@ -604,6 +620,7 @@ void MainComponent::showFavouriteMenu(const juce::String& name)
             w->addTextEditor("name", name);
             w->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
             w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            FlatLook::compactAlert(*w, "Name of the sound:");
             w->enterModalState(true, juce::ModalCallbackFunction::create([safe, w, name, named](int r)
             {
                 const auto renamed = w->getTextEditorContents("name").trim().substring(0, 24);
@@ -666,6 +683,7 @@ void MainComponent::addTrack()
 {
     if (tracksLocked())
         return;
+    endInstrumentTrial();
     const int from = armedTrack;
     const int t = SongEdit::addTrack(song);
     if (t < 0)
@@ -711,6 +729,7 @@ void MainComponent::moveTrack(int from, int to)
     if (stepsOpen)
         closeSteps();
 
+    endInstrumentTrial();
     captureVstStates();
     closePluginWindows();
     SongEdit::moveTrack(song, from, to);
@@ -747,6 +766,7 @@ void MainComponent::deleteTrack(int t)
     if (pianoRollOpen)
         closePianoRoll();
 
+    endInstrumentTrial();
     captureVstStates();
     closePluginWindows();
     SongEdit::removeTrack(song, t);

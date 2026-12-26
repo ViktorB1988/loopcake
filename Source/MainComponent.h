@@ -197,7 +197,8 @@ private:
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
     void showNotesForTrack(int track);
-    void openEffectPicker(int t, bool belowHeader = false, bool thenShowPanel = false, int lane = -1);
+    void endInstrumentTrial();
+    void openEffectPicker(int t, bool belowHeader = false, bool thenShowPanel = false, int lane = -1, bool pluginsOnly = false);
     void addEffect(int t, EffectType type, int lane = -1);
     void syncEffects();   // push every track's effect chain to the audio engine
 

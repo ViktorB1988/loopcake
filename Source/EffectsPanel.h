@@ -28,7 +28,9 @@ public:
     int lane = -1;   // >= 0: the own effects of that take lane of the track
     bool framed = true;   // false: inside another view, without a background of its own
 
-    std::function<void(int track)> onAdd;
+    std::function<void(int track, EffectType type)> onAdd;   // a button of the "Add effect" card
+    std::function<void(int track)> onAddPlugin;              // its "Plugin..." button
+    std::function<bool()> hasPlugins;                        // are there effect plugins to offer?
     std::function<void(int track, int slot)> onRemove;
     std::function<void(int track, int slot)> onToggleBypass;
     std::function<void(int track, int slot)> onOpenPlugin;   // show a VST3 effect's own window
@@ -54,6 +56,18 @@ private:
 
     enum class Part { none, bypass, remove, param, add, open, card };
     struct Hit { Part part = Part::none; int slot = -1, param = -1; };
+
+    // The buttons of the "Add effect" card: the built-in effects, and one for the plugins (a lane has built-in ones only).
+    static constexpr int builtIns = 5;
+    int addButtons() const { return builtIns + (lane < 0 && hasPlugins && hasPlugins() ? 1 : 0); }
+    juce::Rectangle<int> addButtonRect(int i) const   // three in the first row, two in the second, the plugins below
+    {
+        const auto c = cardRect(effectCount()).reduced(6, 0);
+        const int row = i < 3 ? 0 : i < builtIns ? 1 : 2, inRow = row == 0 ? 3 : row == 1 ? 2 : 1;
+        const int col = i < 3 ? i : i < builtIns ? i - 3 : 0, gap = 4;
+        const int w = (c.getWidth() - (inRow - 1) * gap) / inRow;
+        return { c.getX() + col * (w + gap), c.getY() + 22 + row * 21, w, 18 };
+    }
 
     // As many cards side by side as fit, the rest in further rows.
     juce::Rectangle<int> cardRect(int slot) const

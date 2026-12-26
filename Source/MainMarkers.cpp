@@ -12,6 +12,7 @@ namespace
         w->addTextEditor("name", initial);
         w->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
         w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        FlatLook::compactAlert(*w, "Name of the section:");
         w->enterModalState(true, juce::ModalCallbackFunction::create([w, done = std::move(done)](int r)
         {
             if (r == 1)

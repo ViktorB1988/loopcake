@@ -34,6 +34,7 @@ export class EngineClient {
   onStatus = null; onRecorded = null; onError = null; onLoad = null;
   beats = 0;
   loopPasses = 0;                                             // of the recording that was stopped last
+  livePasses = 0; #recording = false;                         // of the running one (kept after its stop)
   #arp = new Map(); #arpDelay = 0;
 
   constructor(ctx, node) {
@@ -43,6 +44,7 @@ export class EngineClient {
       if (m.type === 'ready') this.#onReady?.();
       else if (m.type === 'status') {
         this.beats = m.beats; this.#arp = new Map(m.arp);
+        if (this.#recording) this.livePasses = m.passes ?? 0;
         const delay = Math.min(0.3, Math.max(0, this.outputLatency || 0));
         if (delay !== this.#arpDelay) this.#send({ type: 'set', arpDelay: (this.#arpDelay = delay) });
         this.onStatus?.(m);
@@ -78,11 +80,12 @@ export class EngineClient {
 
   // Recording with a count-in: `countIn` clicks, then the take starts at `startBeat`.
   startRecording(startBeat = 0, countIn = 3) {
+    this.#recording = true; this.livePasses = 0;
     this.#send({ type: 'set', recording: true, playing: false });
     this.#send({ type: 'position', beats: startBeat - countIn });
     this.#send({ type: 'set', countInEnd: countIn > 0 ? startBeat : -1e9, playing: true });
   }
-  stop() { this.#send({ type: 'set', playing: false, recording: false }); }
+  stop() { this.#recording = false; this.#send({ type: 'set', playing: false, recording: false }); }
 
   // What the player hears lags what the worklet renders by this much (seconds). Chrome reports it; elsewhere the base latency is the best guess.
   get outputLatency() { return this.ctx.outputLatency > 0 ? this.ctx.outputLatency : (this.ctx.baseLatency || 0); }

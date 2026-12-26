@@ -580,9 +580,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             for (int i = 0; i < (int) clips.size(); ++i)
             {
                 const auto& clip = clips[(size_t) i];
-                const int lane = isCollapsed(t) ? 0 : clip.lane;
-                if (isCollapsed(t) && clip.lane > 0)
-                    continue;   // a folded track shows only its main lane
+                const int lane = isCollapsed(t) ? 0 : clip.lane;   // a folded track: the clips of all lanes in its one row, as a sign of what is there
                 if (inCollapsedSection(t, clip))
                     continue;   // a collapsed section shows one block instead (drawn below)
                 const float x0 = beatToX(clip.start), x1 = beatToX(clip.start + clip.length);
@@ -682,6 +680,14 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                     g.setColour(tc.brighter(0.2f).withAlpha(0.75f * style.decoration));
                     g.fillPath(icing);
                 }
+
+                if (isCollapsed(t))   // the notes as small marks: a folded clip with notes does not look empty
+                    forEachClipNote(clip, [&](double ns, double nlen, const Note& note)
+                    {
+                        const float y = r.getBottom() - 7.0f - (r.getHeight() - 12.0f) * juce::jlimit(0.0f, 1.0f, ((float) note.pitch - base) / span);
+                        g.setColour(Palette::pitchColour(note.pitch).withAlpha(style.notes));
+                        g.fillRoundedRectangle(beatToX(ns), y, juce::jmax(2.0f, wpx(ns, nlen)), 3.0f, 1.5f);
+                    });
 
                 // Does this clip actually sound? Highlighted clips play alone; otherwise a highlighted track does (except while recording).
                 const bool clipPlays = clipSounds(t, i);

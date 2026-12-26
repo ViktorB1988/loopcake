@@ -5,7 +5,8 @@
 
 // Searchable list used for instruments and effects: type to filter, Up/Down to move,
 // Enter to pick, Esc to cancel.
-class InstrumentPicker : public juce::Component
+class InstrumentPicker : public juce::Component,
+                         private juce::Timer
 {
 public:
     void applyColours();   // (re)sets the widget colours from the current Palette theme
@@ -31,6 +32,15 @@ public:
     void mouseUp(const juce::MouseEvent&) override { resizeFrom = 0; }
     void focusSearch() { editor.grabKeyboardFocus(); }
     std::function<void(int id)> onHighlight;   // the row under the mouse / cursor changed (-1: none or closed)
+
+    // Instrument lists: a click only tries an instrument out (what is played sounds it), a double click or Enter picks it.
+    bool searchable = true;   // false (a short list): no search field, the keys still move and pick
+    bool auditions = false;
+    std::function<float()> level;                 // how loud the track sounds now: moves the bars of the tried row
+    bool auditioning() const { return isVisible() && auditionId >= 0; }
+    void cancelAudition();
+    void reapplyAudition() { if (auditioning() && onHighlight) onHighlight(auditionId); }   // the engine was reset to the song
+    void mouseDoubleClick(const juce::MouseEvent&) override;
 
     // Shows the list; onChoose gets the picked item's id. The row with currentId starts highlighted.
     void open(std::vector<Item> newItems, int currentId, std::function<void(int id)> onChoose,
@@ -58,12 +68,27 @@ private:
         bool keyPressed(const juce::KeyPress& k) override { return (onKey && onKey(k)) || juce::TextEditor::keyPressed(k); }
     };
 
-    static constexpr int rowH = 38, compactH = 22, groupH = 24, headerH = 54, maxHeight = 560;
+    static constexpr int rowH = 38, compactH = 22, groupH = 24, maxHeight = 560;
+    int headerH = 54;   // (less without the search field)
 
     // One line of the list: a group heading (item < 0) or an entry (item = index into `shown`).
     struct Line { int item = -1; int y = 0, h = 0; juce::String title; };
 
     void notifyHighlight(bool closing = false);
+    // Instrument lists: repainted while the track sounds (and once when it stops), for the moving bars.
+    void timerCallback() override
+    {
+        const bool now = sounding();
+        if (now || wasSounding)
+            repaint();
+        wasSounding = now;
+    }
+    bool sounding() const { return level && level() > 0.01f; }
+    void paintBars(juce::Graphics&, juce::Rectangle<int> row) const;   // at the right end of a row
+    bool wasSounding = false;
+    // Starts trying out the entry of this row (only a built-in instrument can be tried: a plugin or favourite is not loaded for it).
+    void audition(int row);
+    int auditionId = -1;
     int lastNotified = -2;
     void refilter();
     void choose(int row);

@@ -131,7 +131,16 @@ void EffectsPanel::paint(juce::Graphics& g)
         g.drawRoundedRectangle(c.toFloat(), 6.0f, 1.0f);
         g.setColour(dim);
         g.setFont(Palette::fs(14.0f));
-        g.drawText("+ Add effect", c, juce::Justification::centred);
+        g.drawText("Add effect", c.getX(), c.getY() + 4, c.getWidth(), 16, juce::Justification::centred);
+        g.setFont(Palette::fs(12.0f));
+        for (int i = 0; i < addButtons(); ++i)
+        {
+            const auto b = addButtonRect(i);
+            g.setColour(trackCol);
+            g.fillRoundedRectangle(b.toFloat(), 4.0f);
+            g.setColour(text);
+            g.drawText(i < builtIns ? juce::String(effectInfo((EffectType) (i + 1)).name) : juce::String("Plugin..."), b, juce::Justification::centred);
+        }
         if (fading)
             g.endTransparencyLayer();
     }
@@ -170,10 +179,13 @@ EffectsPanel::Hit EffectsPanel::hitTest(juce::Point<int> p) const
     }
 
     if (count < maxEffects && addVisible() && cardRect(count).contains(p))
-    {
-        h.part = Part::add;
-        h.slot = count;
-    }
+        for (int i = 0; i < addButtons(); ++i)
+            if (addButtonRect(i).contains(p))
+            {
+                h.part = Part::add;
+                h.slot = count;
+                h.param = i;
+            }
     return h;
 }
 
@@ -191,7 +203,10 @@ void EffectsPanel::mouseDown(const juce::MouseEvent& e)
     {
         case Part::bypass: if (onToggleBypass) onToggleBypass(track, h.slot); break;
         case Part::remove: if (onRemove) onRemove(track, h.slot); break;
-        case Part::add:    if (onAdd) onAdd(track); break;
+        case Part::add:
+            if (h.param >= builtIns) { if (onAddPlugin) onAddPlugin(track); }
+            else if (onAdd) onAdd(track, (EffectType) (h.param + 1));
+            break;
         case Part::open:   if (onOpenPlugin) onOpenPlugin(track, h.slot); break;
         case Part::param:
             dragSlot = h.slot;

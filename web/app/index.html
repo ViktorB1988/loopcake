@@ -79,8 +79,15 @@
  .picker .types,.picker .list{overflow:auto;padding:0 4px 4px} .picker .types{flex:0 0 40%;border-right:1px solid var(--edge)} .picker .list{flex:1;min-width:0;color:var(--dim)}
  .picker .type,.picker .item{display:block;width:100%;height:var(--row);padding:0 8px;text-align:left;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none;border:0;border-radius:4px}
  .picker .type{color:var(--accent);font-size:12.5px} .picker .type.active::after{content:'';float:right;width:5px;height:5px;margin-top:5px;border-radius:50%;background:var(--accent)} .picker .type:hover:not(.on){background:color-mix(in srgb,var(--highlight) 18%,transparent)} .picker .type.on{color:var(--text);background:color-mix(in srgb,var(--highlight) 45%,transparent)}
- .picker .item.lit{background:var(--highlight)} .picker .item:focus{background:var(--highlight)} .picker .item.current{outline:1.5px solid var(--accent);outline-offset:-1.5px} .picker .item.current::after{content:'';float:right;width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--accent)}
- @media (pointer:coarse){ .picker{--row:44px} }
+ .picker .item.lit{background:color-mix(in srgb,var(--highlight) 45%,transparent)} .picker .item:focus{background:color-mix(in srgb,var(--highlight) 45%,transparent)} .picker .item.current{outline:1.5px solid var(--accent);outline-offset:-1.5px} .picker .item.current::after{content:'';float:right;width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--accent)}
+ .picker .item.trying{display:flex;align-items:center;gap:6px;background:var(--highlight)} .picker .item.trying::after{display:none}
+.picker .item .use{margin-left:auto;padding:0 8px;border-radius:4px;background:var(--accent);color:var(--deep);font-size:11.5px;line-height:16px}
+.picker .item .bars{display:flex;align-items:flex-end;gap:2px;height:12px} .picker .bars i{width:3px;height:3px;background:var(--accent)}
+.picker.sounding .bars i{animation:bars .45s ease-in-out infinite alternate} .picker.sounding .bars i:nth-child(2){animation-duration:.33s} .picker.sounding .bars i:nth-child(3){animation-duration:.55s} .picker.sounding .bars i:nth-child(4){animation-duration:.39s}
+@keyframes bars{to{height:12px}}
+.picker.sounding .type.playing::after{content:'';float:right;width:13px;height:11px;margin-top:3px;border-radius:0;background:repeating-linear-gradient(90deg,var(--accent) 0 3px,transparent 3px 5px);transform-origin:bottom;animation:level .4s ease-in-out infinite alternate}
+@keyframes level{from{transform:scaleY(.25)}}
+@media (pointer:coarse){ .picker{--row:44px} }
  .phone .picker{--row:40px} .phone .pin{display:none}
  #dock.sizing{cursor:ew-resize} #dock.sizing *{cursor:ew-resize}
  #dock{left:auto;right:0;width:var(--dockw,310px);border-radius:0;border-width:0 0 0 1px;box-shadow:none;z-index:9} #dock .cols{flex:1 1 0;height:auto} #dock .hint{margin-top:auto}
@@ -128,8 +135,8 @@
 #learn{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(620px,calc(100vw / var(--ui,1) - 16px));max-height:calc(100vh / var(--ui,1) - 16px);overflow:auto;box-sizing:border-box;flex-direction:column;gap:6px;padding:14px;background:var(--deep);border:1px solid var(--accent);border-radius:10px;z-index:25;box-shadow:0 8px 30px #0008}
 #learn .row{display:flex;gap:8px;align-items:center} #learn .row span{flex:1} #learn .row small{width:150px} #learn .row button{min-width:66px} #learn small{color:var(--dim)}
 .phone #env{left:0!important;right:0;top:auto!important;bottom:0;width:auto;z-index:30}
-#cloud{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,calc(100vw / var(--ui,1) - 16px));max-height:calc(100vh / var(--ui,1) - 16px);overflow:auto;box-sizing:border-box;flex-direction:column;gap:8px;padding:14px;background:var(--deep);border:1px solid var(--accent);border-radius:10px;z-index:26;box-shadow:0 8px 30px #0008;user-select:text}
-#cloud>*{flex:0 0 auto} #cloud .head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#cloud{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100vw / var(--ui,1) - 16px));max-height:calc(100vh / var(--ui,1) - 16px);overflow:auto;box-sizing:border-box;flex-direction:column;gap:8px;padding:14px;background:var(--deep);border:1px solid var(--accent);border-radius:10px;z-index:26;box-shadow:0 8px 30px #0008;user-select:text}
+#cloud:has(.row){width:min(520px,calc(100vw / var(--ui,1) - 16px))} #cloud>*{flex:0 0 auto} #cloud .head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #cloud form{display:flex;flex-direction:column;gap:8px} #cloud label span{width:80px} #cloud input{flex:1;min-width:0;font:inherit;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
 #cloud .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap} #cloud .row span{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cloud small{color:var(--dim)} #cloud .note:empty{display:none} #cloud .note.err{color:var(--alert)} #cloud p{margin:4px 0}
@@ -156,13 +163,14 @@
 .sv-knob input::-moz-range-track{height:8px;border-radius:3px;background:linear-gradient(90deg,var(--control) var(--from),var(--accent) var(--from),var(--accent) var(--to),var(--control) var(--to))}
 .sv-knob input::-moz-range-thumb{width:8px;height:8px;background:transparent;border:0}
 .sv-cards{display:flex;flex-wrap:wrap;gap:8px;align-content:flex-start}
-.sv-card,#soundview button.sv-add{flex:0 0 190px;min-height:92px;box-sizing:border-box;border-radius:8px}
+.sv-card,.sv-add{flex:0 0 190px;min-height:92px;box-sizing:border-box;border-radius:8px}
 .sv-card{display:flex;flex-direction:column;gap:2px;padding:4px 8px 6px;background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--edge);cursor:grab;touch-action:none}
 .sv-card.off{opacity:.55} .sv-card.drop{outline:2px solid var(--accent);outline-offset:-2px} .sv-card.new{animation:svnew 1s ease-out} @keyframes svnew{from{opacity:0;box-shadow:0 0 14px var(--accent)}}
 .sv-card-head{display:flex;align-items:center;gap:4px} .sv-card-head b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px} #soundview .sv-card-head button{padding:0 7px}
 .sv-card .sv-knob>span{flex-basis:54px} .sv-card .sv-knob>output{flex-basis:46px} .sv-card small{color:var(--dim)}
-#soundview button.sv-add{background:none;border:1px dashed var(--panelEdge);color:var(--dim)}
-.phone #soundview .sv-box,.phone #soundview .sv-card,.phone #soundview button.sv-add{flex:1 1 100%} .phone #soundview .sv-chain{margin:8px 0 0;padding:0;border:0} .phone .sv-knob{height:34px}
+.sv-add{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;padding:4px 6px;border:1px dashed var(--panelEdge);color:var(--dim);font-size:14px}
+.sv-add>div{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;align-self:stretch} .sv-add button{grid-column:span 2;overflow:hidden;white-space:nowrap} #soundview .sv-add button{padding:1px 2px} .sv-add button:nth-child(n+4){grid-column:span 3}
+.phone #soundview .sv-box,.phone #soundview .sv-card,.phone #soundview .sv-add{flex:1 1 100%} .phone #soundview .sv-chain{margin:8px 0 0;padding:0;border:0} .phone .sv-knob{height:34px}
 .phone #soundview .sv-chain .sv-head>button{display:none}
 .mbar,#pads,#toast{display:none}
 /* ---- phone (app: mobile.mjs) */

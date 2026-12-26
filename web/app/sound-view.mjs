@@ -5,7 +5,6 @@ import { local, viewWidth, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './sound-model.mjs';
 import * as K from './sound-knobs.mjs';
-import { popupMenu } from './popup.mjs';
 import { C, alpha } from './palette.mjs';
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -161,19 +160,18 @@ export class SoundView {
     if (sig !== this.chainSig) {
       this.chainSig = sig; this.held = null;
       this.effects = list.map((slot, i) => this.card(slot, i));
-      const add = button('+ Add effect', 'Add an insert effect at the end of the chain', (e) => this.addMenu(e));
-      add.className = 'sv-add';
-      this.cards.replaceChildren(...this.effects.map((c) => c.root), ...(tr && list.length < M.MAX_EFFECTS ? [add] : []));
+      this.cards.replaceChildren(...this.effects.map((c) => c.root), ...(tr && list.length < M.MAX_EFFECTS ? [this.addCard()] : []));
       this.flash = -1;
     }
     list.forEach((slot, i) => this.effects[i].knobs.forEach((k, p) => this.show(k, slot.p[p], S.paramText(slot.type, p, slot.p[p]), true)));
   }
-  addMenu(e) {
-    const r = e.currentTarget.getBoundingClientRect();
-    popupMenu(r.left, r.bottom + 4, S.EFFECT_INFO.slice(1).map((info, k) => [info.name, () => {
+  // The last card: one button per effect, three in the first row and two in the second.
+  addCard() {
+    const buttons = S.EFFECT_INFO.slice(1).map((info, k) => button(info.name, `Add ${info.name} at the end of the chain`, () => {
       this.flash = this.track()?.effects.length ?? -1;
       this.edit((l) => { if (l.length < M.MAX_EFFECTS) l.push(S.newEffect(k + 1)); }, null);
-    }]));
+    }));
+    return el('div', { className: 'sv-add' }, el('span', { textContent: 'Add effect' }), el('div', {}, ...buttons));
   }
   card(slot, i) {
     const info = S.EFFECT_INFO[slot.type];

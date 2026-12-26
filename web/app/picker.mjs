@@ -1,6 +1,6 @@
 // Instrument picker in two columns: the types on the left, the instruments of one type on the right (a search lists all
-// matches there). Pointing at an instrument (or moving to it with Tab / arrows) lends it to the track, so whatever is played
-// then sounds it; a click chooses it; Esc or a click outside keeps the old one. A click (not the pointer) switches the type.
+// matches there). A click (or Tab / arrows) lends an instrument to the track, so whatever is played then sounds it; its "Use"
+// button, a double click or Enter chooses it; Esc or a click outside keeps the old one. A click switches the type.
 // Docked (`docked`), the same list stays open at the right side of the window and follows the highlighted track.
 import { local, viewHeight } from './scale.mjs';
 import { ITEMS, search } from './instruments.mjs';
@@ -14,7 +14,7 @@ export class Picker {
     this.el = el; this.hooks = null; this.docked = docked;
     // capture phase: seen before the timeline's own handler, so the press that opens the picker does not close it again
     if (!docked) window.addEventListener('pointerdown', (e) => { if (this.hooks && !el.contains(e.target) && !e.target.closest('#kbwrap, .popup')) this.cancel(); }, true);
-    else el.addEventListener('pointerleave', () => this.restore());   // nobody is browsing: no instrument is tried out
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.hooks && this.tried !== null && !el.contains(e.target)) { e.stopPropagation(); if (docked) this.restore(); else this.cancel(); } }, true);
     el.addEventListener('keydown', (e) => this.key(e));
   }
   // hooks: { preview(i), cancel(), choose(i), pin?() (a button that docks the list at the right, or undocks it again),
@@ -24,12 +24,14 @@ export class Picker {
     // the docked list shows another track or choice: keep the search and the place
     const update = this.docked && this.hooks, search = update ? this.input.value : '', scrolled = update ? this.list.scrollTop : 0;
     this.hooks = hooks; this.current = current; this.previewed = current;
+    if (!update) this.tried = null;
+    if (this.tried === current) this.tried = null;
     this.items = [...(hooks.first ?? []), ...ITEMS];
     this.el.innerHTML = '<div class="top"><input type="search" placeholder="Search instruments..." aria-label="Search instruments">'
       + (hooks.pin ? `<button type="button" class="pin" title="${this.docked ? 'Show the list under the track header again' : 'Show this list at the right side of the window'}">${this.docked ? 'Undock' : 'Dock right'}</button>` : '')
       + (hooks.shut ? '<button type="button" class="shut" title="Close the list" aria-label="Close the list">\u00d7</button>' : '')
       + '</div><div class="cols"><div class="types"></div><div class="list"></div></div>'
-      + '<div class="hint">Point at one and play to try it, click to choose.</div>';
+      + '<div class="hint">Click one and play to try it; Use or double-click to choose.</div>';
     this.input = this.el.querySelector('input'); this.types = this.el.querySelector('.types'); this.list = this.el.querySelector('.list');
     this.input.oninput = () => this.fill();
     this.input.value = search;
@@ -76,15 +78,22 @@ export class Picker {
         if (group && it.category !== group) return;
         const b = button('item' + (it.index === this.current ? ' current' : ''), it.label);
         b.title = it.detail; b.dataset.index = it.index; b.dataset.at = k;
-        b.onpointermove = () => { if (this.lit !== k || this.previewed !== it.index) { this.lit = k; this.render(); this.preview(); } };
+        b.onpointermove = () => { if (this.lit !== k) { this.lit = k; this.render(); } };
         b.onfocus = () => { this.lit = k; this.render(); this.preview(); };
-        b.onclick = () => { if (!this.held) this.pick(it.index); };
+        // a mouse click or tap tries it; "Use", the second click of a double click and Enter (detail 0) choose it
+        b.onclick = (e) => {
+          if (this.held) return;
+          if (e.detail !== 1 || e.target.classList?.contains('use')) return this.pick(it.index);
+          this.lit = k; this.render(); this.preview();
+          b.blur(); this.hooks?.leave?.();   // the computer keys play it
+        };
         this.menuOn(b, it.index);
         this.list.append(b);
       });
       if (!this.list.firstChild) this.list.textContent = 'Nothing found';
     }
     for (const b of this.list.children) b.classList.toggle('lit', +b.dataset.at === this.lit);
+    this.mark();
     for (const b of this.types.children) b.classList.toggle('on', b.textContent === at?.category);
   }
   // A row's own menu: right click, or a finger resting on it (not every browser turns that into a right click).
@@ -103,16 +112,37 @@ export class Picker {
     b.onpointerup = b.onpointercancel = stop;
   }
   row() { return this.list.querySelector(`.item[data-at="${this.lit}"]`); }
+  // The tried row carries the "Use" button and the bars that move while it sounds.
+  mark() {
+    const heard = this.tried ?? this.current;   // its type shows the bars too while it sounds
+    const type = this.items?.find((it) => it.index === heard && !this.hooks?.first?.includes(it))?.category;
+    for (const b of this.types?.children ?? []) b.classList.toggle('playing', b.textContent === type);
+    for (const b of this.list?.children ?? []) {
+      const on = this.tried !== null && +b.dataset.index === this.tried, has = b.querySelector('.use');
+      b.classList.toggle('trying', on);
+      if (on && !has) {
+        const bars = Object.assign(document.createElement('span'), { className: 'bars', innerHTML: '<i></i><i></i><i></i><i></i>' });
+        const use = Object.assign(document.createElement('span'), { className: 'use', textContent: 'Use' });
+        b.append(use, bars);
+      } else if (!on && has) { has.remove(); b.querySelector('.bars').remove(); }
+    }
+  }
+  sounding(on) { this.el.classList.toggle('sounding', !!on); }
+  // The engine was given the song again: it keeps what is being tried out.
+  reapply() { if (this.hooks && this.tried !== null) this.hooks.preview(this.tried); }
   pick(index) {
+    this.tried = null;
     if (!this.docked) return this.close()?.choose(index);
-    this.current = this.previewed = index;
+    this.current = this.previewed = index; this.mark();
     this.hooks?.choose(index);
     this.hooks?.leave?.();   // the keyboard goes back to the window
   }
-  restore() { if (this.docked && this.hooks && this.previewed !== this.current) { this.previewed = this.current; this.hooks.cancel(); } }
+  restore() { if (this.docked && this.hooks && this.tried !== null) { this.tried = null; this.previewed = this.current; this.mark(); this.hooks.cancel(); } }
   preview() {
     const it = this.shown[this.lit];
-    if (it && it.index !== this.previewed) { this.previewed = it.index; this.hooks?.preview(it.index); }
+    if (!it || it.index === this.previewed) return;
+    this.previewed = it.index; this.tried = it.index === this.current ? null : it.index;
+    this.mark(); this.hooks?.preview(it.index);
   }
   // A type by mouse or finger: its current choice if it is in there, else its first entry.
   showType(category) {
@@ -149,6 +179,6 @@ export class Picker {
     } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && on !== this.input) this.input.focus();   // typing searches
     e.stopPropagation();   // Space, Delete and the like must not reach the timeline
   }
-  close() { const h = this.hooks; this.hooks = null; this.el.style.display = 'none'; return h; }
+  close() { const h = this.hooks; this.hooks = null; this.tried = null; this.el.style.display = 'none'; return h; }
   cancel() { this.close()?.cancel(); }   // the engine goes back to the song as it is now
 }
