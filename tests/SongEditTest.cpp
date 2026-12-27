@@ -405,6 +405,64 @@ int main()
         }
         CHECK(engine::makeEffect(EffectType::none) == nullptr);
     }
+    // Distortion on a high note: hardly any false tones (aliasing) besides the note and its overtones.
+    {
+        auto fx = engine::makeEffect(EffectType::distortion);
+        fx->prepare(44100.0);
+        fx->p[0].store(0.3f); fx->p[1].store(1.0f); fx->p[2].store(1.0f);
+        constexpr int n = 4410, lead = 2000, cycles = 419;   // 4190 Hz, whole cycles in the measured part
+        const double w = 6.283185307179586 * cycles / n;
+        std::vector<float> l(lead + n), r(lead + n);
+        for (int i = 0; i < lead + n; ++i) l[(size_t) i] = r[(size_t) i] = 0.5f * (float) std::sin(w * i);
+        engine::AudioView v; v.numChannels = 2; v.numSamples = lead + n; v.channel[0] = l.data(); v.channel[1] = r.data();
+        fx->process(v, 120.0);
+        double total = 0.0;
+        for (int i = 0; i < n; ++i) total += (double) l[(size_t) (lead + i)] * l[(size_t) (lead + i)] / n;
+        auto power = [&](int harmonic)
+        {
+            double re = 0.0, im = 0.0;
+            for (int i = 0; i < n; ++i) { re += l[(size_t) (lead + i)] * std::cos(w * harmonic * i); im += l[(size_t) (lead + i)] * std::sin(w * harmonic * i); }
+            return 2.0 * (re * re + im * im) / ((double) n * n);
+        };
+        const double note = power(1), rest = total - note - power(3) - power(5);
+        const double falseDb = 10.0 * std::log10(std::max(rest, 1.0e-12) / note);
+        std::printf("distortion at 4190 Hz: false tones %.1f dB below the note\n", -falseDb);
+        CHECK(falseDb < -40.0);
+    }
+    // It drives high notes less than low ones: two high notes together stay clear, a low note still gets its grit.
+    {
+        constexpr int n = 4410, lead = 4000;
+        const double step = 6.283185307179586 / n;   // one cycle in the measured part (10 Hz)
+        // The share (dB) of what comes out that is none of the tones that went in.
+        auto added = [&](std::vector<int> tones)
+        {
+            auto fx = engine::makeEffect(EffectType::distortion);
+            fx->prepare(44100.0);
+            fx->p[0].store(0.3f); fx->p[1].store(0.7f); fx->p[2].store(1.0f);
+            std::vector<float> l(lead + n), r(lead + n);
+            for (int i = 0; i < lead + n; ++i)
+            {
+                double x = 0.0;
+                for (int t : tones) x += 0.4 / (double) tones.size() * std::sin(step * t * i);
+                l[(size_t) i] = r[(size_t) i] = (float) x;
+            }
+            engine::AudioView v; v.numChannels = 2; v.numSamples = lead + n; v.channel[0] = l.data(); v.channel[1] = r.data();
+            fx->process(v, 120.0);
+            double total = 0.0, kept = 0.0;
+            for (int i = 0; i < n; ++i) total += (double) l[(size_t) (lead + i)] * l[(size_t) (lead + i)] / n;
+            for (int t : tones)
+            {
+                double re = 0.0, im = 0.0;
+                for (int i = 0; i < n; ++i) { re += l[(size_t) (lead + i)] * std::cos(step * t * i); im += l[(size_t) (lead + i)] * std::sin(step * t * i); }
+                kept += 2.0 * (re * re + im * im) / ((double) n * n);
+            }
+            return 10.0 * std::log10(std::max(total - kept, 1.0e-12) / kept);
+        };
+        const double high = added({ 105, 132 }), low = added({ 11 });
+        std::printf("distortion: added tones %.1f dB below two high notes, %.1f dB below a low one\n", -high, -low);
+        CHECK(high < -20.0);
+        CHECK(low > -18.0);
+    }
     // The sequencer core plays, records and reports its position without JUCE.
     {
         engine::Core core;

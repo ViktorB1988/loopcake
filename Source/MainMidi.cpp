@@ -245,7 +245,7 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
                                : juce::MidiMessage::noteOff(m.getChannel(), sounding, m.getVelocity());
     }
 
-    const bool stepRec = stepRecording.load() && msg.isNoteOnOrOff();
+    const bool stepRec = stepRecording.load() && msg.isNoteOnOrOff() && ! recorderOpen.load();
     auto stepEvent = [this, stepRec](int pitch, float velocity, bool on)
     {
         if (stepRec)

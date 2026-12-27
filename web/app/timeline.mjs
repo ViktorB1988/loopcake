@@ -71,6 +71,27 @@ export class Timeline {
     });
   }
   isSel(t, i) { return this.sel.some(([a, b]) => a === t && b === i); }
+  // Something dragged in from a panel: where it would land ({ t, lane, beat }; t == number of tracks: a new one), or null.
+  dropSpot(clientX, clientY) {
+    if (document.elementFromPoint(clientX, clientY) !== this.canvas) return null;
+    const v = this.view, { x, y } = pointIn(this.canvas, { clientX, clientY });
+    if (x < v.headerW || y < RULER_H || this.app.locked()) return null;
+    const over = v.trackAt(y), t = over < 0 ? v.song.tracks.length : over;
+    const lane = over >= 0 && !v.isCollapsed(t) ? v.laneAt(t, y) : 0, grid = v.snapStep(false);
+    return { t, lane, beat: Math.max(0, Math.floor(v.xToBeat(x) / grid) * grid) };
+  }
+  // Its outline there: { t, lane, beat, length }, or null.
+  showDrop(ghost) { this.ghost = ghost; this.redraw(); }
+  drawDrop(ctx) {
+    const g = this.ghost, v = this.view;
+    if (!g) return;
+    const fresh = g.t >= v.song.tracks.length, y = fresh ? v.trackTop(v.song.tracks.length) : v.clipTop(g.t, g.lane), h = fresh ? 40 : v.laneH(g.t);
+    const x = v.beatToX(g.beat), w = v.beatToX(g.beat + g.length) - x;
+    ctx.save(); ctx.beginPath(); ctx.rect(v.headerW, RULER_H, v.width - v.headerW, v.height - RULER_H); ctx.clip();
+    ROUND(ctx, x, y + 2, w, h - 4, 5);
+    ctx.fillStyle = alpha(C.accent, 0.25); ctx.fill(); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+  }
 
   resize() {
     const r = this.canvas.getBoundingClientRect(), dpr = (window.devicePixelRatio || 1) * uiScale;
@@ -100,6 +121,7 @@ export class Timeline {
     this.drawSections(ctx);
     drawLines(ctx, v, song, this.autoModes);
     ctx.restore();
+    this.drawDrop(ctx);
     this.drawRuler(ctx);
     this.drawPlayhead(ctx);
     if (this.marquee) {

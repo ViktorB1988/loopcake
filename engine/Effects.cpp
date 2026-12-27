@@ -560,10 +560,33 @@ namespace
     };
 
     // ------------------------------------------------------------------ distortion
+    // The clipping is worked out at four times the sample rate and filtered back down: done at the plain rate, the
+    // overtones of high notes that do not fit fold back as false tones, a harsh ringing beside the note.
+    // High notes are also driven much less than low ones (from about 300 Hz upwards): clipped as hard, two of them,
+    // or detuned saws, make extra tones that sound rough; low notes keep their grit.
     class DistortionEffect : public Effect
     {
     public:
-        void prepare(double sr) override { sampleRate = sr; lp[0] = lp[1] = 0.0f; }
+        void prepare(double sr) override
+        {
+            sampleRate = sr;
+            // A low pass just under half the plain rate (windowed sinc), used both ways.
+            float sum = 0.0f;
+            for (int i = 0; i < taps; ++i)
+            {
+                const float x = (float) (i - taps / 2), cutoff = 0.45f / (float) over;
+                const float sinc = x == 0.0f ? 2.0f * cutoff : std::sin(twoPiF * cutoff * x) / (piF * x);
+                h[i] = sinc * (0.54f - 0.46f * std::cos(twoPiF * (float) i / (float) (taps - 1)));
+                sum += h[i];
+            }
+            for (float& v : h) v /= sum;
+            clearTail();
+        }
+
+        void clearTail() override
+        {
+            for (auto& c : channels) c = {};
+        }
 
         void process(AudioView& buffer, double) override
         {
@@ -571,22 +594,49 @@ namespace
             const float toneHz = 600.0f * std::pow(20.0f, p[1].load());   // 600 Hz .. 12 kHz
             const float a = 1.0f - std::exp(-twoPiF * toneHz / (float) sampleRate);
             const float mix = p[2].load();
+            const float lowA = 1.0f - std::exp(-twoPiF * 300.0f / (float) (sampleRate * over));
+            const float highShare = (1.0f + (drive - 1.0f) * 0.1f) / drive;   // of the drive, what high notes get
 
             for (int c = 0; c < std::min(2, buffer.numChannels); ++c)
             {
                 float* data = buffer.channel[c];
+                Channel& s = channels[c];
                 for (int i = 0; i < buffer.numSamples; ++i)
                 {
-                    const float wet = std::tanh(data[i] * drive) * 0.8f;
-                    lp[c] += a * (wet - lp[c]);
-                    data[i] = data[i] * (1.0f - mix) + lp[c] * mix;
+                    s.at = (s.at + 1) % span;
+                    s.in[s.at] = data[i];
+                    float wet = 0.0f;
+                    for (int phase = 0; phase < over; ++phase)
+                    {
+                        float up = 0.0f;   // one of the samples between
+                        for (int k = phase, j = s.at; k < taps; k += over, j = j == 0 ? span - 1 : j - 1)
+                            up += h[k] * s.in[j];
+                        s.shapedAt = (s.shapedAt + 1) % taps;
+                        const float x = up * (float) over;
+                        s.low += lowA * (x - s.low);
+                        s.shaped[s.shapedAt] = std::tanh((s.low + highShare * (x - s.low)) * drive) * 0.8f;
+                        if (phase == 0)   // back to the plain rate
+                            for (int k = 0, j = s.shapedAt; k < taps; ++k, j = j == 0 ? taps - 1 : j - 1)
+                                wet += h[k] * s.shaped[j];
+                    }
+                    s.lp += a * (wet - s.lp);
+                    // (the dry signal waits as long as the filters take, or mixing the two would comb)
+                    data[i] = s.in[(s.at + span - delay) % span] * (1.0f - mix) + s.lp * mix;
                 }
             }
         }
 
     private:
+        static constexpr int over = 4, taps = 65, delay = (taps - 1) / over, span = delay + 1;
+        struct Channel
+        {
+            float in[span] {}, shaped[taps] {};
+            int at = 0, shapedAt = 0;
+            float lp = 0.0f, low = 0.0f;
+        };
         double sampleRate = 44100.0;
-        float lp[2] { 0.0f, 0.0f };
+        float h[taps] {};
+        Channel channels[2];
     };
 
     // ------------------------------------------------------------------ compressor (from juce::dsp::Compressor)

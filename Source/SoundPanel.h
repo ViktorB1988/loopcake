@@ -208,7 +208,7 @@ public:
         std::vector<juce::Rectangle<int>> boxes;
         int h = sideBoxes(width, boxes);
         if (chain != nullptr)
-            h += 4 + EffectsPanel::sizeFor(cardCount(), width - 12).y + 6;
+            h += 4 + chain->heightFor(width - 12) + 6;
         return h;
     }
 
@@ -233,30 +233,32 @@ public:
         g.setColour(Palette::accent.withAlpha(0.7f));
         if (side)
         {
-            if (chain != nullptr)
-                g.drawHorizontalLine(chainView.getY() - 4, 8.0f, (float) getWidth() - 8.0f);
+            if (chain != nullptr)   // as quiet as the line under the instrument list's search field
+            {
+                g.setColour(Palette::panelEdge.withAlpha(0.6f));
+                g.fillRect(1, chainView.getY() - 4, getWidth() - 2, 1);
+            }
         }
         else if (pinned)
             g.drawHorizontalLine(0, 0.0f, (float) getWidth());
         else
             g.drawRect(getLocalBounds(), 2);
         const auto* t = track ? track() : nullptr;
-        g.setColour(Palette::dim);
-        g.setFont(Palette::fs(11.5f));
-        g.drawText(lane >= 1 ? "Lane " + juce::String(lane + 1) + " sound" : juce::String("Sound settings"), 10, side ? 14 : headerH - 12, side ? juce::jmax(0, revert.getX() - 14) : 120, 14, juce::Justification::left);
+        // The name of the instrument heads the view (of a lane: with its number).
+        juce::String heading ("Sound settings");
+        if (t != nullptr)
+            heading = t->instrument == Instrument::vst ? juce::String(t->vstName) : juce::String(instrumentLabel(t->instrument));
+        if (lane >= 1)
+            heading = "Lane " + juce::String(lane + 1) + ":  " + heading;
+        g.setColour(Palette::text);
+        g.setFont(juce::Font(juce::FontOptions(Palette::fs(13.0f), juce::Font::bold)));
+        g.drawText(heading, 10, side ? 12 : headerH - 15, juce::jmax(0, revert.isVisible() ? revert.getX() - 14 : getWidth() - 110), 18, juce::Justification::left);
         g.setColour(Palette::control);
         if (! side)
             g.fillRect(divider, 8, 1, getHeight() - 16);
         if (pluginTrack)   // one box in the place of all the others: the plugin's name, its window and the volume
         {
             const auto r = pluginBox.toFloat().reduced(3.0f);
-            g.setColour(Palette::bg.withAlpha(0.55f));
-            g.fillRoundedRectangle(r, 7.0f);
-            g.setColour(Palette::control.withAlpha(0.8f));
-            g.fillRoundedRectangle(r.withHeight(20.0f), 7.0f);
-            g.setColour(Palette::text);
-            g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
-            g.drawText(pluginName.toUpperCase(), r.withHeight(20.0f).toNearestInt(), juce::Justification::centred);
             g.setColour(Palette::dim);
             g.setFont(Palette::fs(13.0f));
             g.drawText("This plugin has its own sound controls.", pluginBox.getX(), pluginBox.getY() + 42, pluginBox.getWidth(), 20, juce::Justification::centred);
@@ -271,25 +273,38 @@ public:
             if (group.title == extraTitle && extraCount == 0)
                 continue;
             const auto r = group.area.toFloat().reduced(3.0f);
-            g.setColour(Palette::bg.withAlpha(0.55f));
-            g.fillRoundedRectangle(r, 7.0f);
-            g.setColour(Palette::control.withAlpha(0.8f));
             const float titleH = side ? (float) sideTitleH : 20.0f;
-            g.fillRoundedRectangle(r.withHeight(titleH), 7.0f);
-            g.setColour(Palette::text);
-            g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
             auto title = group.title;
-            if (title == extraTitle && t != nullptr)
-                title = juce::String(instrumentLabel(t->instrument)).toUpperCase();
             if (title == "FILTER" && t != nullptr && t->instrument != Instrument::synth)
                 title = "TONE";
-            g.drawText(title, r.withHeight(titleH).toNearestInt(), juce::Justification::centred);
+            title = title.substring(0, 1) + title.substring(1).toLowerCase().replace("lfo", "LFO");
+            if (group.title == extraTitle && t != nullptr)
+                title = instrumentLabel(t->instrument);
+            g.setColour(Palette::dim);   // a small quiet label: the settings below are what counts
+            g.setFont(Palette::fs(11.0f));
+            g.drawText(title, r.withHeight(titleH).toNearestInt().withTrimmedLeft(side ? 5 : 7).translated(0, side ? 5 : 0), juce::Justification::centredLeft);
+            // A thin line sets each block of settings off from the one above it (and, side by side, from the one beside it).
+            g.setColour(Palette::panelEdge.withAlpha(0.55f));
+            if (side ? group.area.getY() > sideTop : group.row > 0)
+                g.fillRect(group.area.getX() + 6, group.area.getY() + (side ? 2 : 0), group.area.getWidth() - 12, 1);
+        }
+        if (side && ! pluginTrack && getWidth() >= twoColumnsFrom)
+        {
+            int end = sideTop;
+            for (const auto& group : groups)
+                end = juce::jmax(end, group.area.getBottom());
+            g.setColour(Palette::panelEdge.withAlpha(0.55f));
+            g.fillRect(6 + (getWidth() - 12) / 2, sideTop + 8, 1, end - sideTop - 14);
         }
         for (auto& k : knobs)
         {
             if (! k->slider.isVisible())
                 continue;
-            const float alpha = k->slider.isEnabled() ? 1.0f : 0.35f;
+            // A setting that does nothing as it stands is paler, so that what shapes the sound shows at a glance.
+            const bool none = (float) k->slider.getValue() < 0.005f;
+            const bool idle = t != nullptr && (k->group == "OSCILLATOR 2" ? t->patch.osc2Level < 0.005f
+                                               : none && (k->group == "UNISON" || k->name == "Glide" || (k->group == "PITCH LFO" && k->name != "Freq")));
+            const float alpha = ! k->slider.isEnabled() ? 0.35f : idle ? 0.5f : 1.0f;
             g.setColour(Palette::dim.withMultipliedAlpha(alpha));
             g.setFont(Palette::fs(11.5f));
             const auto b = k->slider.getBounds();
@@ -300,7 +315,7 @@ public:
             if (t != nullptr && k->slider.isEnabled())
             {
                 const auto v = (float) k->slider.getValue();
-                g.setColour(Palette::text);
+                g.setColour(idle ? Palette::dim.withMultipliedAlpha(alpha) : Palette::text);
                 g.drawText(k->text ? k->text(v) : juce::String(juce::roundToInt(v * 100.0f)) + " %", b.getRight() + 2, b.getY(), valueWidth() - 2, b.getHeight(), juce::Justification::centredRight);
             }
         }
@@ -384,10 +399,9 @@ public:
     }
 
 private:
-    static constexpr int sideTop = 40, sidePluginH = 184, graphicH = 58, sideLineH = 18, sideTitleH = 17, twoColumnsFrom = 420;
+    static constexpr int sideTop = 40, sidePluginH = 184, graphicH = 58, sideLineH = 21, sideTitleH = 17, twoColumnsFrom = 420;
     struct Group;
 
-    int cardCount() const { return juce::jmin(chain->numEffects() + 1, maxEffects); }
     int rowsOf(const Group& g) const { return g.title == extraTitle ? extraCount : g.count; }
     static bool hasGraphic(const Group& g) { return g.title == "AMP ENVELOPE" || g.title == "FILTER"; }
     int labelWidth() const { return side ? 66 : labelW; }
@@ -414,7 +428,7 @@ private:
             if (! shownGroup(group))
                 continue;
             const int c = columns == 2 && y[1] < y[0] ? 1 : 0;
-            const int h = sideTitleH + 12 + rowsOf(group) * sideLineH + (hasGraphic(group) ? graphicH : 0);
+            const int h = sideTitleH + 20 + rowsOf(group) * sideLineH + (hasGraphic(group) ? graphicH : 0);
             boxes[i] = { 6 + c * boxWidth, y[c], boxWidth, h };
             y[c] += h;
         }
@@ -448,7 +462,7 @@ private:
                 group.area = boxes[g];
                 if (group.area.isEmpty())
                     continue;
-                const int top = group.area.getY() + sideTitleH + 6, w = group.area.getWidth();
+                const int top = group.area.getY() + sideTitleH + 12, w = group.area.getWidth();
                 for (int i = 0; i < group.count; ++i)
                     knobs[(size_t) (group.first + i)]->slider.setBounds(group.area.getX() + 8 + labelWidth(), top + i * sideLineH, juce::jmax(20, w - 14 - labelWidth() - valueWidth()), sideLineH);
                 const juce::Rectangle<int> spare(group.area.getX() + 10, top + rowsOf(group) * sideLineH + 1, w - 20, graphicH - 3);
@@ -459,7 +473,7 @@ private:
             }
         if (chain != nullptr)
         {
-            const int h = EffectsPanel::sizeFor(cardCount(), width - 12).y;
+            const int h = chain->heightFor(width - 12);
             chainView.setBounds(6, end + 4, width - 12, h);
             chain->setSize(width - 12, h);
             chain->repaint();
@@ -752,13 +766,12 @@ private:
     // The chain is as high as its rows of cards; a new effect is scrolled into view.
     void fitChain()
     {
-        const int cards = juce::jmin(chain->numEffects() + 1, maxEffects);
         int w = chainView.getWidth();
         if (w <= 0)
             return;
-        if (EffectsPanel::sizeFor(cards, w).y > chainView.getHeight())
+        if (chain->heightFor(w) > chainView.getHeight())
             w -= chainView.getScrollBarThickness();
-        chain->setSize(w, juce::jmax(chainView.getHeight(), EffectsPanel::sizeFor(cards, w).y));
+        chain->setSize(w, juce::jmax(chainView.getHeight(), chain->heightFor(w)));
         if (chain->numEffects() > shownEffects && shownTrack == chain->track)
             chainView.setViewPosition(0, chain->getHeight());
         shownEffects = chain->numEffects();

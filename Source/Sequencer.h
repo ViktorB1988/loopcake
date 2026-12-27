@@ -31,8 +31,13 @@ public:
 
         if (m.getTimeStamp() == 0.0)   // e.g. auditioned notes: stamp them "now"
             m.setTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001);
-        collector.addMessageToQueue(m);
+        if (auto* other = divertTo.load())
+            other->addMessageToQueue(m);
+        else
+            collector.addMessageToQueue(m);
     }
+    // While set, live notes go there instead (the melody recorder).
+    std::atomic<juce::MidiMessageCollector*> divertTo { nullptr };
 
     // Hosted VST3 plugins. The sequencer takes ownership; the old instance is handed back/destroyed on the calling
     // (message) thread. Plugin windows and state access use the raw pointers below, also on the message thread only.

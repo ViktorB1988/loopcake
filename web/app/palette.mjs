@@ -28,6 +28,7 @@ export function setTheme(i) {
   const style = document.documentElement.style;
   for (const [k, v] of Object.entries(C)) style.setProperty('--' + k, v);
   style.colorScheme = light ? 'light' : 'dark';
+  style.setProperty('--column', light ? '#0000000d' : '#0000002e');   // the ground under the instrument types
   return n;
 }
 

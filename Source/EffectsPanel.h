@@ -3,6 +3,8 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../engine/Song.h"
+#include "EffectInfo.h"
+#include "Palette.h"
 
 // The insert effects of one track as a chain: a card per effect (on/off, remove, three parameter
 // bars) and an "Add effect" card, wrapping into further rows. Drag a bar to set a value,
@@ -14,7 +16,21 @@ public:
 
     static constexpr int panelH = 112;
     int numEffects() const { return effectCount(); }
-    juce::Rectangle<int> addCardRect() const { return cardRect(effectCount()); }
+    juce::Rectangle<int> addCardRect() const   // where effects are added: a card, or (inside another view) a row of buttons
+    {
+        if (framed)
+            return cardRect(effectCount());
+        const int y = stripTop(getWidth());
+        const auto buttons = stripButtons(getWidth(), y);
+        return { margin, y, getWidth() - 2 * margin, buttons.back().getBottom() - y };
+    }
+
+    // Inside another view: how high the cards and the row of buttons are in this width.
+    int heightFor(int width) const
+    {
+        const int y = stripTop(width);
+        return effectCount() < maxEffects ? stripButtons(width, y).back().getBottom() + 6 : y;
+    }
 
     // The size that shows `cards` cards in no more than `maxWidth`.
     static juce::Point<int> sizeFor(int cards, int maxWidth)
@@ -46,6 +62,7 @@ public:
     }
 
     void paint(juce::Graphics&) override;
+    void mouseMove(const juce::MouseEvent&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -60,8 +77,34 @@ private:
     // The buttons of the "Add effect" card: the built-in effects, and one for the plugins (a lane has built-in ones only).
     static constexpr int builtIns = 5;
     int addButtons() const { return builtIns + (lane < 0 && hasPlugins && hasPlugins() ? 1 : 0); }
-    juce::Rectangle<int> addButtonRect(int i) const   // three in the first row, two in the second, the plugins below
+    static juce::String addLabel(int i) { return i < builtIns ? juce::String(effectInfo((EffectType) (i + 1)).name) : juce::String("Plugin..."); }
+    int stripTop(int width) const   // under the cards
     {
+        const int cols = juce::jmax(1, (width - 2 * margin + cardGap) / (cardW + cardGap));
+        return top + (effectCount() + cols - 1) / cols * (cardH + 6);
+    }
+    std::vector<juce::Rectangle<int>> stripButtons(int width, int y) const   // side by side, in further rows if need be
+    {
+        std::vector<juce::Rectangle<int>> all;
+        const juce::Font font(juce::FontOptions(Palette::fs(12.0f)));
+        int x = margin;
+        for (int i = 0; i < addButtons(); ++i)
+        {
+            const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(font, "+ " + addLabel(i))) + 16;
+            if (x > margin && x + w > width - margin)
+            {
+                x = margin;
+                y += 26;
+            }
+            all.push_back({ x, y, w, 22 });
+            x += w + 4;
+        }
+        return all;
+    }
+    juce::Rectangle<int> addButtonRect(int i) const   // on the card: three in the first row, two in the second, the plugins below
+    {
+        if (! framed)
+            return stripButtons(getWidth(), stripTop(getWidth()))[(size_t) i];
         const auto c = cardRect(effectCount()).reduced(6, 0);
         const int row = i < 3 ? 0 : i < builtIns ? 1 : 2, inRow = row == 0 ? 3 : row == 1 ? 2 : 1;
         const int col = i < 3 ? i : i < builtIns ? i - 3 : 0, gap = 4;

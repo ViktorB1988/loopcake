@@ -208,7 +208,7 @@ void InstrumentPicker::refilter()
         if (editor.isEmpty())
             for (const auto& g : all)
                 longest = juce::jmax(longest, (int) std::count_if(shown.begin(), shown.end(), [&](int i) { return items[(size_t) i].group == g; }));
-        wanted = juce::jmax(longest, (int) all.size()) * slimH;
+        wanted = juce::jmax(longest * slimH + (editor.isEmpty() ? headingH : 0), (int) all.size() * slimH);
     }
     int maxH = maxHeight;
     if (auto* p = getParentComponent())
@@ -232,6 +232,11 @@ void InstrumentPicker::layoutLines()
         if (group != listedGroup)
             scrollY = 0;
         listedGroup = group;
+        if (group.isNotEmpty())   // the heading over the entries (not while searching)
+        {
+            lines.push_back({ -1, y, headingH, group });
+            y += headingH;
+        }
         for (int i = 0; i < (int) shown.size(); ++i)
             if (searching || groupOf(i) == group)
             {
@@ -312,7 +317,7 @@ void InstrumentPicker::ensureHighlightVisible()
             const int top = l.y > 0 ? l.y - 0 : 0;
             if (top < scrollY) scrollY = top;
             if (l.y + l.h > scrollY + listHeight()) scrollY = l.y + l.h - listHeight();
-            if (highlight == 0) scrollY = 0;
+            if (highlight == 0 || (columns && l.y <= headingH)) scrollY = 0;   // the heading comes into view too
         }
     scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }
@@ -453,13 +458,27 @@ void InstrumentPicker::paint(juce::Graphics& g)
         return;
     }
 
+    if (columns)   // the types stand on a slightly darker ground, under a line that ends the search field's part
+    {
+        const float top = searchable ? (float) headerH - 6.0f : 1.0f;
+        juce::Path ground;
+        ground.addRoundedRectangle(1.0f, top, (float) leftW - 1.0f, (float) getHeight() - top - 1.0f,
+                                   7.0f, 7.0f, false, false, ! docked, false);
+        g.setColour(juce::Colours::black.withAlpha(Palette::lightTheme ? 0.05f : 0.18f));
+        g.fillPath(ground);
+        if (searchable)
+        {
+            g.setColour(edge.withAlpha(0.6f));
+            g.fillRect(1.0f, top - 1.0f, (float) getWidth() - 2.0f, 1.0f);
+        }
+    }
+
     juce::Graphics::ScopedSaveState state(g);
     g.reduceClipRegion(0, headerH, getWidth(), getHeight() - headerH - 6);
     if (columns)
     {
         const auto all = groups();
         const auto current = highlight >= 0 && highlight < (int) shown.size() ? groupOf(highlight) : juce::String();
-        g.setFont(Palette::fs(13.0f));   // the same size as the instrument names
         juce::String activeGroup, playingGroup;
         for (const auto& it : items)
         {
@@ -477,18 +496,17 @@ void InstrumentPicker::paint(juce::Graphics& g)
                 g.setColour(hilite.withAlpha(on ? 0.45f : 0.18f));
                 g.fillRoundedRectangle(r.toFloat(), 4.0f);
             }
-            g.setColour(on ? text : Palette::accent);
+            g.setColour(on ? Palette::accent : text.withAlpha(0.78f));   // pink only for the one that is open
+            g.setFont(juce::Font(juce::FontOptions(Palette::fs(13.0f), on ? juce::Font::bold : juce::Font::plain)));   // the size of the names
             g.drawText(all[(size_t) i], r.reduced(8, 0), juce::Justification::centredLeft);
             if (all[(size_t) i] == playingGroup)
                 paintBars(g, r.withTrimmedRight(-14));
-            else if (all[(size_t) i] == activeGroup)   // the type of the instrument in use
+            else if (all[(size_t) i] == activeGroup && ! on)   // the type of the instrument in use, while another one is open
             {
                 g.setColour(Palette::accent);
                 g.fillEllipse((float) r.getRight() - 9.0f, (float) r.getCentreY() - 2.5f, 5.0f, 5.0f);
             }
         }
-        g.setColour(edge);
-        g.drawVerticalLine(leftW - 1, (float) headerH, (float) getHeight() - 8.0f);
     }
 
     for (auto& l : lines)
@@ -498,6 +516,13 @@ void InstrumentPicker::paint(juce::Graphics& g)
             continue;
         if (l.item < 0)
         {
+            if (columns)
+            {
+                g.setColour(dim);
+                g.setFont(Palette::fs(11.0f));
+                g.drawText(l.title, listLeft() + 16, y, getWidth() - listLeft() - 24, l.h - 2, juce::Justification::centredLeft);
+                continue;
+            }
             g.setColour(Palette::accent);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
             g.drawText(l.title.toUpperCase(), 16, y + 4, getWidth() - 32, 16, juce::Justification::left);
@@ -507,7 +532,7 @@ void InstrumentPicker::paint(juce::Graphics& g)
         const juce::Rectangle<int> r(listLeft() + 6, y, getWidth() - listLeft() - 12, l.h - (columns ? 1 : 2));
         if (l.item == highlight && rowLit)
         {
-            g.setColour(auditions ? hilite.withAlpha(0.45f) : hilite);   // (where a click tries out, the full colour is the clicked one's)
+            g.setColour(hilite.withAlpha(auditions ? 0.25f : 0.4f));   // (fainter than the chosen one and the one tried out)
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
         }
         if (auditionId >= 0 && item.id == auditionId)   // tried out: bars that move while it sounds
@@ -516,20 +541,28 @@ void InstrumentPicker::paint(juce::Graphics& g)
             g.fillRoundedRectangle(r.toFloat(), 5.0f);
             paintBars(g, r);
         }
-        if (item.id == currentChoice)   // the instrument in use stays marked, wherever the mouse is
+        const bool chosen = item.id == currentChoice;
+        if (chosen)   // the instrument in use stays marked, wherever the mouse is: filled, with a pink bar at its left
         {
+            juce::Path fill;
+            fill.addRoundedRectangle((float) r.getX(), (float) r.getY(), (float) r.getWidth(), (float) r.getHeight(),
+                                     5.0f, 5.0f, false, true, false, true);
+            if (auditionId < 0 || item.id != auditionId)   // (tried out: it has its fill already, under the bars)
+            {
+                g.setColour(hilite.withAlpha(0.6f));
+                g.fillPath(fill);
+            }
             g.setColour(Palette::accent);
-            g.drawRoundedRectangle(r.toFloat().reduced(0.75f), 5.0f, 1.5f);
-            g.fillEllipse((float) r.getRight() - 11.0f, (float) r.getCentreY() - 3.0f, 6.0f, 6.0f);
+            g.fillRect(r.getX(), r.getY(), 3, r.getHeight());
         }
         g.setColour(text);
         const float nameSize = Palette::fs(columns ? 13.0f : 15.0f);
-        g.setFont(nameSize);
+        g.setFont(juce::Font(juce::FontOptions(nameSize, chosen ? juce::Font::bold : juce::Font::plain)));
         const int textY = item.detail.isEmpty() ? r.getY() + (r.getHeight() - 18) / 2 : r.getY() + 3;
         g.drawText(item.name, r.getX() + 10, textY, r.getWidth() - 20, 18, juce::Justification::left);
         if (item.chipEnv)
         {
-            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(nameSize)), item.name);
+            const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(nameSize, chosen ? juce::Font::bold : juce::Font::plain)), item.name);
             const juce::Rectangle<float> chip((float) r.getX() + 26.0f + nameW, (float) textY + 2.0f, 30.0f, 14.0f);
             g.setColour(Palette::accent);
             g.fillRoundedRectangle(chip, 3.0f);

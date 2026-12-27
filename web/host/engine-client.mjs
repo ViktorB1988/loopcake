@@ -70,6 +70,7 @@ export class EngineClient {
   setRecording(on) { this.#send({ type: 'set', recording: !!on }); }
   setMetronome(on) { this.#send({ type: 'set', metronome: !!on }); }
   setClickStep(beats) { this.#send({ type: 'set', clickStep: beats }); }
+  setCountInEnd(beats) { this.#send({ type: 'set', countInEnd: beats }); }   // (far below 0: no count-in)
   setMaster(v) { this.#send({ type: 'set', master: v }); }
   setArmed(track) { this.#send({ type: 'set', armed: track }); }          // -1: no armed track
   setSoloTrack(track) { this.#send({ type: 'set', soloTrack: track }); }  // -1: all tracks

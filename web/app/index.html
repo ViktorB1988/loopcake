@@ -79,12 +79,12 @@
  #picker,#dock{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw / var(--ui,1) - 16px);flex-direction:column;background:var(--rowWhite);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
  .picker .top{display:flex;align-items:center;gap:4px;margin:8px} .picker .pin{margin-left:auto} .picker .pin,.picker .shut{flex:0 0 28px;height:22px;padding:0;display:flex;align-items:center;justify-content:center} .phone .picker input{flex:1} .picker input{flex:0 1 calc((100% - 60px) / 2);min-width:120px;box-sizing:border-box;height:30px;font:13px system-ui,sans-serif;line-height:normal;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
  .picker{--row:20px} .picker>*{flex:0 0 auto}
- .picker .cols{display:flex;flex:0 1 auto;min-height:0;height:calc(var(--rows) * var(--row) + 4px)}
- .picker .types,.picker .list{overflow:auto;padding:0 4px 4px} .picker .types{flex:0 0 40%;border-right:1px solid var(--edge)} .picker .list{flex:1;min-width:0;color:var(--dim)}
+ .picker .cols{display:flex;flex:0 1 auto;min-height:0;height:calc(var(--rows) * var(--row) + 22px);border-top:1px solid color-mix(in srgb,var(--panelEdge) 60%,transparent)}
+ .picker .types,.picker .list{overflow:auto;padding:0 4px 4px} .picker .types{flex:0 0 40%;padding-top:4px;background:var(--column,#0000002e);border-bottom-left-radius:7px} .picker .list{flex:1;min-width:0;color:var(--dim)}
  .picker .type,.picker .item{display:block;width:100%;height:var(--row);padding:0 8px;text-align:left;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none;border:0;border-radius:4px}
- .picker .type{color:var(--accent)} .picker .type.active::after{content:'';float:right;width:5px;height:5px;margin-top:5px;border-radius:50%;background:var(--accent)} .picker .type:hover:not(.on){background:color-mix(in srgb,var(--highlight) 18%,transparent)} .picker .type.on{color:var(--text);background:color-mix(in srgb,var(--highlight) 45%,transparent)}
- .picker .item.lit{background:color-mix(in srgb,var(--highlight) 45%,transparent)} .picker .list:focus{outline:none} .picker .item.current{outline:1.5px solid var(--accent);outline-offset:-1.5px} .picker .item.current::after{content:'';float:right;width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--accent)}
- .picker .item.trying{display:flex;align-items:center;gap:6px;background:var(--highlight)} .picker .item.trying::after{display:none}
+ .picker .type{color:color-mix(in srgb,var(--text) 78%,transparent)} .picker .type.active:not(.on)::after{content:'';float:right;width:5px;height:5px;margin-top:5px;border-radius:50%;background:var(--accent)} .picker .type:hover:not(.on){background:color-mix(in srgb,var(--highlight) 18%,transparent)} .picker .type.on{color:var(--accent);font-weight:bold;background:color-mix(in srgb,var(--highlight) 45%,transparent)}
+ .picker .kind{height:18px;line-height:16px;padding:0 10px;font-size:11px;color:var(--dim)} .picker .item.lit{background:color-mix(in srgb,var(--highlight) 25%,transparent)} .picker .list:focus{outline:none} .picker .item.current{font-weight:bold;background:color-mix(in srgb,var(--highlight) 60%,transparent);box-shadow:inset 3px 0 var(--accent);border-radius:0 4px 4px 0}
+ .picker .item.trying{display:flex;align-items:center;gap:6px;background:var(--highlight)}
 .picker .item .use{margin-left:auto;padding:0 8px;border-radius:4px;background:var(--accent);color:var(--deep);font-size:11.5px;line-height:16px}
 .picker .item .bars{display:flex;align-items:flex-end;gap:2px;height:12px} .picker .bars i{width:3px;height:3px;background:var(--accent)}
 .picker.sounding .bars i{animation:bars .45s ease-in-out infinite alternate} .picker.sounding .bars i:nth-child(2){animation-duration:.33s} .picker.sounding .bars i:nth-child(3){animation-duration:.55s} .picker.sounding .bars i:nth-child(4){animation-duration:.39s}
@@ -94,10 +94,37 @@
 @media (pointer:coarse){ .picker{--row:44px} .picker .top input{height:44px} }
  .phone .picker{--row:40px} .phone .pin{display:none}
  #dock.sizing,#dock.sizing *,#soundview.sizing,#soundview.sizing *{cursor:ew-resize}
+ body{--grip:repeating-linear-gradient(180deg,color-mix(in srgb,var(--dim) 60%,transparent) 0 3px,transparent 3px 8px)}
  /* docked at the right: the instrument list and the Sound view share the width, the background and a plain square frame */
  #dock{left:auto;right:0;width:var(--dockw,310px);box-sizing:border-box;border:1px solid var(--panelEdge);border-radius:0;box-shadow:none;z-index:9} #dock .cols{flex:1 1 0;height:auto} #dock .hint{margin-top:auto}
  /* (14px: the clips and the highlighted track's lines do not stick to the panels; SIDE_GAP in column.mjs) */
- body.column #tl{width:calc(100% - var(--dockw,310px) - 14px)} body.column #rollwrap,body.column #stepwrap,body.column #mixer,body.column #soundview.pinned:not(.side),body.column #kbwrap{margin-right:var(--dockw,310px)}
+ /* --colw: what is docked at the right; --melw: the melodies, a column of their own left of it */
+ body{--colw:0px;--melw:0px} body.column{--colw:var(--dockw,310px)}
+ body.column #tl,body.melright #tl{width:calc(100% - var(--colw) - var(--melw) - 14px)}
+ #rollwrap,#stepwrap,#mixer,#soundview.pinned:not(.side),#kbwrap{margin-right:calc(var(--colw) + var(--melw))}
+ /* ---- Melodies for inspiration: at the bottom, or a column at the right */
+ #melodies{display:none;flex-direction:column;flex:0 0 196px;min-height:0;max-height:40%;box-sizing:border-box;margin-right:var(--colw);background:var(--rowWhite);border:1px solid var(--panelEdge)}
+ #melodies.right{position:fixed;right:var(--colw);width:var(--melw);max-height:none;margin:0;z-index:9}
+ #melodies.sizing,#melodies.sizing *{cursor:ew-resize}
+ .ml-top{display:flex;align-items:center;gap:4px;padding:6px 8px 6px 10px} .ml-top b{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
+ #melodies button{min-height:0;height:22px;padding:0 10px;font-size:12px;box-sizing:border-box} #melodies button.ml-icon{flex:0 0 28px;padding:0;display:flex;align-items:center;justify-content:center}
+ .ml-list{flex:1;min-height:0;overflow:auto;padding:0 6px 6px;scrollbar-width:thin} .ml-list p{margin:4px;color:var(--dim);font-size:12px}
+ .ml-list h4{margin:4px 0 6px;padding:2px;font-size:11px;font-weight:normal;color:var(--dim);border-bottom:1px solid color-mix(in srgb,var(--panelEdge) 55%,transparent)} .ml-list h4.drop{color:var(--accent)}
+ .ml-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:6px;margin-bottom:6px}
+ .ml-card{display:flex;flex-direction:column;height:84px;box-sizing:border-box;padding:5px 8px 4px;border-radius:6px;background:color-mix(in srgb,var(--control) 40%,transparent);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
+ .ml-card:hover{background:color-mix(in srgb,var(--control) 70%,transparent)} .ml-card.drop{outline:2px solid var(--accent);outline-offset:-2px} .ml-dragging,.ml-dragging *{cursor:grabbing!important}
+ .ml-name{display:flex;align-items:center;gap:6px} .ml-name b{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px}
+ .ml-card small{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden} .ml-card canvas{flex:1;width:100%;min-height:0;cursor:crosshair;touch-action:none}
+ #melodies button.ml-play{flex:0 0 24px;height:18px;padding:0;display:flex;align-items:center;justify-content:center;border:0;border-radius:4px}
+ .ml-play::before{content:'';width:8px;height:9px;background:var(--text);clip-path:polygon(0 0,100% 50%,0 100%)} #melodies button.ml-play.on{background:var(--accentOn)} .ml-play.on::before{height:8px;clip-path:none}
+ /* ---- the melody recorder */
+ #recorder{display:none;position:fixed;inset:0;z-index:27;align-items:center;justify-content:center;background:#0007} html.scaled #recorder{width:calc(100vw / var(--ui,1));height:calc(100vh / var(--ui,1))}
+ .rc-box{display:flex;flex-direction:column;gap:10px;width:min(680px,calc(100vw / var(--ui,1) - 40px));height:min(300px,calc(100vh / var(--ui,1) - 40px));box-sizing:border-box;padding:10px 12px 12px;background:var(--rowWhite);border:1px solid var(--panelEdge);border-radius:10px}
+ .rc-top{display:flex;align-items:center;gap:10px} .rc-top b{flex:1;font-size:14px} .rc-top button{height:24px;min-height:0;padding:0 10px;font-size:12px} .rc-top button:not(.rc-close){min-width:190px}
+ .rc-box canvas{flex:1;min-height:0;width:100%;background:var(--bg);border-radius:6px}
+ .rc-buttons{display:flex;flex-wrap:wrap;gap:6px} .rc-buttons button{min-height:28px} .rc-buttons button.rc-save{margin-left:auto} .rc-buttons button.recording{background:var(--recording)} .rc-buttons button[hidden]{display:none}
+ .popup small{max-width:320px}
+ .phone #melodies{display:none!important}
  #sidegrip{display:none;position:fixed;right:0;width:var(--dockw,310px);height:7px;z-index:11;cursor:ns-resize;touch-action:none;background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--dim) 60%,transparent) 0 3px,transparent 3px 8px) center 3px/35px 2px no-repeat}
  .picker .item{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
  .picker .hint{padding:4px 10px 8px;color:var(--dim);font-size:12px}
@@ -154,14 +181,17 @@
 #soundview.pinned{position:static;flex:0 0 auto;max-height:45%;border-width:1px 0 0;border-radius:0;box-shadow:none}
 .sv-instrument{flex:0 1 840px;min-width:0;display:flex;flex-direction:column;gap:4px}
 .sv-chain{flex:1 1 400px;min-width:0;display:flex;flex-direction:column;gap:4px;margin-left:8px;padding-left:8px;border-left:1px solid var(--control)}
-.sv-head{display:flex;align-items:center;gap:4px;min-height:24px;color:var(--dim);font-size:11.5px} .sv-head span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sv-head{display:flex;align-items:center;gap:4px;min-height:24px;color:var(--dim);font-size:11.5px} .sv-head span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .sv-instrument>.sv-head span{color:var(--text);font-size:13px;font-weight:bold}
 #soundview button{padding:1px 10px;font-size:12px;min-height:0}
 #soundview .sv-head button{box-sizing:border-box;height:22px;white-space:nowrap} #soundview .sv-head button.sv-icon{flex:0 0 28px;padding:0;display:flex;align-items:center;justify-content:center} #soundview .sv-head button[hidden]{display:none}
 .sv-rows{display:flex;flex-direction:column;gap:6px} .sv-rows[hidden],.sv-plugin[hidden],#soundview button[hidden]{display:none}
 .sv-row{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch}
 .sv-box[hidden],.sv-knob[hidden]{display:none!important}
-.sv-box{flex:1 1 170px;min-width:0;display:flex;flex-direction:column;background:color-mix(in srgb,var(--bg) 55%,transparent);border-radius:7px} .sv-box.wide{flex:1.55 1 290px}
-.sv-box h4{margin:0;padding:3px 8px;text-align:center;font-size:11.5px;text-transform:uppercase;background:color-mix(in srgb,var(--control) 80%,transparent);border-radius:7px}
+.sv-box{flex:1 1 170px;min-width:0;display:flex;flex-direction:column} .sv-box.wide{flex:1.55 1 290px}
+.sv-box h4{margin:0;padding:3px 8px;font-size:11px;font-weight:normal;color:var(--dim)}
+/* a thin line sets each block of settings off from the one above it */
+.sv-row+.sv-row>.sv-box{border-top:1px solid color-mix(in srgb,var(--panelEdge) 55%,transparent)}
+.sv-knob.idle{opacity:.5} .sv-knob.idle>output{color:var(--dim)}
 .sv-body{flex:1;display:flex;gap:6px;padding:4px 8px 6px} .sv-list{flex:1;min-width:0;display:flex;flex-direction:column}
 .sv-curve,#soundview canvas.sv-pad{flex:0 0 40%;width:40%;align-self:stretch;min-height:80px}
 #soundview canvas.sv-pad{flex-basis:32%;width:32%;background:color-mix(in srgb,var(--control) 45%,transparent);border-radius:6px;cursor:crosshair}
@@ -173,29 +203,31 @@
 .sv-knob input::-moz-range-track{height:8px;border-radius:3px;background:linear-gradient(90deg,var(--control) var(--from),var(--accent) var(--from),var(--accent) var(--to),var(--control) var(--to))}
 .sv-knob input::-moz-range-thumb{width:8px;height:8px;background:transparent;border:0}
 .sv-cards{display:flex;flex-wrap:wrap;gap:8px;align-content:flex-start}
-.sv-card,.sv-add{flex:0 0 190px;min-height:92px;box-sizing:border-box;border-radius:8px}
-.sv-card{display:flex;flex-direction:column;gap:2px;padding:4px 8px 6px;background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--edge);cursor:grab;touch-action:none}
+.sv-card{flex:0 0 190px;min-height:92px;box-sizing:border-box;border-radius:8px}
+.sv-card{display:flex;flex-direction:column;gap:2px;padding:4px 8px 6px;background:color-mix(in srgb,var(--bg) 55%,transparent);border:1px solid var(--edge)} .sv-card.movable{cursor:grab;touch-action:none}
+.sv-grip{flex:0 0 6px;height:10px;background:radial-gradient(circle,color-mix(in srgb,var(--dim) 80%,transparent) 1px,transparent 1.5px) 0 0/3px 4px}
 .sv-card.off{opacity:.55} .sv-card.drop{outline:2px solid var(--accent);outline-offset:-2px} .sv-card.new{animation:svnew 1s ease-out} @keyframes svnew{from{opacity:0;box-shadow:0 0 14px var(--accent)}}
 .sv-card-head{display:flex;align-items:center;gap:4px} .sv-card-head b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px} #soundview .sv-card-head button{padding:0 7px}
 .sv-card .sv-knob>span{flex-basis:54px} .sv-card .sv-knob>output{flex-basis:46px} .sv-card small{color:var(--dim)}
-.sv-add{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;padding:4px 6px;border:1px dashed var(--panelEdge);color:var(--dim);font-size:14px}
-.sv-add>div{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;align-self:stretch} .sv-add button{grid-column:span 2;overflow:hidden;white-space:nowrap} #soundview .sv-add button{padding:1px 2px} .sv-add button:nth-child(n+4){grid-column:span 3}
+.sv-add{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:4px} #soundview .sv-add button{padding:1px 8px;white-space:nowrap}
 /* docked at the right: a compact column, scrolled as a whole; two columns of settings when there is room */
+#dock,#soundview.side,#melodies.right{background-image:var(--grip);background-size:2px 35px;background-repeat:no-repeat;background-position:1px center}
 #soundview.side{position:fixed;left:auto;right:0;width:var(--dockw,310px);max-height:none;flex-direction:column;flex-wrap:nowrap;padding:6px 8px;background:var(--rowWhite);border:1px solid var(--panelEdge);border-radius:0;box-shadow:none;z-index:9;container-type:inline-size;scrollbar-width:thin;overscroll-behavior:contain}
 #soundview.side .sv-instrument,#soundview.side .sv-chain{flex:0 0 auto}
 #soundview.side .sv-instrument>.sv-head{margin-right:calc(-1 * min(var(--sbw,0px),8px))}
 #soundview.side .sv-chain{margin:4px 0 0;padding:4px 0 0;border-left:0;border-top:1px solid var(--control)}
 #soundview.side .sv-rows:not([hidden]){display:block;column-gap:6px} #soundview.side .sv-row{display:contents}
-@container (min-width:392px){#soundview.side .sv-rows:not([hidden]){columns:2}}
-#soundview.side .sv-box{margin:0 0 4px;break-inside:avoid}
+@container (min-width:392px){#soundview.side .sv-rows:not([hidden]){columns:2;column-rule:1px solid color-mix(in srgb,var(--panelEdge) 55%,transparent)}}
+#soundview.side .sv-box{margin:0 0 4px;break-inside:avoid;border-top:1px solid color-mix(in srgb,var(--panelEdge) 55%,transparent)}
+#soundview.side .sv-row:first-child>.sv-box:first-child{border-top:0}
 #soundview.side .sv-box h4{padding:1px 8px;line-height:15px}
 #soundview.side .sv-body{flex-direction:column;gap:2px;padding:3px 8px}
 #soundview.side .sv-curve,#soundview.side canvas.sv-pad{flex:0 0 55px;width:100%;height:55px;min-height:0}
 #soundview.side .sv-knob{height:18px} #soundview.side .sv-knob input[type=range]{height:16px}
 #soundview.side .sv-instrument .sv-knob>span{flex-basis:66px} #soundview.side .sv-instrument .sv-knob>output{flex-basis:52px}
 #soundview.side .sv-plugin p{margin:10px}
-#soundview.side .sv-cards{gap:6px} #soundview.side .sv-card,#soundview.side .sv-add{flex:1 1 170px;min-height:0}
-.phone #soundview .sv-box,.phone #soundview .sv-card,.phone #soundview .sv-add{flex:1 1 100%} .phone #soundview .sv-chain{margin:8px 0 0;padding:0;border:0} .phone .sv-knob{height:34px}
+#soundview.side .sv-cards{gap:6px} #soundview.side .sv-card{flex:1 1 170px;min-height:0}
+.phone #soundview .sv-box,.phone #soundview .sv-card{flex:1 1 100%} .phone #soundview .sv-chain{margin:8px 0 0;padding:0;border:0} .phone .sv-knob{height:34px}
 .phone #soundview .sv-chain .sv-head>button{display:none}
 .mbar,#pads,#toast{display:none}
 /* ---- phone (app: mobile.mjs) */
@@ -289,11 +321,14 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
  <button id="keys" title="Play with the computer keyboard">Keys</button><span id="octave"></span><div id="kb"></div>
  <label title="Extra delay correction for recording">Offset <input id="roff" type="number" value="0" step="5"> ms</label>
 </div>
+<aside id="melodies" aria-label="Melodies for inspiration"></aside>
+<div id="recorder" role="dialog" aria-label="Record a melody"></div>
 <div id="tabs">
  <button id="tabnotes">Notes</button><button id="tabsteps" title="Step sequencer (G)">Steps</button>
  <span class="space"></span>
  <button id="tabkb">Keyboard</button>
  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
+ <button id="tabmelodies" title="Melodies for inspiration">Melodies</button>
  <button id="tabmixer" title="Mixer (X)">Mixer</button>
 </div>
 <div id="foot">

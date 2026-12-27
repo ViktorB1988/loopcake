@@ -170,6 +170,7 @@ void MainComponent::cloudSignIn(const juce::String& server, std::function<void()
                 return;
             }
             Cloud::store(cloudFile(), { server, r.body.getProperty("user", name).toString(), token });
+            safe->syncMelodiesSoon();
             if (then)
                 then();
         });
@@ -530,5 +531,71 @@ void MainComponent::cloudLoad(const juce::String& server, const juce::String& id
         saveSession(true);
         if (cloudLink.old)
             sayStatus("Earlier version opened: auto-save is off until you save it.");
+    });
+}
+
+void MainComponent::syncMelodiesSoon(int ms)
+{
+    melodySyncAt = juce::jmin(melodySyncAt, juce::Time::currentTimeMillis() + ms);
+}
+
+// In the background and without questions. Without a sign-in, or when the server cannot be reached, the melodies stay
+// on this computer and the next try passes on what changed.
+void MainComponent::syncMelodies()
+{
+    const auto now = juce::Time::currentTimeMillis();
+    if (now < melodySyncAt || *melodySyncRunning)
+        return;
+    melodySyncAt = now + (melodiesOpen ? 60000 : 600000);   // (for what other computers change)
+    const auto session = Cloud::load(cloudFile(), cloudServer());
+    juce::var mine;
+    if (session.token.isEmpty() || !Melodies::readDocument(mine))
+        return;
+    *melodySyncRunning = true;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    juce::Thread::launch([safe, running = melodySyncRunning, session, mine = juce::JSON::toString(mine, true)]
+    {
+        const auto result = MelodySync::run(session, juce::JSON::parse(mine));
+        juce::MessageManager::callAsync([safe, running, session, mine, result]
+        {
+            *running = false;
+            if (safe == nullptr)
+                return;
+            auto& o = *safe;
+            if (!result.reply.ok())
+            {
+                if (result.reply.status == 401)
+                    Cloud::store(cloudFile(), { session.server, session.user, {} });
+                if (!o.melodySyncWarned && o.melodiesOpen)
+                {
+                    o.melodySyncWarned = true;
+                    o.sayStatus(result.reply.status == 404 ? juce::String("Melodies stay on this computer: the cloud server does not store them yet.")
+                                                           : "Melodies not synced with the cloud: " + result.reply.error());
+                }
+                return;
+            }
+            o.melodySyncWarned = false;
+            juce::var local;
+            if (!Melodies::readDocument(local))
+                return;
+            if (juce::JSON::toString(local, true) != mine)
+                o.syncMelodiesSoon(2000);   // changed here meanwhile: that goes up next
+            const auto merged = MelodySync::merge(local, result.doc);
+            if (MelodySync::same(merged, local))
+                return;
+            // Not under an open dialog, menu or drag: they refer to the cards by their place.
+            if (juce::Component::getCurrentlyModalComponent() != nullptr || o.recorderOpen.load()
+                || juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+            {
+                o.syncMelodiesSoon(3000);
+                return;
+            }
+            const bool visibleChange = !MelodySync::same(merged.getProperty("entries", {}), local.getProperty("entries", {}));
+            if (!Melodies::writeDocument(merged) || !visibleChange)
+                return;
+            o.reloadMelodies();
+            o.melodyPanel.refresh(o.melodiesRight, o.song.barBeats());
+            o.sayStatus("Melodies updated from the cloud.");
+        });
     });
 }

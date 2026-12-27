@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Palette.h"
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Sequencer.h"
@@ -109,6 +110,44 @@ public:
     std::function<void(int bar)> onRemoveBar;               // right-click on the ruler: remove that bar (0-based index)
     std::function<void(double beat)> onRemoveBeat;          // right-click on the ruler: remove the beat that starts there
     std::function<void(int track, int lane, double beat)> onLaneMenu;   // right-click on an empty spot of a lane
+    // Something dragged in from a panel: where it would land (track == number of tracks: a new one), and its outline there.
+    bool dropSpot(juce::Point<int> p, int& t, int& lane, double& beat) const
+    {
+        if (! isShowing() || p.x < headerW || p.x >= getWidth() || p.y < rulerH || p.y >= getHeight() - bottomCover)
+            return false;
+        t = trackAt(p.y);
+        if (t < 0)
+            return false;
+        lane = t < numTracks() && ! isCollapsed(t) ? laneAtY(t, p.y) : 0;
+        beat = juce::jmax(0.0, std::floor(xToBeat((float) p.x) / grid()) * grid());
+        return true;
+    }
+    void showDropPreview(int t, int lane, double beat, double length)
+    {
+        dropTrack = t; dropLane = lane; dropBeat = beat; dropLength = length;
+        juce::Component::repaint();
+    }
+    void clearDropPreview()
+    {
+        if (dropLength > 0.0)
+        {
+            dropLength = 0.0;
+            juce::Component::repaint();
+        }
+    }
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        if (dropLength <= 0.0)
+            return;
+        const bool fresh = dropTrack >= numTracks();
+        const float y = (float) (fresh ? laneTop(numTracks()) : clipTop(dropTrack, dropLane));
+        const float h = (float) (fresh ? 40 : laneHeight(dropTrack));
+        const juce::Rectangle<float> r(beatToX(dropBeat), y + 2.0f, wpx(dropBeat, dropLength), h - 4.0f);
+        g.setColour(Palette::accent.withAlpha(0.25f));
+        g.fillRoundedRectangle(r, 5.0f);
+        g.setColour(Palette::accent);
+        g.drawRoundedRectangle(r, 5.0f, 1.5f);
+    }
     void highlight(const std::vector<std::pair<int, int>>& clips);      // highlights exactly these clips
     void highlightFrom(double beat);                                    // every clip that starts at or after `beat`
     std::function<void(int marker, double beat)> onMoveMarker;   // a marker flag was dragged
@@ -383,6 +422,8 @@ private:
     float autoY(int t, int lane, float v) const { const float top = autoTop(t, lane), bot = autoBot(t, lane); return bot - v * (bot - top); }
     float autoValueAt(int t, int lane, float y) const { const float top = autoTop(t, lane), bot = autoBot(t, lane); return juce::jlimit(0.0f, 1.0f, (bot - y) / (bot - top)); }
     bool toggleOnUp = false;
+    int dropTrack = 0, dropLane = 0;              // the outline of what is being dragged in (dropLength 0: none)
+    double dropBeat = 0.0, dropLength = 0.0;
     bool dragGroup = false, groupMoving = false;   // several highlighted clips are being dragged
     double groupGrab = 0.0, groupDelta = 0.0;
     int groupGrabTrack = 0, groupGrabLane = 0, groupDTrack = 0, groupDLane = 0;

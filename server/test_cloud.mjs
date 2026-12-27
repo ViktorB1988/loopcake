@@ -65,6 +65,21 @@ const again = (await call('POST', 'invite', { invite: store.invite('anna'), pass
 assert.strictEqual((await call('GET', 'me', null, anna)).status, 401);
 assert.strictEqual((await call('GET', 'projects', null, again)).projects.length, 1);
 
+// the melodies: one document per account, with a revision
+assert.deepStrictEqual((await call('GET', 'melodies', null, again)).rev, 0);
+const melodies = JSON.stringify({ entries: [{ id: 'a', name: 'one' }] });
+assert.strictEqual((await call('PUT', 'melodies', { data: melodies, base: 0 }, again)).rev, 1);
+assert.strictEqual((await call('GET', 'melodies', null, again)).data, melodies);
+const outdated = await call('PUT', 'melodies', { data: melodies, base: 0 }, again);
+assert.strictEqual(outdated.status, 412);
+assert.strictEqual(outdated.rev, 1);
+assert.strictEqual((await call('PUT', 'melodies', { data: '{}', base: 1 }, again)).status, 400);
+assert.strictEqual((await call('PUT', 'melodies', { data: JSON.stringify({ entries: ['x'.repeat(5000)] }), base: 1 }, again)).status, 413);
+assert.ok((await call('GET', 'me', null, again)).used >= melodies.length);
+assert.strictEqual((await call('GET', 'melodies', null, bert)).rev, 0);   // (another account's are its own)
+assert.strictEqual((await call('GET', 'melodies')).status, 401);
+assert.strictEqual((await call('GET', 'projects', null, again)).projects.length, 1);
+
 // too many wrong passwords
 let status;
 for (let k = 0; k < 12; ++k) status = (await call('POST', 'login', { user: 'bert', password: 'wrong-password' })).status;

@@ -94,6 +94,12 @@ export const GROUPS = [
 
 // Outside the synth, cutoff and resonance are the instrument's tone and decay.
 export const groupTitle = (group, tr) => (group.special && tr ? instrumentName(tr) : group.title === 'Filter' && tr && M.INSTRUMENTS[tr.instrument] !== 'synth' ? 'Tone' : group.title);
+// A setting that does nothing as it stands (drawn paler, so that what shapes the sound shows at a glance).
+export const idle = (group, knob, tr) => {
+  if (group.title === 'Oscillator 2') return tr.patch.osc2Level < 0.005;
+  if (group.title !== 'Unison' && knob.name !== 'Glide' && !(group.title === 'Pitch LFO' && knob.name !== 'Freq')) return false;
+  return knob.get(tr) < 0.005;
+};
 export const knobName = (knob, tr) => {
   if (knob.extra !== undefined) return extrasOf(tr)[knob.extra]?.[0] ?? '';
   if (!tr || M.INSTRUMENTS[tr.instrument] === 'synth') return knob.name;

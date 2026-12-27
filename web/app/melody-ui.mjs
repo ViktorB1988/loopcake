@@ -1,0 +1,373 @@
+// "Melodies for inspiration" in the app (as Source/MainMelodies.cpp): the panel and where it is docked, listening to a
+// kept melody, the recorder, and keeping the collection the same as the one in the cloud. Listening and recording use an
+// engine of their own beside the project's, which is not touched.
+import * as M from '../model.mjs';
+import { writeSnapshot } from '../snapshot.mjs';
+import { local, viewWidth } from './scale.mjs';
+import { popupMenu, popupText, closePopup } from './popup.mjs';
+import { heardBeat } from './highlight.mjs';
+import { ITEMS } from './instruments.mjs';
+import { MelodyStore, readAll, addMelodies, renameMelody, setCategory, moveMelody, removeMelody, melodySound } from './melodies.mjs';
+import { syncStore } from './melody-sync.mjs';
+import { Take, recorderSound, COUNT_BEATS } from './melody-take.mjs';
+import { MelodiesPanel } from './melodies-panel.mjs';
+import { RecorderPanel } from './recorder-panel.mjs';
+
+export const MELODY_MIN = 230, MELODY_MAX = 700;
+const NO_COUNT_IN = -1e9;
+
+export class MelodyUi {
+  // h: { app, timeline, api (cloud), box, recorderBox, settings, set(key, value), layout(), status(text, err),
+  //      startAudio() -> promise of true, newEngine() -> promise of an EngineClient, sampleRate(), offset() (recording latency in s),
+  //      quantize() (grid in beats, 0: off), prepareRecorder() (stops what runs and closes what is open), phone() }
+  constructor(h) {
+    this.h = h; this.store = new MelodyStore(); this.list = [];
+    this.side = null;   // the second engine, made when first needed
+    this.token = 0; this.playing = null;
+    this.recorder = null; this.opening = false;
+    this.syncAt = Date.now() + 3000; this.syncing = false; this.warned = false; this.user = h.api.user;
+    this.panel = new MelodiesPanel(h.box, {
+      close: () => this.show(false),
+      dock: () => { h.set('melodiesRight', !h.settings.melodiesRight); this.layout(); },
+      record: () => this.openRecorder(),
+      preview: (id) => (this.playing === id ? this.stopPreview() : this.play(id)),
+      play: (id) => this.play(id),
+      add: (id) => this.addToActive(id),
+      rename: (id, x, y) => { const m = this.find(id); if (m) popupText(x, y, 'Rename melody', m.name, (name) => this.edit((d) => renameMelody(d, id, name)), 200); },
+      newCategory: (id, x, y) => popupText(x, y, 'Name of the new category', '', (name) => { if (name) this.edit((d) => setCategory(d, id, name)); }),
+      category: (id, name) => this.edit((d) => setCategory(d, id, name)),
+      reorder: (id, toId) => this.edit((d) => moveMelody(d, id, toId)),
+      remove: (id, x, y) => {
+        const m = this.find(id);
+        if (m) popupMenu(x, y, [`Delete "${m.name}" from your melodies? This cannot be undone.`, ['Delete', () => this.edit((d) => removeMelody(d, id))], ['Cancel', () => {}]]);
+      },
+      drag: (id, x, y) => {
+        const m = this.find(id), spot = m && h.timeline.dropSpot(x, y);
+        h.timeline.showDrop(spot ? { ...spot, length: m.clip.length } : null);
+      },
+      dragEnd: () => h.timeline.showDrop(null),
+      drop: (id, x, y) => { const spot = h.timeline.dropSpot(x, y); if (spot) this.addToTrack(id, spot.t, spot.lane, spot.beat); },
+    });
+    this.recorderPanel = new RecorderPanel(h.recorderBox, {
+      close: () => this.closeRecorder(),
+      save: () => this.saveRecording(),
+      record: () => this.record(false),
+      more: () => this.record(true),
+      play: () => this.recorderPlay(),
+      click: () => { const r = this.recorder; if (!r) return; this.clickOn = !this.clickOn; if (!r.playing) this.side.setMetronome(this.clickOn); this.renderRecorder(); },
+      instrument: (x, y) => this.chooseInstrument(x, y),
+    });
+    this.clickOn = false;
+    this.widthEdge(h.box);
+    setInterval(() => this.tick(), 1000);
+    window.addEventListener('focus', () => { if (this.isOpen) this.reload(); });   // (another window may have changed them)
+    // While the recorder is open it has Space (space-bar.mjs) and Esc; only the computer keys as a piano work beside them.
+    window.addEventListener('keydown', (e) => {
+      if (!this.recording) return;
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') { e.preventDefault(); this.closeRecorder(); }
+      else if ((e.ctrlKey || e.metaKey) && ['z', 'y', 'o', 'l'].includes(e.key.toLowerCase())) e.preventDefault();
+    }, true);
+  }
+
+  // ---- the panel
+  get isOpen() { return !!this.h.settings.melodiesOpen && !this.h.phone(); }
+  // True while the recorder is open: play, record and live notes are its.
+  get recording() { return !!this.recorder; }
+  find(id) { return this.list.find((m) => m.id === id); }
+  show(open) {
+    this.stopPreview();
+    this.h.set('melodiesOpen', open);
+    this.layout();
+    if (open) { this.reload(); this.syncSoon(); }
+  }
+  toggle() { this.show(!this.h.settings.melodiesOpen); }
+  // Puts the panel in its place: its own column left of what is docked right, or a strip above the bottom tabs.
+  layout() {
+    const open = this.isOpen, right = open && this.h.settings.melodiesRight, box = this.h.box;
+    box.style.display = open ? 'flex' : 'none';
+    box.classList.toggle('right', right);
+    document.body.classList.toggle('melright', right);
+    if (right) {
+      const wide = Math.min(this.h.settings.melodiesWidth, Math.max(MELODY_MIN, viewWidth() / 3));
+      document.body.style.setProperty('--melw', Math.round(wide) + 'px');
+      const top = local(document.getElementById('tl').getBoundingClientRect().top), bottom = local(document.getElementById('tabs').getBoundingClientRect().top);
+      box.style.top = top + 'px'; box.style.height = Math.max(0, bottom - top) + 'px';
+    } else box.style.top = box.style.height = '';
+    if (open && (right !== this.panel.right || this.barShown !== this.bar())) this.refreshPanel();
+  }
+  widthEdge(box) {
+    const onEdge = (e) => box.classList.contains('right') && local(e.clientX - box.getBoundingClientRect().left) < 8;
+    let from = null;
+    box.addEventListener('pointerdown', (e) => {
+      if (e.button || !onEdge(e)) return;
+      e.preventDefault(); e.stopPropagation(); box.setPointerCapture(e.pointerId);
+      from = { x: e.clientX, width: box.offsetWidth };
+    }, true);
+    box.addEventListener('pointermove', (e) => {
+      box.classList.toggle('sizing', !!from || onEdge(e));
+      if (!from) return;
+      e.stopPropagation();
+      this.h.set('melodiesWidth', Math.round(Math.min(MELODY_MAX, Math.max(MELODY_MIN, from.width - local(e.clientX - from.x)))));
+      this.h.layout();
+    }, true);
+    const done = () => { from = null; };
+    box.addEventListener('pointerup', done); box.addEventListener('pointercancel', done);
+  }
+  bar() { return M.barBeats(this.h.app.history.current); }
+  refreshPanel() { this.barShown = this.bar(); this.panel.refresh(this.list, this.barShown, !!this.h.settings.melodiesRight); }
+  apply(doc) {
+    this.list = readAll(doc);
+    if (this.playing && !this.find(this.playing)) this.stopPreview();
+    if (this.isOpen) this.refreshPanel();
+  }
+  async reload() {
+    try { this.apply(await this.store.load()); }
+    catch (e) { this.h.status('The melodies cannot be read: ' + e.message, true); }
+  }
+  // One change of the collection; fn(doc) returns the new document, or null. False: it could not be saved.
+  async edit(fn) {
+    try {
+      let changed = false;
+      const doc = await this.store.update((d) => { const next = fn(d); changed = !!next; return next; });
+      this.apply(doc);
+      if (changed) this.syncSoon(2000);   // (a few changes in a row go up together)
+      return true;
+    } catch (e) { this.h.status('The melodies could not be saved: ' + e.message, true); return false; }
+  }
+
+  async addSelection(sel) {
+    const song = this.h.app.history.current;
+    const sounds = sel.filter(([t, i]) => song.tracks[t]?.clips[i]).map(([t, i]) => melodySound(song.tracks[t], i));
+    if (!sounds.length || !await this.edit((d) => addMelodies(d, sounds))) return;
+    if (!this.h.phone()) this.show(true);
+    this.h.status(sounds.length === 1 ? 'Clip added to Melodies for inspiration' : sounds.length + ' clips added to Melodies for inspiration');
+  }
+  addToActive(id) {
+    const song = this.h.app.history.current, armed = this.h.app.armed;
+    this.addToTrack(id, song.tracks[armed] ? armed : song.tracks.length, 0, this.h.app.position());
+  }
+  // track == number of tracks: a new one, with the melody's own instrument and sound.
+  addToTrack(id, track, lane, beat) {
+    const app = this.h.app, m = this.find(id), song = app.history.current;
+    if (app.locked()) return this.h.status("Can't add while recording or exporting");
+    if (!m) return;
+    let next, t, i;
+    if (song.tracks[track]) {
+      const r = M.pasteClip(song, m.clip, track, beat, lane);
+      if (!r) return;
+      next = r.song; t = r.track; i = r.clip;
+    } else {
+      const n = song.tracks.length;
+      if (n >= M.MAX_TRACKS) return this.h.status('No room for another track');
+      const sources = []; sources[n] = m.sound;
+      const r = M.pasteFromProject(song, [[n, { ...M.copyClip(m.clip), start: Math.max(0, beat) }]], sources);
+      if (!r?.placed.length) return;
+      next = r.song; [t, i] = r.placed[0];
+    }
+    app.commit(next, 'Add melody', true);
+    app.arm(t);
+    this.h.timeline.setSelection([[t, i]]); this.h.timeline.reveal(t, i); app.selectionChanged();
+    this.h.status(`"${m.name}" added`);
+  }
+
+  // ---- the second engine
+  async engine() {
+    if (!await this.h.startAudio()) return null;
+    return this.side ??= this.h.newEngine().catch((e) => { this.side = null; this.h.status('Audio engine: ' + e.message, true); return null; })
+      .then((engine) => (this.side = engine));
+  }
+
+  // ---- listening to one melody
+  async play(id) {
+    const m = this.find(id);
+    if (!m) return;
+    this.stopPreview();
+    if (m.sound.instrument === M.INSTRUMENT_VST) return this.h.status('Plugin instruments cannot be played here: add the melody to a track to hear it');
+    const token = this.token, engine = await this.engine();
+    if (!engine || token !== this.token || this.recorder) return;
+    const now = this.h.app.history.current, from = this.panel.from.get(id) ?? 0;
+    const song = { ...M.newSong(), bpm: now.bpm, timeSigNum: now.timeSigNum, timeSigDen: now.timeSigDen, master: now.master,
+      tracks: [{ ...m.sound, mute: false, clips: [{ ...m.clip, muted: false }] }] };
+    const end = m.clip.length + song.bpm / 60 * 2;   // two seconds for it to ring out
+    let started = false;
+    this.playing = id; this.panel.setPlaying(id);
+    engine.onRecorded = null;
+    engine.onStatus = (s) => {
+      if (this.playing !== id) return;
+      if (s.beats < end) { if (s.beats >= from - 0.5) started = true; this.panel.setPosition(heardBeat(s.beats, engine.outputLatency, song.bpm)); }
+      else if (started) this.stopPreview();   // (not a report from before the start)
+    };
+    engine.setPlaying(false);
+    engine.loadSong(writeSnapshot(song));
+    engine.setArmed(-1); engine.setMetronome(false); engine.setCountInEnd(NO_COUNT_IN);
+    engine.setPosition(from); engine.setPlaying(true);
+  }
+  stopPreview() {
+    ++this.token;
+    if (!this.playing) return;
+    this.playing = null; this.panel.setPlaying(null);
+    this.side.onStatus = null;
+    this.side.stop(); this.side.panic();
+  }
+
+  // ---- the recorder
+  async openRecorder() {
+    const app = this.h.app;
+    if (this.recorder || this.opening) return;
+    if (app.locked()) return this.h.status("Can't open the recorder while recording or exporting");
+    this.opening = true;
+    try {
+      this.h.prepareRecorder();
+      this.stopPreview();
+      const engine = await this.engine();
+      if (!engine) return;
+      const song = app.history.current, tr = song.tracks[app.armed];
+      if (tr?.instrument === M.INSTRUMENT_VST) this.h.status('Plugin instruments are not available in the recorder');
+      this.recorder = { sound: recorderSound(tr), bpm: song.bpm, num: song.timeSigNum, den: song.timeSigDen, take: new Take(M.barBeats(song)),
+        playing: false, position: 0, seen: false, finishing: false, timer: 0 };
+      engine.onRecorded = (events) => { this.recorder?.take.events.push(...events); };
+      engine.onStatus = (s) => this.recorderStatus(s);
+      engine.stop(); engine.panic(); engine.setArmed(0); engine.setClickStep(this.h.settings.clickStep); engine.setMetronome(this.clickOn);
+      engine.setMidiLatency(this.h.midiLatency);
+      this.publish();
+      this.recorderPanel.show(true);
+      this.renderRecorder();
+    } finally { this.opening = false; }
+  }
+  // The engine gets the recorder's one track, with what there is of the take.
+  publish() {
+    const r = this.recorder;
+    this.side.loadSong(writeSnapshot({ ...M.newSong(), bpm: r.bpm, timeSigNum: r.num, timeSigDen: r.den, tracks: [r.take.has ? r.take.withClip(r.sound) : r.sound] }), true);
+  }
+  renderRecorder() {
+    const r = this.recorder;
+    if (!r) return;
+    this.recorderPanel.buttons({ recording: r.take.recording && !r.finishing, playing: r.playing, has: r.take.has || r.take.recording, clickOn: this.clickOn,
+      instrument: r.sound.instrument, busy: r.finishing });
+    this.drawRecorder();
+  }
+  drawRecorder() {
+    const r = this.recorder;
+    this.recorderPanel.draw({ notes: r.take.all(r.position), bar: r.take.bar, position: r.position, from: r.take.from, recording: r.take.recording && !r.finishing, playing: r.playing });
+  }
+  recorderStatus(s) {
+    const r = this.recorder;
+    if (!r || r.finishing || (!r.playing && !r.take.recording)) return;
+    r.position = s.beats;
+    if (r.playing) {
+      if (s.beats <= r.take.length() + 0.5) r.seen = true;
+      else if (r.seen) return this.recorderStop();
+    }
+    this.drawRecorder();
+  }
+  // Record (a new take, or `append`: more of it), or stop.
+  record(append = true) {
+    const r = this.recorder, engine = this.side;
+    if (!r || r.finishing) return;
+    if (r.take.recording) return this.recorderStop();
+    this.recorderStop();
+    const from = r.take.start(append, { bpm: r.bpm, sampleRate: this.h.sampleRate(), offsetSeconds: this.h.offset() });
+    this.publish();
+    r.position = from - COUNT_BEATS;
+    engine.setMetronome(this.clickOn);
+    engine.beats = r.position;
+    engine.startRecording(from, COUNT_BEATS);
+    this.renderRecorder();
+  }
+  recorderStop() {
+    const r = this.recorder, engine = this.side;
+    if (!r || r.finishing) return;
+    const end = r.position;
+    engine.stop(); engine.panic();
+    r.playing = false;
+    if (r.take.recording) {
+      r.finishing = true;   // the engine hands over the last block's events a moment after stopping
+      r.timer = setTimeout(() => {
+        r.take.stop(end, this.h.quantize());
+        r.finishing = false; r.position = 0;
+        this.publish(); this.renderRecorder();
+      }, 200);
+    }
+    this.renderRecorder();
+  }
+  recorderPlay() {
+    const r = this.recorder, engine = this.side;
+    if (!r || r.finishing) return;
+    if (r.take.recording || r.playing) return this.recorderStop();
+    if (!r.take.has) return;
+    this.publish();
+    r.playing = true; r.seen = false; r.position = 0;
+    engine.setMetronome(false); engine.setCountInEnd(NO_COUNT_IN); engine.setPosition(0); engine.setPlaying(true);
+    this.renderRecorder();
+  }
+  // Space: stops a playback, else records or stops.
+  space() {
+    if (this.recorder.playing) this.recorderPlay(); else this.record(true);
+  }
+  // Live notes go to the recorder while it is open.
+  midi(status, pitch, velocity, time) { this.side.midi(status, pitch, velocity, time); }
+
+  chooseInstrument(x, y) {
+    const groups = [...new Set(ITEMS.map((it) => it.category))];
+    popupMenu(x, y, groups.map((group) => [group, { sub: ITEMS.filter((it) => it.category === group).map((it) => [it.label, () => {
+      const r = this.recorder;
+      if (!r || r.take.recording) return;
+      // that instrument as it comes, without the old one's settings
+      const tr = M.newTrack();
+      r.sound = M.setTrackInstrument({ ...M.newSong(), tracks: [tr] }, 0, it.index)?.song.tracks[0] ?? tr;
+      this.publish(); this.renderRecorder();
+    }, { checked: it.index === this.recorder?.sound.instrument }]) }]));
+  }
+  async saveRecording() {
+    const r = this.recorder;
+    if (!r || r.saving || r.finishing || r.take.recording || !r.take.has) return;
+    const sound = r.take.withClip(r.sound);
+    r.saving = true;   // (a second click must not add it twice)
+    const saved = await this.edit((d) => addMelodies(d, [sound]));
+    r.saving = false;
+    if (!saved) return;   // (the recorder stays: nothing is lost)
+    this.closeRecorder(false);
+    this.h.status('Recording saved to Melodies for inspiration');
+  }
+  closeRecorder(ask = true) {
+    const r = this.recorder;
+    if (!r) return;
+    if (ask && (r.take.has || r.take.recording)) {
+      this.recorderStop();
+      const box = this.h.recorderBox.firstElementChild.getBoundingClientRect();
+      return popupMenu(box.left + box.width / 3, box.top + box.height / 3,
+        ['Close without saving? The recording will be lost.', ['Discard', () => this.closeRecorder(false)], ['Keep', () => {}]]);
+    }
+    clearTimeout(r.timer);
+    closePopup();
+    this.side.onStatus = null; this.side.onRecorded = null;
+    this.side.stop(); this.side.panic(); this.side.setArmed(-1);
+    this.recorder = null;
+    this.recorderPanel.show(false);
+  }
+
+  // ---- the cloud (in the background and without questions; without a sign-in or a server the melodies stay here)
+  syncSoon(ms = 0) { this.syncAt = Math.min(this.syncAt, Date.now() + ms); }
+  async tick() {
+    const user = this.h.api.user;
+    if (user !== this.user) { this.user = user; this.warned = false; this.syncSoon(); }
+    if (this.isOpen && this.barShown !== this.bar()) this.refreshPanel();
+    if (!user || this.syncing || Date.now() < this.syncAt) return;
+    this.syncing = true;
+    this.syncAt = Date.now() + (this.isOpen ? 60000 : 600000);   // (for what other computers change)
+    try {
+      const { changed, again } = await syncStore(this.h.api, this.store);
+      this.warned = false;
+      if (again) this.syncSoon(2000);   // changed here meanwhile: that goes up next
+      if (changed) { await this.reload(); this.h.status('Melodies updated from the cloud.'); }
+    } catch (e) {
+      if (!this.warned && this.isOpen) {
+        this.warned = true;
+        this.h.status(e.status === 404 ? 'Melodies stay in this browser: the cloud server does not store them yet.' : 'Melodies not synced with the cloud: ' + e.message, true);
+      }
+    } finally { this.syncing = false; }
+  }
+  // Called once, when the page is ready.
+  start() { this.layout(); this.reload(); }
+}

@@ -173,6 +173,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(41, "Piano roll\tEnter", hasClip, o.pianoRollOpen);
             m.addItem(46, "Step sequencer\tG", true, o.stepsOpen);
             m.addItem(42, "Mixer\tX", true, o.mixerOpen);
+            m.addItem(900, "Melodies for inspiration", true, o.melodiesOpen);
             m.addSeparator();
             {
                 juce::PopupMenu zoom, look;
@@ -357,6 +358,8 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 60: case 61: case 62: case 63: o.quantizeIndex = id - 60; o.quantizeRec = true; o.updateQuantizeButton(); break;
         case 70: o.toggleChordMode(); break;
         case 42: o.toggleMixer(); break;
+        case 900: o.showMelodies(! o.melodiesOpen); return;
+        case 901: o.addSelectionToMelodies(); return;
         case 46: if (o.stepsOpen) o.closeSteps(); else o.openSteps(); break;
         case 43: o.timeline.zoomBy(1.25); break;
         case 44: o.timeline.zoomBy(0.8); break;

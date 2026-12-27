@@ -1,6 +1,7 @@
 // The files behind the cloud service: accounts, invites, sign-ins and projects, all below one data folder. No database.
 //   users.json  { name: { id, salt, hash, created } }      invites.json { sha256(token): { name, expires } }
 //   tokens.json { sha256(token): { user, device, used } }  projects/<user id>/<project id>/{meta.json, <rev>.dawproj}
+//   projects/<user id>/melodies.json { rev, data }         (the "Melodies for inspiration", one document per account)
 // Everything but password hashing is synchronous, so two requests of the one server process never interleave.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -116,6 +117,24 @@ export class Store {
   }
   names() { return Object.entries(this.read('users.json')).map(([name, u]) => ({ name, used: this.used(u), created: u.created })); }
 
+  // ---- melodies (the apps merge them; here they are only kept, with a revision like a project's)
+  melodies(user) {
+    const m = this.read(path.join('projects', user.id, 'melodies.json'));
+    return { rev: m.rev ?? 0, data: m.data ?? null };
+  }
+  melodiesSize(m) { return m.data ? Buffer.byteLength(m.data) : 0; }
+  putMelodies(user, { data, base }) {
+    let doc;
+    try { doc = JSON.parse(data); } catch { /* not JSON */ }
+    if (typeof data !== 'string' || !doc || !Array.isArray(doc.entries)) fail(400, 'These are not Loopcake melodies.');
+    const m = this.melodies(user);
+    if (base !== m.rev) fail(412, 'The melodies were changed somewhere else in the meantime.', { rev: m.rev });
+    if (this.used(user) - this.melodiesSize(m) + Buffer.byteLength(data) > this.quota) fail(413, 'Your cloud storage is full.');
+    fs.mkdirSync(path.join(this.dir, 'projects', user.id), { recursive: true, mode: 0o700 });
+    this.save(path.join('projects', user.id, 'melodies.json'), { rev: m.rev + 1, data });
+    return { rev: m.rev + 1 };
+  }
+
   // ---- projects
   folder(user, id) {
     if (!ID.test(id)) fail(404, 'No such project.');
@@ -135,7 +154,7 @@ export class Store {
     }).sort((a, b) => b.modified - a.modified);
   }
   used(user) {
-    return this.list(user).reduce((n, p) => n + this.meta(user, p.id).versions.reduce((a, v) => a + v.size, 0), 0);
+    return this.list(user).reduce((n, p) => n + this.meta(user, p.id).versions.reduce((a, v) => a + v.size, 0), this.melodiesSize(this.melodies(user)));
   }
   load(user, id, rev) {
     const m = this.meta(user, id), want = rev ?? m.rev;

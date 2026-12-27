@@ -1,6 +1,7 @@
 // The Windows cloud client against a running service: CloudClientTest <server> <user> <password>
 // (start one with `node server/cloud.mjs` on a throw-away LOOPCAKE_DATA and invite the user first).
 #include "../Source/Cloud.h"
+#include "../Source/MelodySync.h"
 #include <iostream>
 
 static int failures = 0;
@@ -47,6 +48,37 @@ int main(int argc, char** argv)
     check(Cloud::load(temp.getFile(), "https://example.com").token == "old-token", "and keeps its sign-in");
     check(Cloud::legacyServer(temp.getFile()) == "https://example.com", "also after switching");
 
+    const auto entry = [](const char* id, const char* name, int changed)
+    { return object({ { "id", id }, { "name", name }, { "changed", changed } }); };
+    const auto doc = [](juce::Array<juce::var> entries, juce::var deleted = {}, int ordered = 0)
+    { return MelodySync::document(entries, deleted, ordered); };
+    const auto names = [](const juce::var& d)
+    {
+        juce::String s;
+        for (const auto& e : *d.getProperty("entries", {}).getArray())
+            s << e.getProperty("name", {}).toString() << " ";
+        return s.trim();
+    };
+    check(names(MelodySync::merge(doc({ entry("n", "new", 5), entry("a", "a", 1) }), doc({ entry("a", "a", 1), entry("b", "b", 1) }))) == "new a b", "both sides are kept");
+    check(names(MelodySync::merge(doc({ entry("a", "old", 1) }), doc({ entry("a", "renamed", 2) }))) == "renamed", "the later change counts");
+    check(names(MelodySync::merge(doc({ entry("a", "renamed", 3) }), doc({ entry("a", "old", 1) }))) == "renamed", "also when it is mine");
+    check(names(MelodySync::merge(doc({}, object({ { "a", 9 } })), doc({ entry("a", "a", 1), entry("b", "b", 1) }))) == "b", "removed stays removed");
+    check(names(MelodySync::merge(doc({ entry("b", "b", 1), entry("a", "a", 1) }, {}, 7), doc({ entry("a", "a", 1), entry("b", "b", 1) }))) == "b a", "my new order");
+    check(names(MelodySync::merge(doc({ entry("b", "b", 1), entry("a", "a", 1) }), doc({ entry("a", "a", 1), entry("b", "b", 1) }, {}, 7))) == "a b", "their new order");
+    const auto once = MelodySync::merge(doc({ entry("a", "a", 1) }, object({ { "z", 4 } })), {});
+    check(MelodySync::same(MelodySync::merge(once, once), once), "merging again changes nothing");
+
+    const auto two = doc({ entry("a", "a", 1), entry("b", "b", 1) });
+    const auto stale = MelodySync::edited(two, { entry("a", "renamed", 0) }, {}, 9);
+    check(names(stale) == "renamed b" && stale.getProperty("deleted", {}).getDynamicObject()->getProperties().size() == 0,
+          "what the list does not have is not deleted");
+    const auto less = MelodySync::edited(two, { entry("a", "a", 0) }, { "b" }, 9);
+    check(names(less) == "a" && (int) less.getProperty("deleted", {}).getProperty("b", 0) == 9, "a deletion is noted");
+    check(names(MelodySync::edited(less, { entry("b", "b", 0), entry("a", "a", 0) }, {}, 10)) == "a", "a stale list does not bring it back");
+    check((int) MelodySync::edited(two, { entry("b", "b", 0), entry("a", "a", 0) }, {}, 9).getProperty("ordered", 0) == 9, "a new order is noted");
+    check((int) MelodySync::edited(two, { entry("n", "n", 0), entry("a", "a", 0), entry("b", "b", 0) }, {}, 9).getProperty("ordered", 0) == 0,
+          "adding is not sorting");
+
     if (argc > 3)
     {
         Cloud::Session s { Cloud::cleanServer(argv[1]), argv[2], {} };
@@ -67,6 +99,13 @@ int main(int argc, char** argv)
         check(Cloud::call(s, "GET", "projects").body.getProperty("projects", {}).size() >= 1, "list");
         check(Cloud::call(s, "DELETE", path).ok(), "delete");
         check(Cloud::call(s, "GET", path).status == 404, "gone");
+        const auto first = MelodySync::run(s, doc({ entry("a", "a", 1) }));
+        check(first.reply.ok(), "melodies go up");
+        const auto second = MelodySync::run(s, doc({ entry("b", "b", 1) }));
+        check(second.reply.ok() && names(second.doc) == "b a", "a second computer gets both");
+        const auto third = MelodySync::run(s, doc({ entry("a", "a", 1) }, object({ { "b", 2 } })));
+        check(third.reply.ok() && names(third.doc) == "a", "a removal is passed on");
+        check(names(MelodySync::run(s, doc({ entry("b", "b", 1) })).doc) == "a", "and it does not come back");
         check(Cloud::call(s, "POST", "logout", object({})).ok(), "sign out");
         const auto out = Cloud::call(s, "GET", "me");
         check(out.status == 401 && out.error().isNotEmpty(), "signed out");

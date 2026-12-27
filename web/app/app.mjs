@@ -38,6 +38,7 @@ import { isDrums } from './steps-model.mjs';
 import * as files from './local-file.mjs';
 import { heardBeat, clipSounds, trackActivity, canSound, nothingSelected } from './highlight.mjs';
 import { splitColumn } from './column.mjs';
+import { MelodyUi } from './melody-ui.mjs';
 import { loadText } from './load-meter.mjs';
 import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS, DOCK_MIN, DOCK_MAX } from './settings.mjs';
 
@@ -161,6 +162,7 @@ const app = {
   // ---- clipboard (outlives tab changes)
   clipboard: null, clipboardFrom: null,   // { tab, tracks }: the project the clips were copied in and its tracks
   canPaste() { return !!this.clipboard; },
+  addToMelodies() { melodies?.addSelection(timeline.sel); },
   copy() {
     const g = copyClips(history.current, timeline.sel);
     if (!g) { setStatus('Highlight a clip to copy it'); return false; }
@@ -343,6 +345,7 @@ const chords = new Chords(sendNote, () => scaleMask(chordKey(history.current, ap
   () => { const song = history.current, tr = song.tracks[app.armed]; return song.keyLock >= 0 && !(tr && isDrums(tr)) ? scaleMask(song.keyLock) : 0; });
 // Every note that sounds (after key lock and chord mode): to the engine, and into the step being recorded.
 function sendNote(status, pitch, velocity, time) {
+  if (melodies?.recording) return melodies.midi(status, pitch, velocity, time);
   engine?.midi(status, pitch, velocity, time);
   if (!stepRec.on) return;
   if ((status & 0xf0) === 0x90 && velocity > 0) stepRec.noteOn(pitch, velocity / 127);
@@ -491,6 +494,7 @@ widthEdge($('dock'), () => true);
 widthEdge($('soundview'), () => soundView.right);
 // Between the top bar and the bottom tabs: the instrument list, the Sound view docked right, or the one above the other.
 function placeColumn() {
+  melodies?.layout();
   const listed = dockShowing(), right = soundView.isOpen && soundView.right;
   document.body.classList.toggle('column', listed || right);
   const grip = $('sidegrip');
@@ -729,6 +733,7 @@ function stopTransport() {
   if (rec) finishRecording();
 }
 function togglePlay() {
+  if (melodies?.recording) return melodies.recorderPlay();   // (the controller's transport works the recorder then)
   if (!ready) return whenReady(togglePlay);
   if (playing) return stopTransport();
   stopStepRecording();
@@ -818,6 +823,7 @@ $('rec').onclick = (e) => {
   recHeld = false;
   if (endsHold) return;
   dropRecordHold();
+  if (melodies?.recording) return melodies.record();
   if (playing) stopTransport(); else if (steps.isOpen) toggleStepRecording(); else startRecording();
 };
 $('metro').onclick = () => { $('metro').classList.toggle('on'); engine?.setMetronome($('metro').classList.contains('on')); };
@@ -957,7 +963,7 @@ function exportSong(kind) {
   worker.onerror = (e) => done('WAV export failed: ' + (e.message || 'the worker did not start'), true);
   worker.postMessage({ snapshot: writeSnapshot(song), song, wasmUrl: new URL('../host/engine.wasm', location.href).href });
 }
-spaceBar(window, () => (stepRec.on ? stepRec.advance(1) : togglePlay()));   // Space: from anywhere in the app
+spaceBar(window, () => (melodies?.recording ? melodies.space() : stepRec.on ? stepRec.advance(1) : togglePlay()));   // Space: from anywhere in the app
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -1120,6 +1126,7 @@ $('tabkb').onclick = toggleKeyboard;
 $('tabnotes').onclick = toggleNotes;
 $('tabsteps').onclick = toggleSteps;
 $('tabmixer').onclick = toggleMixer;
+$('tabmelodies').onclick = (e) => { melodies.toggle(); e.currentTarget.blur(); };
 for (const [id, key] of [['followline', 'followLine'], ['followclip', 'followClip']]) $(id).onclick = (e) => { app.setFollow(key, !settings[key]); e.currentTarget.blur(); };
 showFollow();
 $('sclose').onclick = closeSteps;
@@ -1258,7 +1265,8 @@ menuBar($('menubar'), [
     ['Metronome', '', { sub: metronomeItems }], ['Recording', '', { sub: recordingItems }]]],
   ['View', [['Piano roll', 'Enter', toggleNotes, () => roll.isOpen || hasClip(), () => roll.isOpen],
     ['Step sequencer', 'G', toggleSteps, null, () => steps.isOpen], ['Mixer', 'X', toggleMixer, null, () => mixer.isOpen],
-    ['Keyboard', '', toggleKeyboard, null, () => $('kbwrap').style.display === 'flex'], null,
+    ['Keyboard', '', toggleKeyboard, null, () => $('kbwrap').style.display === 'flex'],
+    ['Melodies for inspiration', '', () => melodies.toggle(), null, () => melodies.isOpen], null,
     ['Zoom', '', { sub: [['In', press('zin'), { shortcut: '+' }], ['Out', press('zout'), { shortcut: '-' }], ['Reset', resetZoom, { shortcut: '0' }]] }],
     ['Appearance', '', { sub: appearanceItems }]]],
   ['Settings', [['MIDI input devices...', '', () => { input.startMidi(); const r = $('menubar').getBoundingClientRect(); midiMenu(r.left + r.width / 3, r.bottom + 2); }],
@@ -1307,12 +1315,28 @@ function showNothing() {
   steps.redraw();
 }
 app.drawn = () => { showNothing(); mobile.sync(); };
+// ---- "Melodies for inspiration" (melody-ui.mjs)
+var melodies = new MelodyUi({
+  app, timeline, api: cloudApi, box: $('melodies'), recorderBox: $('recorder'), settings, midiLatency: QUEUE_LATENCY,
+  set: (key, value) => { set(key, value); $('tabmelodies').classList.toggle('on', !!settings.melodiesOpen); },
+  layout: () => placeColumn(),
+  status: (text, err) => setStatus(text, err),
+  startAudio: () => startAudio(),
+  newEngine: () => EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' }),
+  sampleRate: () => ctx.sampleRate,
+  offset: () => recordingOffset(),
+  quantize: () => +$('rq').value,
+  prepareRecorder: () => { stopTransport(); stopStepRecording(); picker.cancel(); dock.restore(); input.releaseAll(); engine?.panic(); closePopup(); },
+  phone: () => matchMedia(PHONE).matches,
+});
+$('tabmelodies').classList.toggle('on', !!settings.melodiesOpen);
 // The tabs of the last visit, the one in front as it was left.
 projects.tabs.forEach((tab) => views.seen(tab));
 if (projects.current.view) { showView(); timeline.view.clampScroll(); timeline.redraw(); }
 soundView.docked = settings.soundPinned; soundView.side = settings.soundPinned && settings.soundRight;
 if (settings.soundPinned && settings.soundOpen && !matchMedia(PHONE).matches) soundView.open(app.armed);
 refreshDock();
+melodies.start();
 new ResizeObserver(() => placeColumn()).observe($('tl'));
 matchMedia(PHONE).addEventListener('change', () => { if (matchMedia(PHONE).matches) soundView.close(); refreshDock(); });
 keepView(); lastSaved = projects.serialize();

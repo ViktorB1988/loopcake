@@ -80,6 +80,8 @@ export class Picker {
     const at = this.shown[this.lit], group = this.input.value ? '' : at?.category;
     if (group !== this.listed) {
       this.listed = group; this.list.textContent = ''; this.list.scrollTop = 0;
+      // the type stands over its entries (not while searching)
+      if (group) this.list.append(Object.assign(document.createElement('div'), { className: 'kind', textContent: group }));
       this.shown.forEach((it, k) => {
         if (group && it.category !== group) return;
         const b = button('item' + (it.index === this.current ? ' current' : ''), it.label);
@@ -98,7 +100,7 @@ export class Picker {
       });
       if (!this.list.firstChild) this.list.textContent = 'Nothing found';
     }
-    for (const b of this.list.children) b.classList.toggle('lit', this.rowLit && +b.dataset.at === this.lit);
+    for (const b of this.list.querySelectorAll('.item')) b.classList.toggle('lit', this.rowLit && +b.dataset.at === this.lit);
     this.mark();
     for (const b of this.types.children) b.classList.toggle('on', b.textContent === at?.category);
   }
@@ -124,7 +126,7 @@ export class Picker {
     const heard = this.tried ?? this.current;   // its type shows the bars too while it sounds
     const type = this.items?.find((it) => it.index === heard && !this.hooks?.first?.includes(it))?.category;
     for (const b of this.types?.children ?? []) b.classList.toggle('playing', b.textContent === type);
-    for (const b of this.list?.children ?? []) {
+    for (const b of this.list?.querySelectorAll('.item') ?? []) {
       const on = this.tried !== null && +b.dataset.index === this.tried, has = b.querySelector('.use');
       b.classList.toggle('trying', on);
       if (on && !has) {
@@ -167,6 +169,7 @@ export class Picker {
     this.lit = k; this.rowLit = true; this.render();
     const row = this.row();
     row?.scrollIntoView({ block: 'nearest' });
+    if (row?.previousElementSibling?.className === 'kind') this.list.scrollTop = 0;   // the heading comes into view too
     if (!typing) row?.focus({ preventScroll: true });
     this.preview();
   }

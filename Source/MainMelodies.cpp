@@ -1,0 +1,351 @@
+#include "MainComponent.h"
+#include <map>
+#include "../engine/SongEdit.h"
+
+// "Melodies for inspiration": clips kept for all projects, and the panel that lists them.
+
+void MainComponent::showMelodies(bool open)
+{
+    melodiesOpen = open;
+    stopMelodyPreview();   // (the list is read anew, or goes away)
+    if (open)
+        reloadMelodies();
+    if (open)
+        syncMelodiesSoon();
+    timeline.clearDropPreview();
+    resized();
+    repaint();
+}
+
+void MainComponent::reloadMelodies()
+{
+    std::vector<Melody> list;
+    if (! Melodies::load(list))
+        return sayStatus("The melodies file cannot be read");
+    for (auto& m : list)
+        for (const auto& old : melodies)
+            if (old.id == m.id)
+                m.from = old.from;
+    stopMelodyPreview();
+    melodies = std::move(list);
+}
+
+int MainComponent::melodyIndex(const juce::String& id) const
+{
+    for (int i = 0; i < (int) melodies.size(); ++i)
+        if (melodies[(size_t) i].id == id)
+            return i;
+    return -1;
+}
+
+bool MainComponent::saveMelodies(const juce::StringArray& removed)
+{
+    stopMelodyPreview();   // (the cards may have changed places)
+    const bool saved = Melodies::save(melodies, removed);
+    if (! saved)
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Melodies for inspiration",
+                                               "The melodies could not be saved.");
+    else
+        syncMelodiesSoon(2000);   // (a few changes in a row go up together)
+    reloadMelodies();
+    melodyPanel.refresh(melodiesRight, song.barBeats());
+    return saved;
+}
+
+void MainComponent::addSelectionToMelodies()
+{
+    const auto sel = timeline.allSelected();
+    std::vector<Melody> kept;
+    if (! Melodies::load(kept))
+        return sayStatus("The melodies file cannot be read: nothing was added");
+    captureVstStates();   // so a plugin's preset travels along
+    int added = 0;
+    for (const auto& [t, i] : sel)
+    {
+        if (! SongEdit::validClip(song, t, i))
+            continue;
+        Melody m;
+        m.sound = song.tracks[(size_t) t];
+        Clip clip = m.sound.clips[(size_t) i];
+        clip.start = 0.0;
+        clip.lane = 0;
+        clip.fresh = false;
+        m.sound.clips = { clip };
+        m.sound.volumeAuto.clear();
+        m.sound.laneAuto.clear();
+        m.sound.autoSlot = -1;
+        m.name = clip.name.empty() ? juce::String(instrumentLabel(m.sound.instrument)) + " " + juce::String((int) kept.size() + 1)
+                                   : juce::String(clip.name);
+        kept.insert(kept.begin(), std::move(m));   // the newest first
+        ++added;
+    }
+    if (added == 0)
+        return;
+    melodies = std::move(kept);
+    if (! saveMelodies())
+        return;
+    showMelodies(true);
+    sayStatus(added == 1 ? juce::String("Clip added to Melodies for inspiration") : juce::String(added) + " clips added to Melodies for inspiration");
+}
+
+void MainComponent::stopMelodyPreview()
+{
+    melodyPreview.stop();
+    melodyPanel.setPlaying(-1);
+}
+
+void MainComponent::previewMelody(int index)
+{
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    if (melodyPanel.getPlaying() == index)
+        return stopMelodyPreview();
+    playMelody(index);
+}
+
+void MainComponent::playMelody(int index)
+{
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    stopMelodyPreview();
+    const auto& m = melodies[(size_t) index];
+    if (m.sound.instrument == Instrument::vst)
+        return sayStatus("Plugin instruments cannot be played here: add the melody to a track to hear it");
+    auto one = std::make_shared<Song>();
+    one->bpm = song.bpm;
+    one->timeSigNum = song.timeSigNum;
+    one->timeSigDen = song.timeSigDen;
+    one->masterVolume = song.masterVolume;
+    one->tracks = { m.sound };
+    one->tracks.front().mute = false;
+    one->tracks.front().clips.front().muted = false;
+    melodyPreview.start(one, m.from);
+    melodyPanel.setPlaying(index);
+}
+
+// track == number of tracks: a new one, with the melody's own instrument and sound.
+void MainComponent::addMelody(int index, int track, int lane, double beat)
+{
+    if (tracksLocked())
+        return sayStatus("Can't add while recording or exporting");
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    const auto& m = melodies[(size_t) index];
+    Clip clip = m.clip();
+    std::pair<int, int> placed;
+    if (SongEdit::validTrack(song, track))
+    {
+        const auto r = SongEdit::pasteClip(song, clip, track, beat, lane);
+        if (! r)
+            return;
+        publishSong();
+        placed = { r.track, r.clip };
+    }
+    else
+    {
+        const int n = (int) song.tracks.size();
+        if (n >= maxTracks)
+            return sayStatus("No room for another track");
+        std::vector<Track> sources((size_t) n + 1);
+        sources.back() = m.sound;
+        clip.start = juce::jmax(0.0, beat);
+        const auto made = SongEdit::pasteFromProject(song, { { n, clip } }, sources);
+        if (made.empty())
+            return;
+        publishSong();
+        syncEngines();   // (the new track needs its instrument)
+        placed = made.front();
+    }
+    setArmedTrack(placed.first);
+    timeline.extraSel.clear();
+    timeline.selectedClipTrack = placed.first;
+    timeline.selectedClip = placed.second;
+    timeline.ensureTrackVisible(placed.first);
+    timeline.showBeat(song.tracks[(size_t) placed.first].clips[(size_t) placed.second].start);
+    timeline.repaint();
+    sayStatus("\"" + m.name + "\" added");
+}
+
+void MainComponent::renameMelody(int index)
+{
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    auto* w = new juce::AlertWindow("Rename melody", "Name:", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor("name", melodies[(size_t) index].name);
+    w->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), w, id = melodies[(size_t) index].id](int result)
+    {
+        const auto name = w->getTextEditorContents("name").trim();
+        if (result != 1 || safe == nullptr || name.isEmpty())
+            return;
+        if (const int i = safe->melodyIndex(id); i >= 0)
+        {
+            safe->melodies[(size_t) i].name = name;
+            safe->saveMelodies();
+        }
+    }), true);
+}
+
+void MainComponent::setMelodyCategory(int index, const juce::String& category)
+{
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    melodies[(size_t) index].category = category;
+    saveMelodies();
+}
+
+void MainComponent::askMelodyCategory(int index)
+{
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    auto* w = new juce::AlertWindow("New category", "Name of the category:", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor("name", {});
+    w->addButton("Create", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), w, id = melodies[(size_t) index].id](int result)
+    {
+        const auto name = w->getTextEditorContents("name").trim();
+        if (result == 1 && safe != nullptr && name.isNotEmpty())
+            safe->setMelodyCategory(safe->melodyIndex(id), name);
+    }), true);
+}
+
+void MainComponent::openMelodyRecorder()
+{
+    if (tracksLocked())
+        return sayStatus("Can't open the recorder while recording or exporting");
+    if (sequencer.isPlaying())
+        togglePlay();
+    stopMelodyPreview();
+    endInstrumentTrial();
+    // It starts with the sound of the active track (a plugin's place is taken by the synth).
+    Track sound;
+    if (SongEdit::validTrack(song, armedTrack))
+        sound = song.tracks[(size_t) armedTrack];
+    sound.clips.clear();
+    sound.volumeAuto.clear();
+    sound.laneAuto.clear();
+    sound.mute = false;
+    sound.autoSlot = -1;
+    if (sound.instrument == Instrument::vst)
+    {
+        sound.instrument = Instrument::synth;
+        sayStatus("Plugin instruments are not available in the recorder");
+    }
+    melodyRecorder.open(sound, song.bpm, song.timeSigNum, song.timeSigDen, sequencer.getClickStep());
+    sequencer.requestRelease();   // (keys still down on the track are let go)
+    sequencer.divertTo = &melodyRecorder.input;
+    recorderOpen = true;
+    recorderPanel.setBars(song.timeSigNum, song.timeSigDen);
+    recorderPanel.setVisible(true);
+    recorderPanel.toFront(false);
+    recorderPanel.opened();
+    grabKeyboardFocus();
+}
+
+void MainComponent::closeMelodyRecorder(bool keepQuestion)
+{
+    if (! recorderOpen.load())
+        return;
+    if (keepQuestion && (melodyRecorder.hasTake() || melodyRecorder.isRecording()))
+    {
+        melodyRecorder.stop();
+        recorderPanel.refresh();
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Record a melody",
+            "Close without saving? The recording will be lost.", "Discard", "Keep", this,
+            juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this)](int result)
+            {
+                if (result == 1 && safe != nullptr)
+                    safe->closeMelodyRecorder(false);
+            }));
+        return;
+    }
+    sequencer.divertTo = nullptr;
+    recorderOpen = false;
+    melodyRecorder.close();
+    recorderPanel.closed();
+    recorderPanel.setVisible(false);
+    grabKeyboardFocus();
+}
+
+void MainComponent::recorderRecord(bool append)
+{
+    if (melodyRecorder.isRecording())
+    {
+        static const double grids[] = { 1.0, 0.5, 0.25, 0.125 };
+        melodyRecorder.stop(quantizeRec ? grids[quantizeIndex] : 0.0);
+    }
+    else
+        melodyRecorder.record(append);
+    recorderPanel.refresh();
+}
+
+void MainComponent::recorderPlay()
+{
+    if (melodyRecorder.isRecording())
+        return recorderRecord();
+    if (melodyRecorder.isPlaying())
+        melodyRecorder.stop();
+    else
+        melodyRecorder.play();
+    recorderPanel.refresh();
+}
+
+void MainComponent::saveRecordedMelody()
+{
+    if (! melodyRecorder.hasTake() || melodyRecorder.isRecording())
+        return;
+    std::vector<Melody> kept;
+    if (! Melodies::load(kept))
+        return sayStatus("The melodies file cannot be read: the recording was not saved");
+    Melody m;
+    m.sound = melodyRecorder.withClip();
+    m.name = juce::String(instrumentLabel(m.sound.instrument)) + " " + juce::String((int) kept.size() + 1);
+    kept.insert(kept.begin(), std::move(m));
+    melodies = std::move(kept);
+    if (! saveMelodies())
+        return;   // (the recorder stays: the take is not lost)
+    closeMelodyRecorder(false);
+    sayStatus("Recording saved to Melodies for inspiration");
+}
+
+void MainComponent::chooseRecorderInstrument()
+{
+    const auto items = builtInInstruments();
+    std::map<juce::String, juce::PopupMenu> groups;   // (sorted by name)
+    for (const auto& item : items)
+        groups[item.group].addItem(1 + item.id, item.name, true, item.id == (int) melodyRecorder.sound().instrument);
+    juce::PopupMenu m;
+    for (const auto& [name, sub] : groups)
+        m.addSubMenu(name, sub);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&recorderPanel.instrumentButton()),
+        [safe = juce::Component::SafePointer<MainComponent>(this)](int id)
+        {
+            if (safe == nullptr || id <= 0 || ! safe->recorderOpen.load())
+                return;
+            Track sound;   // that instrument as it comes, without the old one's settings
+            sound.instrument = (Instrument) (id - 1);
+            startingTone(sound.instrument, sound.cutoff, sound.resonance);
+            safe->melodyRecorder.setSound(sound);
+            safe->recorderPanel.refresh();
+        });
+}
+
+void MainComponent::deleteMelody(int index)
+{
+    if (index < 0 || index >= (int) melodies.size())
+        return;
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Delete melody",
+        "Delete \"" + melodies[(size_t) index].name + "\" from your melodies? This cannot be undone.", "Delete", "Cancel", this,
+        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainComponent>(this), id = melodies[(size_t) index].id](int result)
+    {
+        if (result != 1 || safe == nullptr)
+            return;
+        if (const int i = safe->melodyIndex(id); i >= 0)
+        {
+            safe->melodies.erase(safe->melodies.begin() + i);
+            safe->saveMelodies({ id });
+        }
+    }));
+}

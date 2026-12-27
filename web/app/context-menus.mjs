@@ -35,6 +35,8 @@ export class ContextMenus {
       ['Loop', () => each(M.toggleLoop, 'Loop clips'), { checked: c.loop > 0, shortcut: 'L' }],
       ['Sound settings...', () => app.openSound({ t, clip: i }, x, y)],
       null,
+      ['Add to Melodies for inspiration', () => app.addToMelodies()],
+      null,
       ['Duplicate', () => tl.key({ key: 'd' }), { shortcut: 'D' }],
       ['Split at the position line', () => tl.key({ key: 's' }), { shortcut: 'S', enabled: app.position() > c.start && app.position() < c.start + c.length }],
       ['Transpose octave up', () => transpose(12)], ['Transpose octave down', () => transpose(-12)],

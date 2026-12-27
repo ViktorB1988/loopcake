@@ -28,6 +28,10 @@ MainComponent::MainComponent()
     loadMidiMap();
     player.setSource(&sequencer);
     deviceManager.addAudioCallback(&player);
+    previewPlayer.setSource(&melodyPreview);
+    deviceManager.addAudioCallback(&previewPlayer);
+    recorderPlayer.setSource(&melodyRecorder);
+    deviceManager.addAudioCallback(&recorderPlayer);
 
     // A saved device (typically ASIO4ALL with nothing enabled in its panel) can fail to start:
     // fall back to the normal Windows audio so the app is usable, instead of staying silent.
@@ -665,6 +669,7 @@ MainComponent::MainComponent()
         else if (tab == 2) { if (stepsOpen) closeSteps(); else openSteps(); }
     };
     tabs.onMixer = [this] { toggleMixer(); };
+    tabs.onMelodies = [this] { showMelodies(! melodiesOpen); };
     followLineButton.onClick = [this] { setFollow(!followLine, followClip); };
     followClipButton.onClick = [this] { setFollow(followLine, !followClip); };
     followLineButton.setTooltip("Scroll along with the position line, which stays in the middle");
@@ -749,6 +754,79 @@ MainComponent::MainComponent()
     };
     sideGrip.dotsOnly = true;
     addChildComponent(sideGrip);
+    addChildComponent(melodyPanel);
+    melodyPanel.toBack();   // popups open over it
+    melodyPanel.onClose = [this] { showMelodies(false); };
+    melodyPanel.onDock = [this] { melodiesRight = ! melodiesRight; resized(); repaint(); };
+    melodyPanel.onAdd = [this](int i)
+    {
+        const bool any = SongEdit::validTrack(song, armedTrack);
+        addMelody(i, any ? armedTrack : (int) song.tracks.size(), 0, sequencer.getPositionBeats());
+    };
+    melodyPanel.onRename = [this](int i) { renameMelody(i); };
+    melodyPanel.onPreview = [this](int i) { previewMelody(i); };
+    melodyPreview.onFinished = [this] { melodyPanel.setPlaying(-1); };
+    melodyPreview.onPosition = [this](double beats) { melodyPanel.setPosition(beats); };
+    melodyPanel.onRecord = [this] { openMelodyRecorder(); };
+    addChildComponent(recorderPanel);
+    recorderPanel.onClose = [this] { closeMelodyRecorder(); };
+    recorderPanel.onRecord = [this] { recorderRecord(false); };
+    recorderPanel.onContinue = [this] { recorderRecord(true); };
+    recorderPanel.onPlay = [this] { recorderPlay(); };
+    recorderPanel.onSave = [this] { saveRecordedMelody(); };
+    recorderPanel.onInstrument = [this] { chooseRecorderInstrument(); };
+    melodyPanel.onCategory = [this](int i, juce::String name) { setMelodyCategory(i, name); };
+    melodyPanel.onNewCategory = [this](int i) { askMelodyCategory(i); };
+    melodyPanel.onPlayMarked = [this](int i) { playMelody(i); };
+    melodyPanel.onReorder = [this](int from, int to)
+    {
+        const int n = (int) melodies.size();
+        if (from < 0 || from >= n || to < 0 || to >= n || from == to)
+            return;
+        auto moved = melodies[(size_t) from];
+        moved.category = melodies[(size_t) to].category;   // dropped among another category: it belongs there now
+        melodies.erase(melodies.begin() + from);
+        melodies.insert(melodies.begin() + to, moved);
+        saveMelodies();
+    };
+    melodyPanel.onMark = [this](int i, double beats)
+    {
+        if (i >= 0 && i < (int) melodies.size())
+            melodies[(size_t) i].from = beats;
+    };
+    melodyPanel.onDelete = [this](int i) { deleteMelody(i); };
+    melodyPanel.onDrag = [this](int i, juce::Point<int> screen)
+    {
+        int t = 0, lane = 0;
+        double beat = 0.0;
+        if (i < (int) melodies.size() && timeline.dropSpot(timeline.getLocalPoint(nullptr, screen), t, lane, beat))
+            timeline.showDropPreview(t, lane, beat, melodies[(size_t) i].clip().length);
+        else
+            timeline.clearDropPreview();
+    };
+    melodyPanel.onDrop = [this](int i, juce::Point<int> screen)
+    {
+        int t = 0, lane = 0;
+        double beat = 0.0;
+        timeline.clearDropPreview();
+        if (timeline.dropSpot(timeline.getLocalPoint(nullptr, screen), t, lane, beat))
+            addMelody(i, t, lane, beat);
+    };
+    melodyGrip.setUpright();
+    melodyGrip.onDragStart = [this] { melodyWAtDragStart = melodyPanel.getWidth(); };
+    melodyGrip.onDrag = [this](int dx) { melodyW = juce::jlimit(230, 700, melodyWAtDragStart - dx); resized(); repaint(); };
+    addChildComponent(melodyGrip);
+    for (auto* handle : { &listGrip, &soundGrip })
+    {
+        handle->setUpright();
+        handle->onDragStart = [this] { columnWAtDragStart = soundScroll.isVisible() ? soundFrame.getWidth() : dock.getWidth(); };
+        handle->onDrag = [this](int dx)
+        {
+            if (soundPanel.onResize)
+                soundPanel.onResize(columnWAtDragStart - dx);
+        };
+        addChildComponent(handle);
+    }
     soundPanel.onClose = [this] { toggleSound(); };
     soundPanel.onOpenPlugin = [this] { openInstrumentPluginWindow(shownSoundTrack()); };
     soundPanel.onRevert = [this]
@@ -933,6 +1011,12 @@ MainComponent::~MainComponent()
     menuBar.setLookAndFeel(nullptr);
     for (auto& in : inputs)
         in->stop();
+    deviceManager.removeAudioCallback(&previewPlayer);
+    previewPlayer.setSource(nullptr);
+    melodyPreview.stop();
+    sequencer.divertTo = nullptr;
+    deviceManager.removeAudioCallback(&recorderPlayer);
+    recorderPlayer.setSource(nullptr);
     deviceManager.removeAudioCallback(&player);
     player.setSource(nullptr);
 }
@@ -1020,6 +1104,13 @@ bool MainComponent::spaceBar(bool repeat)
 
 bool MainComponent::keyPressed(const juce::KeyPress& k)
 {
+    if (recorderOpen.load())   // the popup has Space and Esc; only the computer keys as a piano work beside them
+    {
+        if (k == juce::KeyPress::escapeKey) { closeMelodyRecorder(); return true; }
+        if (k == juce::KeyPress::spaceKey)  { if (melodyRecorder.isPlaying()) recorderPlay(); else recorderRecord(); return true; }
+        if (! virtualKeyboard || k.getModifiers().isCommandDown())
+            return true;
+    }
     if (virtualKeyboard)
     {
         const auto m = k.getModifiers();
@@ -1043,6 +1134,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
             return true;
         }
     }
+    if (recorderOpen.load())   // (no other shortcut may work on the project behind the popup)
+        return true;
 
     if (stepRecording.load() && k == juce::KeyPress::spaceKey)
     {
@@ -1285,7 +1378,10 @@ void MainComponent::timerCallback()
             stepSeq.reload();
     }
     if (tick % 30 == 0)
+    {
         autoSaveToCloud();
+        syncMelodies();
+    }
     if (editSerial != backedUpSerial && juce::Time::getMillisecondCounter() - lastEditMs > 1000)
     {
         backedUpSerial = editSerial;   // an edit was made and the user paused for a second: back it up right away
@@ -1497,6 +1593,7 @@ void MainComponent::placeSoundPopup()
 
 void MainComponent::resized()
 {
+    recorderPanel.setBounds(getLocalBounds());
     if (busyOverlay != nullptr)
         busyOverlay->setBounds(getLocalBounds());
     auto r = getLocalBounds();
@@ -1548,6 +1645,7 @@ void MainComponent::resized()
         bottomH = juce::jlimit(minH, juce::jmax(minH, r.getHeight() * 7 / 10), bottomH);   // (strip + panel)
         tabs.active = stepsOpen ? 2 : pianoRollOpen ? 0 : -1;
         tabs.mixerOpen = mixerOpen;
+        tabs.melodiesOpen = melodiesOpen;
         tabs.notesEnabled = ! song.tracks.empty();   // a track without notes shows the empty grid
         tabs.setBounds(r.removeFromBottom(BottomTabs::height));
         tabs.repaint();
@@ -1555,6 +1653,9 @@ void MainComponent::resized()
         hostSoundPanel();
         const bool listed = instrumentDock && ! instrumentDockClosed, right = soundOpen && soundPinned && soundSide;
         sideGrip.setVisible(listed && right);
+        listGrip.setVisible(listed);
+        soundGrip.setVisible(right);
+        repaint();   // (the frame of the column is drawn here: where it was before must be cleared)
         if (listed || right)
         {
             auto column = r.removeFromRight(juce::jmin(dockW, juce::jmax(InstrumentPicker::minDockWidth, getWidth() / 2)));   // (the track view and the open panel make room)
@@ -1577,12 +1678,34 @@ void MainComponent::resized()
             if (listed)
                 dock.setBounds(column);
             sideGrip.toFront(false);
+            const auto onEdge = [](PanelGrip& handle, juce::Rectangle<int> view)
+            {
+                handle.setBounds(view.getX() - PanelGrip::height / 2, view.getCentreY() - 24, PanelGrip::height, 48);
+                handle.toFront(false);
+            };
+            if (listed)
+                onEdge(listGrip, column);
+            if (right)
+                onEdge(soundGrip, soundFrame);
+        }
+        melodyPanel.setVisible(melodiesOpen);
+        melodyGrip.setVisible(melodiesOpen && melodiesRight);
+        if (melodiesOpen && melodiesRight)   // its own column, left of the instruments and the Sound view
+        {
+            const auto side = r.removeFromRight(juce::jmin(melodyW, juce::jmax(230, getWidth() / 3)));
+            melodyPanel.setBounds(side);
+            melodyGrip.setBounds(side.getX() - PanelGrip::height / 2, side.getCentreY() - 24, PanelGrip::height, 48);
+            melodyGrip.toFront(false);
         }
         {
+            if (melodiesOpen && ! melodiesRight)
+                melodyPanel.setBounds(r.removeFromBottom(juce::jmin(196, r.getHeight() / 2)));
+            if (melodiesOpen)
+                melodyPanel.refresh(melodiesRight, song.barBeats());
             if (soundOpen && soundPinned && ! soundSide)
                 soundPanel.setBounds(r.removeFromBottom(SoundPanel::height));   // (notes, steps and mixer open above it)
             auto tl = r;   // (the clip sound panel takes the right edge of the track view)
-            if (listed || right)
+            if (listed || right || (melodiesOpen && melodiesRight))
                 tl.removeFromRight(14);   // clips and highlight outlines do not stick to the panels at the right
             if (clipPanelOpen)
                 tl.removeFromRight(clipPanel.panelWidth);

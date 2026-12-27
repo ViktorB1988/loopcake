@@ -359,7 +359,7 @@ void MainComponent::refreshInstrumentDock()
     showInstrumentList(dock, armedTrack);
 }
 
-void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
+std::vector<InstrumentPicker::Item> MainComponent::builtInInstruments()
 {
     std::vector<InstrumentPicker::Item> items = {
         { "Synth", "Subtractive: saw oscillator, low-pass filter", "synth subtractive saw filter", (int) Instrument::synth, "Classic" },
@@ -452,6 +452,12 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
         { "Marimba", "Short, woody mallet", "marimba xylophone mallet wood", (int) Instrument::marimba, "Plucked and mallets" },
         { "Kalimba", "Plinky thumb piano", "kalimba thumb piano mbira pluck", (int) Instrument::kalimba, "Plucked and mallets" },
     };
+    return items;
+}
+
+void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
+{
+    auto items = builtInInstruments();
     const auto vsts = pluginHost.instruments();
     for (size_t k = 0; k < vsts.size(); ++k)
         items.push_back({ vsts[k].name, vsts[k].manufacturerName + "  -  VST3",

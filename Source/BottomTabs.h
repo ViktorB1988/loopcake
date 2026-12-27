@@ -17,6 +17,8 @@ public:
     std::function<void(int tab)> onSelect;
     bool mixerOpen = false;         // the mixer button at the right end of the strip is lit while the mixer panel is open
     std::function<void()> onMixer;
+    bool melodiesOpen = false;      // the Melodies button left of it: lit while that panel is open
+    std::function<void()> onMelodies;
 
     void paint(juce::Graphics& g) override
     {
@@ -43,15 +45,19 @@ public:
             g.drawText(names[i], r, juce::Justification::centred);
         }
 
+        // At the right end: the panels that open and close.
+        for (const bool mixer : { false, true })
         {
-            const auto m = mixerRect().reduced(2, 2).toFloat();
-            g.setColour(mixerOpen ? accent : Palette::control);
+            const auto r = mixer ? mixerRect() : melodiesRect();
+            const bool open = mixer ? mixerOpen : melodiesOpen;
+            const auto m = r.reduced(2, 2).toFloat();
+            g.setColour(open ? accent : Palette::control);
             g.fillRoundedRectangle(m, 6.0f);
-            g.setColour(mixerOpen ? accent : edge.brighter(0.3f));
+            g.setColour(open ? accent : edge.brighter(0.3f));
             g.drawRoundedRectangle(m, 6.0f, 1.0f);
-            g.setColour(mixerOpen ? bg : text);
+            g.setColour(open ? bg : text);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(16.0f), juce::Font::bold)));
-            g.drawText("Mixer", mixerRect(), juce::Justification::centred);
+            g.drawText(mixer ? "Mixer" : "Melodies", r, juce::Justification::centred);
         }
 
         g.setColour(dim);
@@ -65,6 +71,11 @@ public:
             if (onMixer) onMixer();
             return;
         }
+        if (melodiesRect().contains(e.getPosition()))
+        {
+            if (onMelodies) onMelodies();
+            return;
+        }
         for (int i = 0; i < 3; i += 2)
             if (tabRect(i).contains(e.getPosition()) && (i != 0 || notesEnabled) && onSelect)
                 onSelect(i);
@@ -74,6 +85,7 @@ public:
 private:
     juce::Rectangle<int> tabRect(int i) const { const int slot = i == 2 ? 1 : 0; return { 10 + slot * 112, handleH, 108, height - handleH }; }
     juce::Rectangle<int> mixerRect() const   { return { getWidth() - 10 - 108, handleH, 108, height - handleH }; }   // bottom right
+    juce::Rectangle<int> melodiesRect() const { return mixerRect().translated(-112, 0); }
 };
 
 // Thin handle on the top edge of the notes / steps panel: drag it up or down to change the panel's height.
@@ -82,11 +94,18 @@ class PanelGrip : public juce::Component
 public:
     static constexpr int height = 7;
     std::function<void()> onDragStart;
-    std::function<void(int totalDy)> onDrag;   // pixels moved since the drag started (negative = up)
+    std::function<void(int totalDy)> onDrag;   // pixels moved since the drag started (negative = up; upright: left)
 
     bool dotsOnly = false;   // lies over the line between two panels: nothing but its dots is drawn
 
+    bool upright = false;    // on the left edge of a panel: the dots stand above each other, and it is dragged sideways
+
     PanelGrip() { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); }
+    void setUpright()
+    {
+        upright = dotsOnly = true;
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+    }
 
     void paint(juce::Graphics& g) override
     {
@@ -98,8 +117,11 @@ public:
         }
         g.setColour(Palette::dim.withAlpha(0.6f));
         for (int k = -2; k <= 2; ++k)
-            g.fillRect(getWidth() / 2 + k * 8, 3, 3, 2);
+            if (upright)
+                g.fillRect(getWidth() / 2 - 1, getHeight() / 2 + k * 8, 2, 3);
+            else
+                g.fillRect(getWidth() / 2 + k * 8, 3, 3, 2);
     }
     void mouseDown(const juce::MouseEvent&) override { if (onDragStart) onDragStart(); }
-    void mouseDrag(const juce::MouseEvent& e) override { if (onDrag) onDrag(e.getDistanceFromDragStartY()); }
+    void mouseDrag(const juce::MouseEvent& e) override { if (onDrag) onDrag(upright ? e.getDistanceFromDragStartX() : e.getDistanceFromDragStartY()); }
 };

@@ -95,7 +95,7 @@ private:
     void highlightGroup(const juce::String& group);
 
     // Two columns: the types on the left, the entries of the highlighted entry's type on the right.
-    static constexpr int slimH = 20, leftW = 136;
+    static constexpr int slimH = 20, leftW = 136, headingH = 18;   // (headingH: the name of the type, above its entries)
     bool columns = false;
     int resizeFrom = 0;   // > 0 while the left edge is dragged: the width at the start
     int currentChoice = -1;

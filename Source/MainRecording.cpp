@@ -72,6 +72,8 @@ juce::String MainComponent::silenceReason() const
 
 void MainComponent::togglePlay()
 {
+    if (recorderOpen.load())   // (the controller's transport works the recorder then)
+        return recorderPlay();
     if (stepRecording.load())
         stopStepRecording();
     if (sequencer.isPlaying())
@@ -324,6 +326,8 @@ void MainComponent::pollRecordHold()
 
 void MainComponent::toggleRecord()
 {
+    if (recorderOpen.load())
+        return recorderRecord();
     if (stepsOpen)
     {
         toggleStepRecording();   // with the step sequencer open, Record enters steps instead of recording in time

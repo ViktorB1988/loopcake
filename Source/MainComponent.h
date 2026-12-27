@@ -13,6 +13,9 @@
 #include "ProjectTabs.h"
 #include "EffectsPanel.h"
 #include "InstrumentPicker.h"
+#include "MelodiesPanel.h"
+#include "MelodyPreview.h"
+#include "MelodyRecorderPanel.h"
 #include "MidiLearn.h"
 #include "MixerPanel.h"
 #include "EffectInfo.h"
@@ -379,6 +382,8 @@ private:
     int cpuPercent = 0, dropouts = 0;
     juce::uint32 cpuShownMs = 0;
     juce::AudioSourcePlayer player;
+    MelodyPreview melodyPreview;          // listening to a kept melody, beside the project
+    juce::AudioSourcePlayer previewPlayer;
 
     juce::String statusMessage;               // a short message in the status row (MIDI controller found / disconnected)
     juce::uint32 statusMessageUntilMs = 0;    // ... shown for 5 seconds
@@ -405,6 +410,44 @@ private:
     int failedFxKey[maxTracks][maxEffects] {};
     int nextFxKey = 1;
     std::map<juce::String, std::unique_ptr<PluginWindow>> pluginWindows;   // declared after the sequencer: destroyed before it
+    // "Melodies for inspiration": kept clips and their panel, docked right or at the bottom.
+    std::vector<Melody> melodies;
+    MelodiesPanel melodyPanel { melodies };
+    PanelGrip melodyGrip;
+    bool melodiesOpen = false, melodiesRight = true;
+    int melodyW = 300, melodyWAtDragStart = 300;
+    void showMelodies(bool open);
+    bool saveMelodies(const juce::StringArray& removed = {});   // false: not saved (the user was told)
+    void reloadMelodies();                // the list as the file has it now; the start markers stay
+    int melodyIndex(const juce::String& id) const;               // -1: not (or no longer) in the list
+    void addSelectionToMelodies();
+    void addMelody(int index, int track, int lane, double beat);
+    void renameMelody(int index);
+    void setMelodyCategory(int index, const juce::String& category);
+    void askMelodyCategory(int index);
+    void deleteMelody(int index);
+    void previewMelody(int index);        // play it, or stop it if it is the one playing
+    void playMelody(int index);           // from its start marker
+    void stopMelodyPreview();
+    // While signed in, the collection is kept the same as the one in the cloud (MainCloud.cpp).
+    void syncMelodies();                  // called from the timer: does it when it is due
+    void syncMelodiesSoon(int ms = 0);
+    juce::int64 melodySyncAt = juce::Time::currentTimeMillis() + 3000;
+    std::shared_ptr<std::atomic<bool>> melodySyncRunning = std::make_shared<std::atomic<bool>>(false);
+    bool melodySyncWarned = false;        // a failure was already reported
+    // The melody recorder: a one-track popup of its own.
+    MelodyRecorder melodyRecorder;
+    juce::AudioSourcePlayer recorderPlayer;
+    MelodyRecorderPanel recorderPanel { melodyRecorder };
+    std::atomic<bool> recorderOpen { false };
+    void openMelodyRecorder();
+    void closeMelodyRecorder(bool keepQuestion = true);
+    void recorderRecord(bool append = true);   // record (more of the take, or a new one), or stop
+    void recorderPlay();     // play the take, or stop
+    void saveRecordedMelody();
+    void chooseRecorderInstrument();
+    static std::vector<InstrumentPicker::Item> builtInInstruments();
+
     InstrumentPicker picker;
     InstrumentPicker dock;            // the same list, docked
     int dockW = InstrumentPicker::dockWidth;   // dragged at its left edge
@@ -442,6 +485,8 @@ private:
     int mixerH = 270;              // height of the mixer panel (drag its top edge)
     PanelGrip grip;                // thin handle on the top edge of the notes / steps panel: drag to change its height
     PanelGrip sideGrip;            // between the instrument list and the Sound view when both are docked right
+    PanelGrip listGrip, soundGrip; // at the left edges of the two views docked right: drag to change the width
+    int columnWAtDragStart = 0;
     int sideSoundH = 0, sideSoundAtDragStart = 0;   // height of the Sound view there (0: as high as it needs, up to 3/5)
     BottomTabs tabs;               // Notes | Effects tab strip above the bottom panel
     int bottomH = 280;             // height of the bottom panel incl. tab strip (dragged by the user)

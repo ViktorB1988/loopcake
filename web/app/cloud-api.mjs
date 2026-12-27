@@ -35,6 +35,9 @@ export class CloudApi {
   async signOut() { try { await this.call('POST', 'logout', {}); } finally { this.keep(null); } }
   async deleteAccount(password) { await this.call('DELETE', 'account', { password }); this.keep(null); }
   me() { return this.call('GET', 'me'); }
+  // the "Melodies for inspiration" of the account: { rev, data } (melody-sync.mjs)
+  melodies() { return this.call('GET', 'melodies'); }
+  putMelodies(data, base) { return this.call('PUT', 'melodies', { data, base }); }
   async list() { return (await this.call('GET', 'projects')).projects; }
   load(id, rev) { return this.call('GET', rev ? `projects/${id}/versions/${rev}` : 'projects/' + id); }
   async versions(id) { return (await this.call('GET', `projects/${id}/versions`)).versions; }

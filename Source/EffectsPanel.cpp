@@ -62,7 +62,17 @@ void EffectsPanel::paint(juce::Graphics& g)
 
         g.setColour(slot.bypass ? dim : text);
         g.setFont(Palette::fs(15.0f));
-        g.drawText(juce::String(i + 1) + "  " + (slot.type == EffectType::vst ? juce::String(slot.vstName) : juce::String(info.name)), c.getX() + 10, c.getY() + 4, c.getWidth() - 90, 18, juce::Justification::left);
+        // Grip dots before the name, once there is an order to change: the card can be dragged there.
+        const int inset = list().size() > 1 ? 12 : 0;
+        if (inset > 0)
+        {
+            g.setColour(dim.withAlpha(0.8f));
+            for (int column = 0; column < 2; ++column)
+                for (int row = 0; row < 3; ++row)
+                    g.fillRect(c.getX() + 9 + column * 4, c.getY() + 8 + row * 4, 2, 2);
+        }
+        g.setColour(slot.bypass ? dim : text);
+        g.drawText(juce::String(i + 1) + "  " + (slot.type == EffectType::vst ? juce::String(slot.vstName) : juce::String(info.name)), c.getX() + 10 + inset, c.getY() + 4, c.getWidth() - 90 - inset, 18, juce::Justification::left);
 
         const auto b = bypassRect(i);
         g.setColour(slot.bypass ? trackCol : Palette::accentOn);
@@ -127,11 +137,14 @@ void EffectsPanel::paint(juce::Graphics& g)
         if (fading)
             g.beginTransparencyLayer(juce::jlimit(0.0f, 1.0f, (float) (since / 250.0)));
         const auto c = cardRect((int) list().size());
-        g.setColour(edge);
-        g.drawRoundedRectangle(c.toFloat(), 6.0f, 1.0f);
-        g.setColour(dim);
-        g.setFont(Palette::fs(14.0f));
-        g.drawText("Add effect", c.getX(), c.getY() + 4, c.getWidth(), 16, juce::Justification::centred);
+        if (framed)
+        {
+            g.setColour(edge);
+            g.drawRoundedRectangle(c.toFloat(), 6.0f, 1.0f);
+            g.setColour(dim);
+            g.setFont(Palette::fs(14.0f));
+            g.drawText("Add effect", c.getX(), c.getY() + 4, c.getWidth(), 16, juce::Justification::centred);
+        }
         g.setFont(Palette::fs(12.0f));
         for (int i = 0; i < addButtons(); ++i)
         {
@@ -139,7 +152,7 @@ void EffectsPanel::paint(juce::Graphics& g)
             g.setColour(trackCol);
             g.fillRoundedRectangle(b.toFloat(), 4.0f);
             g.setColour(text);
-            g.drawText(i < builtIns ? juce::String(effectInfo((EffectType) (i + 1)).name) : juce::String("Plugin..."), b, juce::Justification::centred);
+            g.drawText(framed ? addLabel(i) : "+ " + addLabel(i), b, juce::Justification::centred);
         }
         if (fading)
             g.endTransparencyLayer();
@@ -178,7 +191,7 @@ EffectsPanel::Hit EffectsPanel::hitTest(juce::Point<int> p) const
         return h;
     }
 
-    if (count < maxEffects && addVisible() && cardRect(count).contains(p))
+    if (count < maxEffects && addVisible() && addCardRect().contains(p))
         for (int i = 0; i < addButtons(); ++i)
             if (addButtonRect(i).contains(p))
             {
@@ -194,6 +207,12 @@ void EffectsPanel::setParamFromX(int slot, int param, int x)
     const auto bar = barRect(slot, param);
     if (onParam)
         onParam(track, slot, param, juce::jlimit(0.0f, 1.0f, (float) (x - bar.getX()) / (float) bar.getWidth()));
+}
+
+void EffectsPanel::mouseMove(const juce::MouseEvent& e)
+{
+    const bool movable = list().size() > 1 && hitTest(e.getPosition()).part == Part::card;
+    setMouseCursor(movable ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void EffectsPanel::mouseDown(const juce::MouseEvent& e)

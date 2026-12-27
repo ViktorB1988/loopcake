@@ -85,6 +85,10 @@ export function createServer({ store, staticDir = null }) {
       store.remove(user.name);
       return {};
     }
+    if (a === 'melodies' && !id) {
+      if (method === 'GET') return store.melodies(user);
+      if (method === 'PUT') { const b = await body(req, MAX_BODY); return store.putMelodies(store.user(token), b); }
+    }
     if (a !== 'projects') throw new StoreError(404, 'Unknown request.');
     if (!id) {
       if (method === 'GET') return { projects: store.list(user) };

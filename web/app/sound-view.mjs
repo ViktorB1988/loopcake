@@ -10,6 +10,7 @@ import * as S from './sound-model.mjs';
 import * as K from './sound-knobs.mjs';
 import { C, alpha } from './palette.mjs';
 import { dockIcon } from './column.mjs';
+import { instrumentLabel } from './melodies.mjs';
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const button = (textContent, title, onclick) => el('button', { type: 'button', textContent, title, onclick: (e) => { const b = e.currentTarget; onclick(e); b.blur(); } });
@@ -124,7 +125,7 @@ export class SoundView {
           const tr = this.track();
           return tr && (this.shownLane() >= 0 && knob.id === 'volume' ? M.gainToFader(1) : knob.standard(tr));
         });
-        k.knob = knob; list.append(k.row); this.knobs.push(k);
+        k.knob = knob; k.group = group; list.append(k.row); this.knobs.push(k);
       }
       const body = el('div', { className: 'sv-body' }, list);
       if (group.graphic === 'curve') body.append(this.curve = this.makeCurve());
@@ -158,9 +159,9 @@ export class SoundView {
     input.ondblclick = () => { const v = standard(); if (v === null) return; ++this.drags; set(v, 'sv' + this.drags); ++this.drags; input.blur(); };
     return k;
   }
-  show(k, value, text, enabled) {
+  show(k, value, text, enabled, idle = false) {
     if (this.held !== k.input) k.input.value = value;
-    k.input.disabled = !enabled; k.row.classList.toggle('off', !enabled);
+    k.input.disabled = !enabled; k.row.classList.toggle('off', !enabled); k.row.classList.toggle('idle', enabled && idle);
     k.out.textContent = enabled ? text : '';
     paint(k.input, k.centred);
   }
@@ -168,7 +169,8 @@ export class SoundView {
   refresh() {
     if (!this.isOpen) return;
     const tr = this.track(), plugin = !!tr && K.isPlugin(tr), lane = this.shownLane();
-    this.partTitle.textContent = lane >= 0 ? 'Lane ' + (lane + 1) + ' sound' : 'Sound settings';
+    // the name of the instrument heads the view (of a lane: with its number)
+    this.partTitle.textContent = (lane >= 0 ? `Lane ${lane + 1}:  ` : '') + (!tr ? 'Sound settings' : plugin ? tr.vstName || 'Plugin' : instrumentLabel(tr.instrument));
     this.revert.textContent = lane >= 0 ? 'Follow track' : this.right ? 'Revert' : 'Revert to default';
     this.revert.title = lane >= 0 ? "The lane plays the track's sound, effects and volume again (Ctrl+Z undoes it)"
       : "Back to the instrument's own sound: envelope, tone, LFO, oscillators and volume reset; effects stay (Ctrl+Z undoes it)";
@@ -190,7 +192,7 @@ export class SoundView {
       k.name.textContent = K.knobName(k.knob, tr);
       if (k.knob.extra !== undefined) k.row.hidden = k.knob.extra >= K.extrasOf(tr).length;
       const on = !!tr && (lane < 0 || laneHas(k.knob)) && k.knob.works(tr), value = tr ? k.knob.get(tr) : 0;
-      this.show(k, value, on ? k.knob.text(value, tr) : '', on);
+      this.show(k, value, on ? k.knob.text(value, tr) : '', on, !!tr && K.idle(k.group, k.knob, tr));
     }
     if (plugin) this.pluginName.textContent = tr.vstName || 'Plugin';
     this.refreshChain(tr);
@@ -217,21 +219,21 @@ export class SoundView {
     const sig = tr ? JSON.stringify([this.shownTrack(), lane, list.map((e) => [e.type, e.bypass, e.vstName])]) : '';
     if (sig !== this.chainSig) {
       this.chainSig = sig; this.held = null;
-      this.effects = list.map((slot, i) => this.card(slot, i));
+      this.effects = list.map((slot, i) => this.card(slot, i, list.length > 1));
       this.cards.replaceChildren(...this.effects.map((c) => c.root), ...(tr && list.length < M.MAX_EFFECTS ? [this.addCard()] : []));
       this.flash = -1;
     }
     list.forEach((slot, i) => this.effects[i].knobs.forEach((k, p) => this.show(k, slot.p[p], S.paramText(slot.type, p, slot.p[p]), true)));
   }
-  // The last card: one button per effect, three in the first row and two in the second.
+  // Under the cards, a row with one button per effect.
   addCard() {
-    const buttons = S.EFFECT_INFO.slice(1).map((info, k) => button(info.name, `Add ${info.name} at the end of the chain`, () => {
+    const buttons = S.EFFECT_INFO.slice(1).map((info, k) => button('+ ' + info.name, `Add ${info.name} at the end of the chain`, () => {
       this.flash = this.track()?.effects.length ?? -1;
       this.edit((l) => { if (l.length < M.MAX_EFFECTS) l.push(S.newEffect(k + 1)); }, null);
     }));
-    return el('div', { className: 'sv-add' }, el('span', { textContent: 'Add effect' }), el('div', {}, ...buttons));
+    return el('div', { className: 'sv-add' }, ...buttons);
   }
-  card(slot, i) {
+  card(slot, i, movable) {
     const info = S.EFFECT_INFO[slot.type];
     const head = el('div', { className: 'sv-card-head' }, el('b', { textContent: info ? info.name : slot.vstName || 'Plugin' }),
       button(slot.bypass ? 'Off' : 'On', 'Bypass', () => this.edit((l) => { l[i].bypass = !l[i].bypass; }, null)),
@@ -243,7 +245,8 @@ export class SoundView {
       return k;
     });
     if (!info) root.append(el('small', { textContent: 'VST plugins only play in the desktop app.' }));
-    this.reorderable(root, i);
+    // grip dots before the name, once there is an order to change: the card can be dragged there
+    if (movable) { head.prepend(el('i', { className: 'sv-grip' })); root.classList.add('movable'); this.reorderable(root, i); }
     return { root, knobs };
   }
   // A card dragged onto another takes its place.
