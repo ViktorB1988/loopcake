@@ -1,5 +1,4 @@
 #include "MainComponent.h"
-#include <map>
 #include "../engine/SongEdit.h"
 
 // "Melodies for inspiration": clips kept for all projects, and the panel that lists them.
@@ -238,6 +237,7 @@ void MainComponent::openMelodyRecorder()
     sequencer.divertTo = &melodyRecorder.input;
     recorderOpen = true;
     recorderPanel.setBars(song.timeSigNum, song.timeSigDen);
+    recorderPanel.setInstruments(builtInInstruments());
     recorderPanel.setVisible(true);
     recorderPanel.toFront(false);
     recorderPanel.opened();
@@ -310,26 +310,15 @@ void MainComponent::saveRecordedMelody()
     sayStatus("Recording saved to Melodies for inspiration");
 }
 
-void MainComponent::chooseRecorderInstrument()
+void MainComponent::chooseRecorderInstrument(int id)
 {
-    const auto items = builtInInstruments();
-    std::map<juce::String, juce::PopupMenu> groups;   // (sorted by name)
-    for (const auto& item : items)
-        groups[item.group].addItem(1 + item.id, item.name, true, item.id == (int) melodyRecorder.sound().instrument);
-    juce::PopupMenu m;
-    for (const auto& [name, sub] : groups)
-        m.addSubMenu(name, sub);
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&recorderPanel.instrumentButton()),
-        [safe = juce::Component::SafePointer<MainComponent>(this)](int id)
-        {
-            if (safe == nullptr || id <= 0 || ! safe->recorderOpen.load())
-                return;
-            Track sound;   // that instrument as it comes, without the old one's settings
-            sound.instrument = (Instrument) (id - 1);
-            startingTone(sound.instrument, sound.cutoff, sound.resonance);
-            safe->melodyRecorder.setSound(sound);
-            safe->recorderPanel.refresh();
-        });
+    if (! recorderOpen.load() || melodyRecorder.isRecording())
+        return;
+    Track sound;   // that instrument as it comes, without the old one's settings
+    sound.instrument = (Instrument) id;
+    startingTone(sound.instrument, sound.cutoff, sound.resonance);
+    melodyRecorder.setSound(sound);
+    recorderPanel.refresh();
 }
 
 void MainComponent::deleteMelody(int index)

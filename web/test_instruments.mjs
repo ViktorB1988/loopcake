@@ -1,6 +1,7 @@
 // The instrument picker's list and the model edit behind it.
 import * as M from './model.mjs';
-import { ITEMS, search } from './app/instruments.mjs';
+import { ITEMS, search, envMarked } from './app/instruments.mjs';
+import { pack, fitBlocks, sideways, familyColour, BLOCK_GAP, BLOCK_PAD } from './app/category-blocks.mjs';
 import { favouriteItems } from './app/favourites.mjs';
 import { defaultEnv, hasEnvelope } from './app/env-model.mjs';
 import { writeSnapshot } from './snapshot.mjs';
@@ -18,11 +19,34 @@ const song = M.newSong(), at = (n) => M.INSTRUMENTS.indexOf(n);
 
 // the picker's types: favourites first, then alphabetical; within a type the list's own order
 const types = [...new Set([...favouriteItems([{ name: 'Mine' }]), ...ITEMS].map((it) => it.category))];
-check(types.join() === 'Favourites,Acid,Ambient,Bass,Classic,Cyberpunk,Dystopian,Eerie,Keys,Leads and winds,Noise,Pads and strings,Plucked and mallets,Synth brass,Wood and brass,Wooden percussion', 'types in alphabetical order: ' + types.join());
+check(types.join() === 'Favourites,Acid,Ambient,Bass,Classic,Cyberpunk,Dystopian,Eerie,Leads and winds,Noise,Pads and strings,Plucked and mallets,Synth brass,Wood and brass,Wooden percussion', 'types in alphabetical order: ' + types.join());
 const of = (c) => ITEMS.filter((it) => it.category === c).map((it) => it.label).join();
-check(of('Classic') === 'Synth,Piano,Drum machine' && of('Synth brass') === 'Analog brass,Brass stab,Braam,Soft brass,Laser brass', 'order within a type');
+check(of('Classic') === 'Synth,Piano,Drum machine,Organ' && of('Synth brass') === 'Analog brass,Brass stab,Braam,Soft brass,Laser brass', 'order within a type');
 check(of('Eerie') === 'Theremin,Ghost choir,Haunted music box,Whispers,Glass harmonica', 'the eerie sounds in their order');
 check(search('cyberpunk').length === 5 && search('dystopian').length === 5 && search('synth brass').some((it) => it.label === 'Braam') && search('eerie').length === 5, 'the new sounds are found');
+
+// the blocks: each whole in a column, in order, the longest column as short as it can be
+const packed = pack([100, 60, 60, 100], 2);
+check(packed.places.map((p) => p.column + ':' + p.y).join() === '0:0,0:' + (100 + BLOCK_GAP) + ',1:0,1:' + (60 + BLOCK_GAP) && packed.tallest === 160 + BLOCK_GAP, 'two even columns');
+check(pack([50, 50], 1).tallest === 100 + BLOCK_GAP && pack([50], 4).places[0].column === 0 && pack([], 3).tallest === 0, 'one column, one block, none');
+const counts = types.slice(1).map((c) => ITEMS.filter((it) => it.category === c).length);
+for (const columns of [2, 3, 4, 6]) {
+  const { places, heights, tallest } = fitBlocks(counts, columns, 700, { high: 21, low: 16, otherwise: 19, headingExtra: 3 });
+  check(places.every((p, i) => p.column < columns && p.y + heights[i] <= tallest
+    && (i === 0 || (p.column === places[i - 1].column ? p.y === places[i - 1].y + heights[i - 1] + BLOCK_GAP : p.column === places[i - 1].column + 1 && p.y === 0))), columns + ' columns: whole blocks in order');
+}
+const roomy = fitBlocks([3, 3], 2, 500, { high: 21, low: 16, headingExtra: 3 }), tight = fitBlocks([30], 1, 100, { high: 21, low: 16, otherwise: 19 });
+check(roomy.row === 21 && roomy.heights[0] === 24 + 63 + BLOCK_PAD && tight.row === 19 && tight.tallest > 100, 'the tallest rows that fit, else the fallback');
+check(fitBlocks([10], 1, 10 * 18.5 + 18.5 + BLOCK_PAD, { high: 21, low: 11, step: 0.5 }).row === 18.5, 'half steps');
+// left / right: the nearest entry of the next column
+const at_ = [{ x: 0, y: 0 }, { x: 0, y: 40 }, { x: 1, y: 30 }, { x: 1, y: 90 }, { x: 2, y: 0 }];
+check(sideways(at_, 1, 1) === 2 && sideways(at_, 3, -1) === 1 && sideways(at_, 0, 1) === 2 && sideways(at_, 4, 1) === 4 && sideways(at_, 0, -1) === 0, 'sideways');
+check(types.slice(1).every((c) => c === 'Noise' || familyColour(c) !== familyColour('Noise')) && familyColour('Favourites') !== familyColour('Noise'), 'every type has its family colour');
+
+// the "ENV" mark: the instrument with an envelope of its own, and those put aside
+const marked = M.changeTrack(M.newSong(), 0, (t) => { t.env = { ...t.env, custom: true }; }).song;
+check([...envMarked(marked.tracks[0])].join() === '0' && envMarked(M.newSong().tracks[0]).size === 0 && envMarked(undefined).size === 0, 'ENV mark');
+check([...envMarked(M.setTrackInstrument(marked, 0, at('bass')).song.tracks[0])].join() === '0', 'ENV mark of an envelope put aside');
 
 // against the C++ sources: names and their order, the picker's texts and types, the default envelopes
 const source = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');

@@ -7,7 +7,7 @@ import path from 'node:path';
 import * as M from './model.mjs';
 import { document as doc, merge, same, idOf, run, syncStore } from './app/melody-sync.mjs';
 import * as Mel from './app/melodies.mjs';
-import { Take, recorderSound } from './app/melody-take.mjs';
+import { Take, recorderSound, clampBpm } from './app/melody-take.mjs';
 import { CloudApi } from './app/cloud-api.mjs';
 import { Store } from '../server/store.mjs';
 import { createServer } from '../server/cloud.mjs';
@@ -125,6 +125,7 @@ server.close(); server.closeAllConnections();
 fs.rmSync(dir, { recursive: true, force: true });
 
 // ---- the take of the recorder
+assert.deepEqual([clampBpm('90', 120), clampBpm(39, 120), clampBpm(999, 120), clampBpm(92.6, 120), clampBpm('', 93.5), clampBpm('abc', 93.5)], [90, 40, 240, 93, 93.5, 93.5]);
 const sr = 1000, bpm = 60, options = { bpm, sampleRate: sr, offsetSeconds: 0 };   // (one beat = 1000 samples)
 const on = (beat, pitch) => [beat * sr, 0x90, pitch, 100], off = (beat, pitch) => [beat * sr, 0x80, pitch, 0];
 const take = new Take(4);

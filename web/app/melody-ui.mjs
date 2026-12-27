@@ -6,10 +6,9 @@ import { writeSnapshot } from '../snapshot.mjs';
 import { local, viewWidth } from './scale.mjs';
 import { popupMenu, popupText, closePopup } from './popup.mjs';
 import { heardBeat } from './highlight.mjs';
-import { ITEMS } from './instruments.mjs';
 import { MelodyStore, readAll, addMelodies, renameMelody, setCategory, moveMelody, removeMelody, melodySound } from './melodies.mjs';
 import { syncStore } from './melody-sync.mjs';
-import { Take, recorderSound, COUNT_BEATS } from './melody-take.mjs';
+import { Take, recorderSound, clampBpm, COUNT_BEATS } from './melody-take.mjs';
 import { MelodiesPanel } from './melodies-panel.mjs';
 import { RecorderPanel } from './recorder-panel.mjs';
 
@@ -55,7 +54,8 @@ export class MelodyUi {
       more: () => this.record(true),
       play: () => this.recorderPlay(),
       click: () => { const r = this.recorder; if (!r) return; this.clickOn = !this.clickOn; if (!r.playing) this.side.setMetronome(this.clickOn); this.renderRecorder(); },
-      instrument: (x, y) => this.chooseInstrument(x, y),
+      instrument: (index) => this.chooseInstrument(index),
+      tempo: (value) => this.setTempo(value),
     });
     this.clickOn = false;
     this.widthEdge(h.box);
@@ -244,7 +244,7 @@ export class MelodyUi {
     const r = this.recorder;
     if (!r) return;
     this.recorderPanel.buttons({ recording: r.take.recording && !r.finishing, playing: r.playing, has: r.take.has || r.take.recording, clickOn: this.clickOn,
-      instrument: r.sound.instrument, busy: r.finishing });
+      instrument: r.sound.instrument, busy: r.finishing, bpm: r.bpm });
     this.drawRecorder();
   }
   drawRecorder() {
@@ -303,21 +303,26 @@ export class MelodyUi {
   }
   // Space: stops a playback, else records or stops.
   space() {
+    this.recorderPanel.commitTempo();
     if (this.recorder.playing) this.recorderPlay(); else this.record(true);
   }
   // Live notes go to the recorder while it is open.
   midi(status, pitch, velocity, time) { this.side.midi(status, pitch, velocity, time); }
 
-  chooseInstrument(x, y) {
-    const groups = [...new Set(ITEMS.map((it) => it.category))];
-    popupMenu(x, y, groups.map((group) => [group, { sub: ITEMS.filter((it) => it.category === group).map((it) => [it.label, () => {
-      const r = this.recorder;
-      if (!r || r.take.recording) return;
-      // that instrument as it comes, without the old one's settings
-      const tr = M.newTrack();
-      r.sound = M.setTrackInstrument({ ...M.newSong(), tracks: [tr] }, 0, it.index)?.song.tracks[0] ?? tr;
-      this.publish(); this.renderRecorder();
-    }, { checked: it.index === this.recorder?.sound.instrument }]) }]));
+  chooseInstrument(index) {
+    const r = this.recorder;
+    if (!r || r.finishing || r.take.recording) return;
+    // that instrument as it comes, without the old one's settings
+    const tr = M.newTrack();
+    r.sound = M.setTrackInstrument({ ...M.newSong(), tracks: [tr] }, 0, index)?.song.tracks[0] ?? tr;
+    this.publish(); this.renderRecorder();
+  }
+  // The recorder's tempo (the project's stays as it is); not while it records or plays.
+  setTempo(value) {
+    const r = this.recorder;
+    if (!r || r.finishing || r.playing || r.take.recording) return;
+    r.bpm = clampBpm(value, r.bpm);
+    this.publish(); this.renderRecorder();
   }
   async saveRecording() {
     const r = this.recorder;

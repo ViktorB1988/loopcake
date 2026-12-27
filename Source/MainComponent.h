@@ -116,6 +116,9 @@ private:
     static bool isLaunchkeyDawPort(const juce::String& name);
     void rescanLaunchkey();
     void updateLaunchkey();
+    void reconnectLaunchkey();   // closes and opens its ports again, and back into DAW mode
+    size_t launchkeyPluginWindows = 0;     // as seen last: one that closes may have taken the keyboard along
+    juce::uint32 launchkeyReconnectMs = 0; // when to reconnect after that (0 = not due)
     bool wasForeground = true;   // (to notice the app coming back to the front)
     juce::uint32 launchkeyRetakeMs = 0;   // when to take the keyboard a second time (0 = not due)
     void closeLaunchkey();
@@ -445,7 +448,7 @@ private:
     void recorderRecord(bool append = true);   // record (more of the take, or a new one), or stop
     void recorderPlay();     // play the take, or stop
     void saveRecordedMelody();
-    void chooseRecorderInstrument();
+    void chooseRecorderInstrument(int id);
     static std::vector<InstrumentPicker::Item> builtInInstruments();
 
     InstrumentPicker picker;

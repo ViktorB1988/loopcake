@@ -5,6 +5,12 @@ import { notesFromEvents } from './record.mjs';
 
 export const COUNT_BEATS = 3;   // three clicks before the take, as in the project
 
+// The recorder's own tempo, from what was typed or stepped to: whole beats from 40 to 240, else `old`.
+export function clampBpm(value, old) {
+  const n = String(value).trim() === '' ? NaN : Number(value);
+  return Number.isFinite(n) ? Math.min(240, Math.max(40, Math.round(n))) : old;
+}
+
 export class Take {
   constructor(bar = 4) { this.bar = bar; this.notes = []; this.events = []; this.from = 0; this.recording = false; this.options = null; }
   get has() { return this.notes.length > 0; }

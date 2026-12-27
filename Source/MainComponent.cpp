@@ -774,7 +774,8 @@ MainComponent::MainComponent()
     recorderPanel.onContinue = [this] { recorderRecord(true); };
     recorderPanel.onPlay = [this] { recorderPlay(); };
     recorderPanel.onSave = [this] { saveRecordedMelody(); };
-    recorderPanel.onInstrument = [this] { chooseRecorderInstrument(); };
+    recorderPanel.onInstrument = [this](int id) { chooseRecorderInstrument(id); };
+    recorderPanel.onTempoSet = [this] { grabKeyboardFocus(); };
     melodyPanel.onCategory = [this](int i, juce::String name) { setMelodyCategory(i, name); };
     melodyPanel.onNewCategory = [this](int i) { askMelodyCategory(i); };
     melodyPanel.onPlayMarked = [this](int i) { playMelody(i); };
@@ -1090,6 +1091,8 @@ bool MainComponent::spaceBar(bool repeat)
 {
     if (exporting || dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent()) != nullptr)
         return false;
+    if (recorderOpen.load())
+        recorderPanel.commitTempo();   // (Space in the tempo's box records or plays, as in the web app)
     if (auto* editor = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()))
         if (! editor->isEmpty())   // (an empty search box has no use for a space)
             return false;

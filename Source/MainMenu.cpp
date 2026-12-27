@@ -205,6 +205,7 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(8, "Audio settings...\tCtrl+,");
             m.addSeparator();
             m.addItem(9, "MIDI input devices...");
+            m.addItem(902, "Reconnect Launchkey");
             m.addItem(50, "MIDI learn...");
             m.addItem(197, "Virtual keyboard\tCtrl+K", true, o.virtualKeyboard);
             m.addSeparator();
@@ -358,6 +359,7 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 60: case 61: case 62: case 63: o.quantizeIndex = id - 60; o.quantizeRec = true; o.updateQuantizeButton(); break;
         case 70: o.toggleChordMode(); break;
         case 42: o.toggleMixer(); break;
+        case 902: o.reconnectLaunchkey(); return;
         case 900: o.showMelodies(! o.melodiesOpen); return;
         case 901: o.addSelectionToMelodies(); return;
         case 46: if (o.stepsOpen) o.closeSteps(); else o.openSteps(); break;

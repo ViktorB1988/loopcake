@@ -6,7 +6,7 @@ const LIST = `
 Classic|Synth|Subtractive: saw oscillator, low-pass filter|synth subtractive saw filter
 Classic|Piano|Electric piano, FM style|piano keys electric ep rhodes tine
 Classic|Drum machine=drums|16 synthesized pads, notes C1 and up|drum drums kit beat percussion kick snare
-Keys|Organ|Drawbar organ: sustained, no decay|organ drawbar hammond church keys
+Classic|Organ|Drawbar organ: sustained, no decay|organ drawbar hammond church keys
 Bass|Bass|Punchy saw plus sub-octave, low-pass filtered|bass sub low 808 bassline
 Bass|Sub bass|Pure low sine, very deep|sub bass sine deep low 808
 Bass|Reese bass|Three detuned saws that growl and drift|reese bass dnb drum and bass detuned growl techno dark
@@ -101,6 +101,9 @@ export const ITEMS = LIST.trim().split('\n').map((line) => {
   const [shown, name = shown.toLowerCase()] = label.split('=');
   return { category, label: shown, detail, words, index: INSTRUMENTS.indexOf(name) };
 }).sort(byCategory);
+
+// The instruments for which a track keeps an envelope of its own (the one it plays, and those put aside).
+export const envMarked = (track) => new Set([...(track?.env.custom ? [track.instrument] : []), ...(track?.envStash ?? []).map((s) => s.instrument)]);
 
 // Every word typed has to appear in the label or the search words.
 export function search(query, items = ITEMS) {

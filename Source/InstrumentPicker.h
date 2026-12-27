@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "CategoryBlocks.h"
 #include "DockButton.h"
 
 // Searchable list used for instruments and effects: type to filter, Up/Down to move,
@@ -45,7 +46,7 @@ public:
 
     // Shows the list; onChoose gets the picked item's id. The row with currentId starts highlighted.
     void open(std::vector<Item> newItems, int currentId, std::function<void(int id)> onChoose,
-              const juce::String& placeholder = "Type to search...", bool twoColumns = false);
+              const juce::String& placeholder = "Type to search...", bool inColumns = false);
     void close();
 
     void paint(juce::Graphics&) override;
@@ -66,7 +67,7 @@ private:
     int headerH = 54;   // (less without the search field)
 
     // One line of the list: a group heading (item < 0) or an entry (item = index into `shown`).
-    struct Line { int item = -1; int y = 0, h = 0; juce::String title; };
+    struct Line { int item = -1; int y = 0, h = 0; juce::String title; int x = 0, w = 0; };   // (x, w: only in columns)
 
     void notifyHighlight(bool closing = false);
     // Instrument lists: repainted while the track sounds (and once when it stops), for the moving bars.
@@ -90,18 +91,16 @@ private:
     void ensureHighlightVisible();
     int rowAt(int x, int y) const;
     const juce::String& groupOf(int row) const { return items[(size_t) shown[(size_t) row]].group; }
-    std::vector<juce::String> groups() const;   // of the shown entries, in order
-    int groupAt(int x, int y) const;            // two columns: index of the type under the mouse, or -1
-    void highlightGroup(const juce::String& group);
-
-    // Two columns: the types on the left, the entries of the highlighted entry's type on the right.
-    static constexpr int slimH = 20, leftW = 136, headingH = 18;   // (headingH: the name of the type, above its entries)
+    // Columns: every type at once, as blocks (CategoryBlocks.h).
+    static constexpr int columnW = 138, popupColumnW = 140, columnsMaxH = 760, lowRow = 16, highRow = 21;
+    int columnCount() const { return juce::jmax(1, (getWidth() - 12) / columnW); }
+    void layoutBlocks(int rowHeight);    // sets the lines, the blocks and contentH
+    struct Block { juce::Rectangle<int> area; juce::String name; int headingH = 0; };
+    std::vector<Block> blocks;
+    void moveSideways(int step);         // left / right: the entry beside the marked one
     bool columns = false;
     int resizeFrom = 0;   // > 0 while the left edge is dragged: the width at the start
     int currentChoice = -1;
-    juce::String listedGroup;
-    int hoverGroup = -1;   // the type under the mouse: only a click chooses it, so the way to the right column cannot lose it
-    int listLeft() const { return columns ? leftW : 0; }
     int listHeight() const { return getHeight() - headerH - 10; }
 
     std::vector<Line> lines;

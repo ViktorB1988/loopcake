@@ -365,7 +365,7 @@ std::vector<InstrumentPicker::Item> MainComponent::builtInInstruments()
         { "Synth", "Subtractive: saw oscillator, low-pass filter", "synth subtractive saw filter", (int) Instrument::synth, "Classic" },
         { "Piano", "Electric piano, FM style", "piano keys electric ep rhodes tine", (int) Instrument::piano, "Classic" },
         { "Drum machine", "16 synthesized pads, notes C1 and up", "drum drums kit beat percussion kick snare", (int) Instrument::drums, "Classic" },
-        { "Organ", "Drawbar organ: sustained, no decay", "organ drawbar hammond church keys", (int) Instrument::organ, "Keys" },
+        { "Organ", "Drawbar organ: sustained, no decay", "organ drawbar hammond church keys", (int) Instrument::organ, "Classic" },
         { "Bass", "Punchy saw plus sub-octave, low-pass filtered", "bass sub low 808 bassline", (int) Instrument::bass, "Bass" },
         { "Sub bass", "Pure low sine, very deep", "sub bass sine deep low 808", (int) Instrument::subBass, "Bass" },
         { "Reese bass", "Three detuned saws that growl and drift", "reese bass dnb drum and bass detuned growl techno dark", (int) Instrument::reeseBass, "Bass" },
@@ -469,10 +469,13 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
             mine.push_back({ favourites[k].name, {}, favourites[k].name + " favourite favorite", favouriteId + (int) k, "Favourites" });
         items.insert(items.begin(), mine.begin(), mine.end());
     }
-    // The categories in alphabetical order, the favourites staying on top (within a category the order above holds).
+    // The categories in alphabetical order, the favourites staying on top and the plugins last (within a category the order above holds).
     std::stable_sort(items.begin(), items.end(), [](const InstrumentPicker::Item& a, const InstrumentPicker::Item& b)
     {
-        const auto key = [](const InstrumentPicker::Item& i) { return i.group == "Favourites" ? juce::String() : juce::String(i.group); };
+        const auto key = [](const InstrumentPicker::Item& i)
+        {
+            return i.group == "Favourites" ? juce::String("0") : (i.group == "VST3 plugins" ? "2" : "1") + juce::String(i.group);
+        };
         return key(a).compareIgnoreCase(key(b)) < 0;
     });
     list.onRightClick = [this, shown = favourites](int id)

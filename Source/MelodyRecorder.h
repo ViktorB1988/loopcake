@@ -55,6 +55,14 @@ public:
         publish();
     }
     const Track& sound() const { return song.tracks.front(); }
+    double bpm() const { return song.bpm; }
+    void setBpm(double bpm)   // not while recording or playing
+    {
+        if (core == nullptr || core->isPlaying())
+            return;
+        song.bpm = bpm;
+        publish();
+    }
     void setMetronome(bool on) { metronome = on; }
 
     bool isRecording() const { return core != nullptr && core->isRecording(); }

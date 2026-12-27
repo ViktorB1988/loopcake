@@ -10,6 +10,7 @@ import { Steps } from './steps.mjs';
 import { Input } from './input.mjs';
 import { Launchkey, isDawPort } from './launchkey.mjs';
 import { Picker } from './picker.mjs';
+import { envMarked } from './instruments.mjs';
 import * as F from './favourites.mjs';
 import { ArpPanel } from './arp-panel.mjs';
 import { SoundView } from './sound-view.mjs';
@@ -287,6 +288,7 @@ const instrumentHooks = (t) => {
   const favourites = F.loadFavourites();
   return {
     first: F.favouriteItems(favourites),
+    env: envMarked(history.current.tracks[t]),
     preview: (i) => { if (t === app.armed) sync(M.setTrackInstrument(history.current, t, i)?.song ?? { ...history.current }); },   // (a copy: not the song itself)
     cancel: () => sync(),
     choose: (i) => {
@@ -424,6 +426,11 @@ async function launchkeySysex(name, ids) {
   } catch { /* refused */ }
 }
 setInterval(() => launchkey.update(), 60);
+// Settings menu: connect anew, for when another program has taken the keyboard out of DAW mode.
+function reconnectLaunchkey() {
+  launchkey.disconnect(false); launchkeyPorts = '';
+  input.startMidi(); input.rehook?.();
+}
 window.addEventListener('pagehide', () => { launchkey.disconnect(); launchkeyPorts = ''; });
 window.addEventListener('pageshow', (e) => { if (e.persisted) input.rehook?.(); });
 // Back in front: take the keyboard back (another program that closed meanwhile took it out of DAW mode).
@@ -458,7 +465,7 @@ function refreshDock() {
   document.body.classList.toggle('docked', on);
   if (!on) { dock.restore(); if (dock.hooks) dock.close(); dockShown = ''; placeColumn(); return; }
   placeColumn();
-  const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision]);
+  const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision, [...envMarked(tr)]]);
   if (!tr || (now === dockShown && dock.hooks)) return;
   dockShown = now;
   dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), pin: () => setTimeout(() => setDock(false)), shut: () => setTimeout(closeDock), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });
@@ -1270,6 +1277,7 @@ menuBar($('menubar'), [
     ['Zoom', '', { sub: [['In', press('zin'), { shortcut: '+' }], ['Out', press('zout'), { shortcut: '-' }], ['Reset', resetZoom, { shortcut: '0' }]] }],
     ['Appearance', '', { sub: appearanceItems }]]],
   ['Settings', [['MIDI input devices...', '', () => { input.startMidi(); const r = $('menubar').getBoundingClientRect(); midiMenu(r.left + r.width / 3, r.bottom + 2); }],
+    ['Reconnect Launchkey', '', reconnectLaunchkey],
     ['MIDI learn...', '', () => { input.startMidi(); learnPanel.open(); }], ['Virtual keyboard', '', press('keys'), null, () => input.keysOn]]],
 ]);
 function set(key, value) { settings[key] = value; saveSettings(settings); }

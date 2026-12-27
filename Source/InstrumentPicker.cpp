@@ -37,11 +37,7 @@ InstrumentPicker::InstrumentPicker()
         if (k == juce::KeyPress::upKey)      { if (!shown.empty() && rowLit) highlight = (highlight + (int) shown.size() - 1) % (int) shown.size(); rowLit = true; ensureHighlightVisible(); if (auditions) audition(highlight); repaint(); return true; }
         if (columns && editor.isEmpty() && !shown.empty() && (k == juce::KeyPress::leftKey || k == juce::KeyPress::rightKey))
         {
-            const auto all = groups();
-            const int at = (int) (std::find(all.begin(), all.end(), groupOf(highlight)) - all.begin());
-            const int step = k == juce::KeyPress::rightKey ? 1 : (int) all.size() - 1;
-            highlightGroup(all[(size_t) ((at + step) % (int) all.size())]);
-            rowLit = true;
+            moveSideways(k == juce::KeyPress::rightKey ? 1 : -1);
             return true;
         }
         return false;
@@ -59,14 +55,15 @@ InstrumentPicker::InstrumentPicker()
 }
 
 void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::function<void(int)> onChoose,
-                            const juce::String& placeholder, bool twoColumns)
+                            const juce::String& placeholder, bool inColumns)
 {
     const bool update = docked && isVisible();   // the docked list shows another track or choice: keep the search and the place
     const auto search = update ? editor.getText() : juce::String();
     const int place = scrollY;
-    columns = twoColumns;
+    columns = inColumns;
     currentChoice = currentId;
     items = std::move(newItems);
+    shown.clear();   // (it pointed into the old items, and resized() below lays out what it lists)
     chooseCallback = std::move(onChoose);
     if (! update)
         cancelAudition();
@@ -130,7 +127,6 @@ void InstrumentPicker::close()
     auditionId = -1;
     stopTimer();
     lastNotified = -2;
-    hoverGroup = -1;
     setVisible(false);
     if (onClosed)
         onClosed();
@@ -198,54 +194,77 @@ void InstrumentPicker::refilter()
     highlight = 0;
     rowLit = ! editor.isEmpty();   // a search marks its first hit (Enter takes it); otherwise only the mouse or the keys do
     scrollY = 0;
-    listedGroup = {};
-    layoutLines();
-    int wanted = contentH;
-    if (columns)   // room for the longest type, so the panel keeps its size while the types are browsed
-    {
-        const auto all = groups();
-        int longest = editor.isEmpty() ? 0 : (int) shown.size();
-        if (editor.isEmpty())
-            for (const auto& g : all)
-                longest = juce::jmax(longest, (int) std::count_if(shown.begin(), shown.end(), [&](int i) { return items[(size_t) i].group == g; }));
-        wanted = juce::jmax(longest * slimH + (editor.isEmpty() ? headingH : 0), (int) all.size() * slimH);
-    }
-    int maxH = maxHeight;
+    int maxH = columns ? columnsMaxH : maxHeight;
     if (auto* p = getParentComponent())
-        maxH = juce::jmin(maxHeight, juce::jmax(200, p->getHeight() - 16));
-    if (! docked)   // (docked: the window decides the size)
-        setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, wanted) + 10));
+        maxH = juce::jmin(maxH, juce::jmax(200, p->getHeight() - 16));
+    if (columns && ! docked)   // as few columns as show everything, four at least
+    {
+        const int room = getParentComponent() != nullptr ? getParentWidth() - 16 : 4 * popupColumnW + 12;
+        for (int n = 4; n <= 6; ++n)
+        {
+            setSize(juce::jmin(room, n * popupColumnW + 12), getHeight());
+            layoutBlocks(19);
+            if (headerH + contentH + 10 <= maxH)
+                break;
+        }
+        setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, contentH) + 10));
+    }
+    layoutLines();
+    if (! columns && ! docked)   // (docked: the window decides the size)
+        setSize(getWidth(), juce::jmin(maxH, headerH + juce::jmax(rowH, contentH) + 10));
     if (auto* p = getParentComponent(); p != nullptr && ! docked)   // stay inside the window
-        setTopLeftPosition(getX(), juce::jlimit(0, juce::jmax(0, p->getHeight() - getHeight()), getY()));
+        setTopLeftPosition(juce::jlimit(0, juce::jmax(0, p->getWidth() - getWidth()), getX()),
+                           juce::jlimit(0, juce::jmax(0, p->getHeight() - getHeight()), getY()));
     repaint();
+}
+
+void InstrumentPicker::layoutBlocks(int h)
+{
+    lines.clear();
+    blocks.clear();
+    const int headingH = h + 3, columnsNow = columnCount(), w = (getWidth() - 12) / columnsNow;
+    std::vector<std::pair<int, int>> ranges;   // the rows of each block in `shown`
+    std::vector<float> heights;
+    for (int i = 0; i < (int) shown.size(); ++i)
+    {
+        if (ranges.empty() || groupOf(i) != groupOf(i - 1))
+            ranges.push_back({ i, i });
+        ranges.back().second = i + 1;
+    }
+    for (const auto& r : ranges)
+        heights.push_back((float) (headingH + (r.second - r.first) * h) + CategoryBlocks::pad);
+    float tallest = 0.0f;
+    const auto places = CategoryBlocks::pack(heights, columnsNow, tallest);
+    for (size_t b = 0; b < ranges.size(); ++b)
+    {
+        const int x = 6 + places[b].column * w;
+        int y = juce::roundToInt(places[b].y);
+        blocks.push_back({ { x, y, w - 6, juce::roundToInt(heights[b]) }, groupOf(ranges[b].first), headingH });
+        lines.push_back({ -1, y, headingH, groupOf(ranges[b].first), x, w - 6 });
+        y += headingH;
+        for (int i = ranges[b].first; i < ranges[b].second; ++i, y += h)
+            lines.push_back({ i, y, h, {}, x + 3, w - 12 });
+    }
+    contentH = juce::roundToInt(tallest);
 }
 
 void InstrumentPicker::layoutLines()
 {
-    lines.clear();
-    int y = 0;
     if (columns)
     {
-        const bool searching = !editor.isEmpty();
-        const bool any = highlight >= 0 && highlight < (int) shown.size();
-        const auto group = any && !searching ? groupOf(highlight) : juce::String();
-        if (group != listedGroup)
-            scrollY = 0;
-        listedGroup = group;
-        if (group.isNotEmpty())   // the heading over the entries (not while searching)
+        // The tallest rows with which everything is seen at once; if none does it, the blocks scroll.
+        for (int h = highRow; h >= lowRow; --h)
         {
-            lines.push_back({ -1, y, headingH, group });
-            y += headingH;
+            layoutBlocks(h);
+            if (contentH <= listHeight())
+                return;
         }
-        for (int i = 0; i < (int) shown.size(); ++i)
-            if (searching || groupOf(i) == group)
-            {
-                lines.push_back({ i, y, slimH, {} });
-                y += slimH;
-            }
-        contentH = y;
+        layoutBlocks(19);
         return;
     }
+    blocks.clear();
+    lines.clear();
+    int y = 0;
     juce::String lastGroup = "\x01";
     for (int i = 0; i < (int) shown.size(); ++i)
     {
@@ -263,61 +282,46 @@ void InstrumentPicker::layoutLines()
     contentH = y;
 }
 
-std::vector<juce::String> InstrumentPicker::groups() const
+void InstrumentPicker::moveSideways(int step)
 {
-    std::vector<juce::String> all;
-    for (int i = 0; i < (int) shown.size(); ++i)
-        if (std::find(all.begin(), all.end(), groupOf(i)) == all.end())
-            all.push_back(groupOf(i));
-    return all;
-}
-
-int InstrumentPicker::groupAt(int x, int y) const
-{
-    if (!columns || x >= leftW || y < headerH)
-        return -1;
-    const int i = (y - headerH) / slimH;
-    return i < (int) groups().size() ? i : -1;
-}
-
-// Moves to a type: its current choice if it is in there, else its first entry.
-void InstrumentPicker::highlightGroup(const juce::String& group)
-{
-    int to = -1;
-    for (int i = 0; i < (int) shown.size(); ++i)
-        if (groupOf(i) == group && (to < 0 || items[(size_t) shown[(size_t) i]].id == currentChoice))
-            to = i;
-    if (to < 0)
+    const Line* from = nullptr;
+    for (const auto& l : lines)
+        if (l.item == highlight)
+            from = &l;
+    if (from == nullptr)
         return;
-    highlight = to;   // (it only says which type is listed)
-    rowLit = false;
+    const Line* best = nullptr;   // in the next column that has entries, the one nearest in height
+    for (const auto& l : lines)
+        if (l.item >= 0 && (l.x - from->x) * step > 0
+            && (best == nullptr || (l.x - best->x) * step < 0 || (l.x == best->x && std::abs(l.y - from->y) < std::abs(best->y - from->y))))
+            best = &l;
+    if (best != nullptr)
+        highlight = best->item;
+    rowLit = true;
     ensureHighlightVisible();
+    if (auditions)
+        audition(highlight);
     repaint();
 }
 
 int InstrumentPicker::rowAt(int x, int y) const
 {
-    if (x < listLeft())
-        return -1;
     const int yy = y - headerH + scrollY;
     for (auto& l : lines)
-        if (l.item >= 0 && yy >= l.y && yy < l.y + l.h)
+        if (l.item >= 0 && yy >= l.y && yy < l.y + l.h && (! columns || (x >= l.x && x < l.x + l.w)))
             return l.item;
     return -1;
 }
 
 void InstrumentPicker::ensureHighlightVisible()
 {
-    if (columns)
-        layoutLines();   // the right column follows the highlight
     for (auto& l : lines)
         if (l.item == highlight)
         {
-            // include the heading above the first entry of a group
-            const int top = l.y > 0 ? l.y - 0 : 0;
+            const int top = juce::jmax(0, l.y - (columns ? l.h : 0));   // (in columns: with the line above, often the type's name)
             if (top < scrollY) scrollY = top;
             if (l.y + l.h > scrollY + listHeight()) scrollY = l.y + l.h - listHeight();
-            if (highlight == 0 || (columns && l.y <= headingH)) scrollY = 0;   // the heading comes into view too
+            if (highlight == 0) scrollY = 0;   // the heading comes into view too
         }
     scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }
@@ -355,6 +359,8 @@ void InstrumentPicker::resized()
     editor.setBounds(12, searchable ? 12 : -40, juce::jmax(120, (getWidth() - 24 - buttonsW) / 2), 30);
     pinButton.setBounds(getWidth() - 12 - buttonsW, 16, pinW, 22);
     closeButton.setBounds(getWidth() - 12 - closeW, 16, closeW, 22);
+    if (columns)
+        layoutLines();   // (another width or height: other columns)
     if (docked)
         scrollY = juce::jlimit(0, juce::jmax(0, contentH - listHeight()), scrollY);
 }
@@ -370,14 +376,6 @@ void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
     setMouseCursor(onResizeEdge(e.x) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
     if (onResizeEdge(e.x))
         return;
-    const int g = groupAt(e.x, e.y);
-    if (g != hoverGroup)
-    {
-        hoverGroup = g;
-        repaint();
-    }
-    if (g >= 0)
-        return;
     const int row = rowAt(e.x, e.y);
     const bool on = e.y >= headerH && row >= 0;
     if (on ? row != highlight || ! rowLit : rowLit)
@@ -391,10 +389,9 @@ void InstrumentPicker::mouseMove(const juce::MouseEvent& e)
 
 void InstrumentPicker::mouseExit(const juce::MouseEvent&)
 {
-    if (docked || rowLit || hoverGroup >= 0)   // (docked: the repaint also ends what was being tried out)
+    if (docked || rowLit)   // (docked: the repaint also ends what was being tried out)
     {
         rowLit = false;
-        hoverGroup = -1;
         repaint();
     }
 }
@@ -407,9 +404,7 @@ void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
         resizeFrom = getWidth();
         return;
     }
-    if (const int g = groupAt(e.x, e.y); g >= 0)
-        highlightGroup(groups()[(size_t) g]);
-    else if (e.y >= headerH)
+    if (e.y >= headerH)
     {
         const int row = rowAt(e.x, e.y);
         if (e.mods.isPopupMenu() && row >= 0 && row < (int) shown.size() && onRightClick && onRightClick(items[(size_t) shown[(size_t) row]].id))
@@ -427,7 +422,7 @@ void InstrumentPicker::mouseDown(const juce::MouseEvent& e)
 
 void InstrumentPicker::mouseDoubleClick(const juce::MouseEvent& e)
 {
-    if (auditions && ! onResizeEdge(e.x) && e.y >= headerH && groupAt(e.x, e.y) < 0 && ! e.mods.isPopupMenu())
+    if (auditions && ! onResizeEdge(e.x) && e.y >= headerH && ! e.mods.isPopupMenu())
         choose(rowAt(e.x, e.y));
 }
 
@@ -458,56 +453,17 @@ void InstrumentPicker::paint(juce::Graphics& g)
         return;
     }
 
-    if (columns)   // the types stand on a slightly darker ground, under a line that ends the search field's part
+    if (columns && searchable)   // a line ends the search field's part
     {
-        const float top = searchable ? (float) headerH - 6.0f : 1.0f;
-        juce::Path ground;
-        ground.addRoundedRectangle(1.0f, top, (float) leftW - 1.0f, (float) getHeight() - top - 1.0f,
-                                   7.0f, 7.0f, false, false, ! docked, false);
-        g.setColour(juce::Colours::black.withAlpha(Palette::lightTheme ? 0.05f : 0.18f));
-        g.fillPath(ground);
-        if (searchable)
-        {
-            g.setColour(edge.withAlpha(0.6f));
-            g.fillRect(1.0f, top - 1.0f, (float) getWidth() - 2.0f, 1.0f);
-        }
+        g.setColour(edge.withAlpha(0.6f));
+        g.fillRect(1.0f, (float) headerH - 7.0f, (float) getWidth() - 2.0f, 1.0f);
     }
 
     juce::Graphics::ScopedSaveState state(g);
     g.reduceClipRegion(0, headerH, getWidth(), getHeight() - headerH - 6);
     if (columns)
-    {
-        const auto all = groups();
-        const auto current = highlight >= 0 && highlight < (int) shown.size() ? groupOf(highlight) : juce::String();
-        juce::String activeGroup, playingGroup;
-        for (const auto& it : items)
-        {
-            if (it.id == currentChoice)
-                activeGroup = it.group;
-            if (auditions && sounding() && it.id == (auditionId >= 0 ? auditionId : currentChoice) && it.group != "Favourites")
-                playingGroup = it.group;   // the type of what is heard now
-        }
-        for (int i = 0; i < (int) all.size(); ++i)
-        {
-            const juce::Rectangle<int> r(6, headerH + i * slimH, leftW - 10, slimH - 1);
-            const bool on = all[(size_t) i] == current;
-            if (on || i == hoverGroup)
-            {
-                g.setColour(hilite.withAlpha(on ? 0.45f : 0.18f));
-                g.fillRoundedRectangle(r.toFloat(), 4.0f);
-            }
-            g.setColour(on ? Palette::accent : text.withAlpha(0.78f));   // pink only for the one that is open
-            g.setFont(juce::Font(juce::FontOptions(Palette::fs(13.0f), on ? juce::Font::bold : juce::Font::plain)));   // the size of the names
-            g.drawText(all[(size_t) i], r.reduced(8, 0), juce::Justification::centredLeft);
-            if (all[(size_t) i] == playingGroup)
-                paintBars(g, r.withTrimmedRight(-14));
-            else if (all[(size_t) i] == activeGroup && ! on)   // the type of the instrument in use, while another one is open
-            {
-                g.setColour(Palette::accent);
-                g.fillEllipse((float) r.getRight() - 9.0f, (float) r.getCentreY() - 2.5f, 5.0f, 5.0f);
-            }
-        }
-    }
+        for (const auto& b : blocks)
+            CategoryBlocks::paintBlock(g, b.area.translated(0, headerH - scrollY).toFloat(), (float) b.headingH, b.name, Palette::fs(12.0f));
 
     for (auto& l : lines)
     {
@@ -517,19 +473,14 @@ void InstrumentPicker::paint(juce::Graphics& g)
         if (l.item < 0)
         {
             if (columns)
-            {
-                g.setColour(dim);
-                g.setFont(Palette::fs(11.0f));
-                g.drawText(l.title, listLeft() + 16, y, getWidth() - listLeft() - 24, l.h - 2, juce::Justification::centredLeft);
-                continue;
-            }
+                continue;   // (the block has drawn its name)
             g.setColour(Palette::accent);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(11.5f), juce::Font::bold)));
             g.drawText(l.title.toUpperCase(), 16, y + 4, getWidth() - 32, 16, juce::Justification::left);
             continue;
         }
         const auto& item = items[(size_t) shown[(size_t) l.item]];
-        const juce::Rectangle<int> r(listLeft() + 6, y, getWidth() - listLeft() - 12, l.h - (columns ? 1 : 2));
+        const juce::Rectangle<int> r(columns ? l.x : 6, y, columns ? l.w : getWidth() - 12, l.h - (columns ? 1 : 2));
         if (l.item == highlight && rowLit)
         {
             g.setColour(hilite.withAlpha(auditions ? 0.25f : 0.4f));   // (fainter than the chosen one and the one tried out)
@@ -556,14 +507,22 @@ void InstrumentPicker::paint(juce::Graphics& g)
             g.fillRect(r.getX(), r.getY(), 3, r.getHeight());
         }
         g.setColour(text);
-        const float nameSize = Palette::fs(columns ? 13.0f : 15.0f);
+        const float nameSize = Palette::fs(columns ? 12.5f : 15.0f);
         g.setFont(juce::Font(juce::FontOptions(nameSize, chosen ? juce::Font::bold : juce::Font::plain)));
         const int textY = item.detail.isEmpty() ? r.getY() + (r.getHeight() - 18) / 2 : r.getY() + 3;
-        g.drawText(item.name, r.getX() + 10, textY, r.getWidth() - 20, 18, juce::Justification::left);
+        const bool star = columns && item.group == "Favourites";
+        g.drawFittedText(item.name, r.getX() + 8, textY, r.getWidth() - (columns ? (star ? 24 : 10) : 18), 18, juce::Justification::centredLeft, 1, 0.8f);
+        if (star)
+        {
+            juce::Path p;
+            p.addStar({ (float) r.getRight() - 10.0f, (float) r.getCentreY() }, 5, 2.4f, 5.2f);
+            g.setColour(CategoryBlocks::colourOf(item.group));
+            g.fillPath(p);
+        }
         if (item.chipEnv)
         {
             const float nameW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(nameSize, chosen ? juce::Font::bold : juce::Font::plain)), item.name);
-            const juce::Rectangle<float> chip((float) r.getX() + 26.0f + nameW, (float) textY + 2.0f, 30.0f, 14.0f);
+            const juce::Rectangle<float> chip(juce::jmin((float) r.getX() + 20.0f + nameW, (float) r.getRight() - 30.0f), (float) textY + 2.0f, 30.0f, 14.0f);
             g.setColour(Palette::accent);
             g.fillRoundedRectangle(chip, 3.0f);
             g.setColour(Palette::bg);

@@ -676,8 +676,26 @@ void MainComponent::updateLaunchkey()
     }
     wasForeground = foreground;
 
+    // A plugin with a keyboard integration of its own (Novation Play) switches DAW mode off when its window closes, while
+    // Loopcake stays in front: connect anew a moment later, and once more after that.
+    if (pluginWindows.size() < launchkeyPluginWindows)
+        launchkeyReconnectMs = now + 800;
+    launchkeyPluginWindows = pluginWindows.size();
+    if (launchkeyReconnectMs != 0 && (juce::int32) (now - launchkeyReconnectMs) >= 0)
+    {
+        launchkeyReconnectMs = 0;
+        reconnectLaunchkey();
+        launchkeyRetakeMs = now + 1500;
+    }
+
     if (launchkey != nullptr)
         launchkey->update();
 }
 
 void MainComponent::closeLaunchkey() { launchkey.reset(); }
+
+void MainComponent::reconnectLaunchkey()
+{
+    launchkey.reset();
+    rescanLaunchkey();
+}
