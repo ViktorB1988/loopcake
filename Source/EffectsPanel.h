@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -83,14 +84,23 @@ private:
         const int cols = juce::jmax(1, (width - 2 * margin + cardGap) / (cardW + cardGap));
         return top + (effectCount() + cols - 1) / cols * (cardH + 6);
     }
+    // Measuring text is slow and the layout is asked for 30 times a second: each label is measured once.
+    static int buttonWidth(const juce::String& label)   // (message thread)
+    {
+        static std::map<std::pair<juce::String, float>, int> widths;
+        const float height = Palette::fs(12.0f);
+        auto& w = widths[{ label, height }];
+        if (w == 0)
+            w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(height)), label)) + 16;
+        return w;
+    }
     std::vector<juce::Rectangle<int>> stripButtons(int width, int y) const   // side by side, in further rows if need be
     {
         std::vector<juce::Rectangle<int>> all;
-        const juce::Font font(juce::FontOptions(Palette::fs(12.0f)));
         int x = margin;
         for (int i = 0; i < addButtons(); ++i)
         {
-            const int w = juce::roundToInt(juce::GlyphArrangement::getStringWidth(font, "+ " + addLabel(i))) + 16;
+            const int w = buttonWidth("+ " + addLabel(i));
             if (x > margin && x + w > width - margin)
             {
                 x = margin;

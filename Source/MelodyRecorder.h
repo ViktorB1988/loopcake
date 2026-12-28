@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -13,9 +14,12 @@
 
 // The engine of the melody recorder: one track of its own that the keys play while the recorder is open, with a
 // count-in, a click, recording and playing back. The project is not touched.
-class MelodyRecorder : public juce::AudioSource
+class MelodyRecorder : public juce::AudioSource, private engine::InstrumentHost
 {
 public:
+    // Plays a plugin instrument (the one lent by the project). Set once, before the audio runs.
+    std::function<void(engine::AudioView&, const std::vector<engine::MidiEvent>&, bool)> plugin;
+    void setPluginState(const std::string& state) { if (song.tracks.front().instrument == Instrument::vst) song.tracks.front().vstState = state; }
     static constexpr double countBeats = 3.0;   // three clicks before the take, as in the project
 
     juce::MidiMessageCollector input;   // live notes arrive here (any thread)
@@ -37,6 +41,7 @@ public:
         notes.clear();
         undos.clear();
         redos.clear();
+        moveBefore.clear();
         original = Track();
         editing = soundChanged = false;
         core->setClickStep(clickStep);
@@ -104,6 +109,7 @@ public:
         if (! append)
             song.tracks.front().clips.clear();
         const double bar = song.barBeats();
+        awaitingNote = false;
         from = clips().empty() ? 0.0 : std::ceil(length() / bar - 1.0e-6) * bar;
         notes.clear();
         events.clear();
@@ -112,13 +118,16 @@ public:
         core->drainRecorded(events);
         events.clear();
         publish();   // (with what there is already; of a new take nothing)
-        core->setMetronome(metronome);
+        awaitingNote = false;
+        core->setMetronome(metronome.load());
         core->setPositionBeats(from - countBeats);
         core->setCountInEnd(from);
         core->setRecording(true);
         core->setPlaying(true);
     }
     double recordingFrom() const { return from; }
+    // True once after a note has started the recording by itself.
+    bool takeNoteStart() { return noteStarted.exchange(false); }
     // While recording, call now and then: the notes so far come up in `take`.
     void collect()
     {
@@ -253,6 +262,43 @@ public:
         core->requestRelease();
         return true;
     }
+    // Dragging a piece: moveClip any number of times, then endMove. It goes to the free place nearest to `start` (to a
+    // quarter beat), so that pieces never overlap. The whole drag is one step to undo.
+    void moveClip(int index, double start)
+    {
+        if (isRecording() || index < 0 || index >= (int) clips().size())
+            return;
+        auto& all = song.tracks.front().clips;
+        const double to = freeClipStart(all, std::round(start * 4.0) / 4.0, all[(size_t) index].length, index);
+        if (std::abs(to - all[(size_t) index].start) < 1.0e-9)
+            return;
+        if (moveBefore.empty())
+            moveBefore = all;
+        all[(size_t) index].start = to;
+    }
+    // Ends the drag of piece `index`; returns where it is now that the pieces are in order again.
+    int endMove(int index)
+    {
+        auto was = std::move(moveBefore);
+        moveBefore.clear();
+        if (was.empty() || isRecording() || index < 0 || index >= (int) clips().size())
+            return index;
+        auto& all = song.tracks.front().clips;
+        const double start = all[(size_t) index].start;
+        bool moved = false;
+        for (size_t i = 0; i < all.size() && i < was.size(); ++i)
+            moved = moved || std::abs(all[i].start - was[i].start) > 1.0e-9;
+        if (! moved)   // (dragged away and back again)
+            return index;
+        remember(std::move(was));
+        std::sort(all.begin(), all.end(), [](const Clip& a, const Clip& b) { return a.start < b.start; });
+        publish();
+        core->requestRelease();
+        for (int i = 0; i < (int) all.size(); ++i)
+            if (std::abs(all[(size_t) i].start - start) < 1.0e-9)
+                return i;
+        return index;
+    }
     bool canUndo() const { return ! undos.empty(); }
     bool undo() { return step(undos, redos); }
     bool redo() { return step(redos, undos); }
@@ -301,15 +347,44 @@ public:
         const int count = juce::jmin(engine::AudioView::maxChannels, info.buffer->getNumChannels());
         for (int c = 0; c < count; ++c)
             channels[c] = info.buffer->getWritePointer(c, info.startSample);
-        core->render(channels, count, info.numSamples, liveEvents, nullptr);
+        // With nothing recorded yet, the first note starts the recording, without a count-in.
+        if (awaitingNote.load() && ! core->isPlaying())
+            for (const auto& e : liveEvents)
+                if ((e.status & 0xf0) == 0x90 && e.data2 > 0)
+                {
+                    awaitingNote = false;
+                    core->setMetronome(metronome.load());
+                    core->setPositionBeats(0.0);
+                    core->setCountInEnd(-1.0e9);
+                    core->setRecording(true);
+                    core->setPlaying(true);
+                    noteStarted = true;
+                    break;
+                }
+        core->render(channels, count, info.numSamples, liveEvents, this);
     }
 
 private:
+    void renderInstrument(int, engine::AudioView& audio, const std::vector<engine::MidiEvent>& midi, bool allOff) override
+    {
+        if (plugin)
+            plugin(audio, midi, allOff);
+    }
     void publish()
     {
         auto s = std::make_shared<Song>(song);
         core->applySettings(*s);
         core->setSong(s, true);
+        if (clips().empty() && ! core->isRecording())
+            from = 0.0;
+        const bool waits = ! editing && clips().empty();
+        if (waits && ! core->isRecording())   // (nothing left over from before may get into a take a note starts)
+        {
+            held.clear();
+            std::vector<engine::RecEvent> old;
+            core->drainRecorded(old);
+        }
+        awaitingNote = waits;
     }
     // The notes just recorded become a piece of their own.
     void keepRecording(double grid)
@@ -362,6 +437,7 @@ private:
     Song song;
     std::vector<Note> notes;   // of the running recording, where they are in the take
     std::vector<Clip> before;  // the pieces when it began
+    std::vector<Clip> moveBefore;   // the pieces when a drag of one began
     std::vector<std::vector<Clip>> undos, redos;
     Track original;            // the melody being edited, as saved
     bool editing = false, soundChanged = false;
@@ -369,5 +445,5 @@ private:
     std::map<int, std::pair<double, float>> held;   // pitch -> start beat, velocity
     std::vector<engine::MidiEvent> liveEvents;
     double sampleRate = 44100.0, from = 0.0;
-    bool metronome = false;
+    std::atomic<bool> metronome { false }, awaitingNote { false }, noteStarted { false };
 };

@@ -119,6 +119,20 @@ void Sequencer::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 // Hosted VST3 instrument: renders into a work buffer and is mixed into the track.
 void Sequencer::renderInstrument(int t, engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff)
 {
+    if (t != lentTrack.load())
+        renderPlugin(t, audio, events, allOff);
+}
+
+// (Both audio callbacks run one after the other on the device's thread, so they may share the work buffers.)
+void Sequencer::renderLent(engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff)
+{
+    const engine::SpinLock::ScopedTry guard(fxLock);
+    if (const int t = lentTrack.load(); t >= 0 && t < maxTracks && guard.isLocked())
+        renderPlugin(t, audio, events, allOff);
+}
+
+void Sequencer::renderPlugin(int t, engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff)
+{
     const int n = audio.numSamples;
     if (pluginInstr[t] == nullptr || n > PluginEffect::maxBlock)
         return;

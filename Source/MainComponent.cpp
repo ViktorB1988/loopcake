@@ -30,6 +30,10 @@ MainComponent::MainComponent()
     deviceManager.addAudioCallback(&player);
     previewPlayer.setSource(&melodyPreview);
     deviceManager.addAudioCallback(&previewPlayer);
+    melodyRecorder.plugin = [this](engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff)
+    {
+        sequencer.renderLent(audio, events, allOff);
+    };
     recorderPlayer.setSource(&melodyRecorder);
     deviceManager.addAudioCallback(&recorderPlayer);
     beatPlayer.setSource(&beatMaker);
@@ -1188,7 +1192,18 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     if (recorderOpen.load())   // the popup has Space and Esc; only the computer keys as a piano work beside them
     {
         if (k == juce::KeyPress::escapeKey) { closeMelodyRecorder(); return true; }
-        if (k == juce::KeyPress::spaceKey)  { if (melodyRecorder.isPlaying()) recorderPlay(); else recorderRecord(); return true; }
+        if (k == juce::KeyPress::spaceKey)  { if (melodyRecorder.isRecording() || melodyRecorder.hasTake()) recorderPlay(); return true; }   // plays or stops, never records
+        if (! k.getModifiers().isAnyModifierKeyDown() && k.getKeyCode() == 'R')
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+            if (now - recorderKeyMs > 600)   // (a held key repeats: only the first press counts)
+            {
+                recorderPanel.commitTempo();
+                recorderRecord();
+            }
+            recorderKeyMs = now;
+            return true;
+        }
         const auto m = k.getModifiers();
         const int code = k.getKeyCode();
         if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) { recorderPanel.removeSelected(); return true; }
@@ -1286,12 +1301,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& k)
     else if (k == juce::KeyPress::returnKey)                                   openPreferredPanel();
     else if (k == juce::KeyPress::spaceKey)                                    togglePlay();
     else if (c == 'r' || c == 'R')                                             handleRecordKey();
-    else if (c == 'm' || c == 'M')   // mutes the highlighted clips; without any, the metronome (as in the web app)
+    else if (c == 'm' || c == 'M')   // short: mutes (when let go, see pollRecordHold); long: the melody recorder
     {
-        if (tracksLocked() || timeline.allSelected().empty())   // (while recording no clip can be muted: the metronome stays reachable)
-            sequencer.setMetronome(!sequencer.isMetronomeOn());
-        else
-            toggleMuteSelectedClips();
+        if (mKeyDownMs == 0 && ! mLongFired)
+            mKeyDownMs = juce::jmax<juce::uint32>(1, juce::Time::getMillisecondCounter());
     }
     else if (k == juce::KeyPress::tabKey)                                      cycleArmedTrack();
     else if (k == juce::KeyPress(juce::KeyPress::tabKey, juce::ModifierKeys::shiftModifier, 0))   // the previous track
@@ -1649,7 +1662,7 @@ void MainComponent::timerCallback()
     timeline.followPlayhead();
     if (pianoRollOpen && followLine)
         pianoRoll.followHead();
-    if (timeline.needsFullRepaint())
+    if (! recorderOpen.load() && ! beatOpen.load() && timeline.needsFullRepaint())   // (behind a popup it would only slow the popup down)
         timeline.repaint();   // while playing only when a note starts or ends; the position line moves by itself
     repaintChangedViews();
     if (soundOpen)

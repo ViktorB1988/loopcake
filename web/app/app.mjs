@@ -40,6 +40,7 @@ import * as files from './local-file.mjs';
 import { heardBeat, clipSounds, trackActivity, canSound, nothingSelected } from './highlight.mjs';
 import { splitColumn } from './column.mjs';
 import { MelodyUi } from './melody-ui.mjs';
+import { KeyHold } from './key-hold.mjs';
 import { BeatUi } from './beat-ui.mjs';
 import { drumLibrary } from './drum-kit.mjs';
 import { loadText } from './load-meter.mjs';
@@ -1067,11 +1068,20 @@ function exportSong(kind) {
   worker.onerror = (e) => done('WAV export failed: ' + (e.message || 'the worker did not start'), true);
   worker.postMessage({ snapshot: writeSnapshot(song), song, kit: drumLibrary.sounds(), wasmUrl: new URL('../host/engine.wasm', location.href).href });
 }
+// M: pressed shortly it does what it does where the focus is (on release), held it opens the melody recorder.
+const mHold = new KeyHold(() => melodies.openRecorder());
+function pressM(e) {
+  if (shortcut(e, 'm', false)) return;
+  if (document.activeElement === $('roll')) roll.key(e); else timeline.key(e);
+}
+window.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'm') mHold.up(); });
+window.addEventListener('blur', () => mHold.drop());
 spaceBar(window, () => (beatUi?.isOpen ? beatUi.togglePlay() : melodies?.recording ? melodies.space() : stepRec.on ? stepRec.advance(1) : togglePlay()));   // Space: from anywhere in the app
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (stepRec.on && !ctrl && (k === ' ' || k === 'backspace')) { e.preventDefault(); k === ' ' ? stepRec.advance(1) : stepRec.back(); return; }
+  if (k === 'm' && !ctrl && !e.altKey) { e.preventDefault(); if (!e.repeat) mHold.down(() => pressM(e)); return; }
   if (shortcut(e, k, ctrl)) return e.preventDefault();
   if (ctrl && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
   else if (ctrl && k === 'y') { e.preventDefault(); $('redo').click(); }

@@ -16,6 +16,7 @@ export class Take {
   constructor(bar = 4) {
     this.bar = bar; this.clips = []; this.events = []; this.from = 0; this.recording = false; this.options = null;
     this.undos = []; this.redos = []; this.before = []; this.editing = false;
+    this.moving = null;   // the clips as they were when a drag of one began
   }
   // A saved melody is taken up to be edited: its clip, with the loop written out.
   load(clip) {
@@ -44,7 +45,13 @@ export class Take {
     return this.from;
   }
   fresh(beat) {
-    return notesFromEvents(this.events, { ...this.options, startBeat: this.from, endBeat: Math.max(this.from, beat) })
+    let options = this.options;
+    // A take that a note started (options.fromNote) has that note at its start, however late the engine stamped it.
+    if (options.fromNote) {
+      for (let i = 0; i + 3 < this.events.length; i += 4)
+        if ((this.events[i + 1] & 0xf0) === 0x90 && this.events[i + 3] > 0) { options = { ...options, offsetSeconds: this.events[i] / options.sampleRate }; break; }
+    }
+    return notesFromEvents(this.events, { ...options, startBeat: this.from, endBeat: Math.max(this.from, beat) })
       .map((n) => M.newNote(n.start, n.length, n.pitch, Math.fround(n.velocity)));
   }
   // The notes, while recording with those played so far (keys still down as long as they are by `beat`).
@@ -91,6 +98,28 @@ export class Take {
     this.remember(this.clips);
     this.clips = this.clips.filter((c, i) => i !== index);
     return true;
+  }
+  // Dragging a clip: move() any number of times, then endMove(). It goes to the free place nearest to `start` (to a quarter
+  // beat), so that clips never overlap. The whole drag is one step to undo.
+  move(index, start) {
+    const clip = this.clips[index];
+    if (this.recording || !clip) return false;
+    const to = M.freeClipStart(this.clips, Math.round(start * 4) / 4, clip.length, index);
+    if (Math.abs(to - clip.start) < 1e-9) return false;
+    this.moving ??= this.clips;
+    this.clips = this.clips.map((c, i) => (i === index ? { ...c, start: to } : c));
+    return true;
+  }
+  // Ends the drag of clip `index`: returns where it is now that the clips are in order again, or null: nothing moved.
+  endMove(index) {
+    const was = this.moving;
+    this.moving = null;
+    if (!was || this.recording) return null;
+    if (this.clips.every((c, i) => Math.abs(c.start - was[i].start) < 1e-9)) { this.clips = was; return null; }   // (dragged away and back)
+    this.remember(was);
+    const moved = this.clips[index];
+    this.clips = [...this.clips].sort((a, b) => a.start - b.start);
+    return this.clips.indexOf(moved);
   }
   // The sound (a track) with all clips joined into its one, which starts where the first does.
   withClip(sound) {

@@ -70,7 +70,8 @@ const RULER_H = 32;   // bar numbers, and below them the beats within each bar
 const NAMES_W = 56;   // the note names, left of the track (two columns)
 
 export class RecorderPanel {
-  // hooks: { close(), save(), record(), more(), play(), click(), instrument(index), tempo(bpm), seek(beat, select), cut(), remove(), undo() }
+  // hooks: { close(), save(), record(), more(), play(), click(), instrument(index), tempo(bpm), seek(beat, select, free), release(),
+  //          move(clip, start), endMove(clip), cut(), remove(), undo() }
   constructor(box, hooks) {
     this.box = box;
     this.overview = new Overview(hooks.instrument);
@@ -92,8 +93,8 @@ export class RecorderPanel {
     this.title = el('b'); this.hint = el('small');
     this.canvas.style.touchAction = 'none';
     this.canvas.onpointerdown = (e) => this.down(e);
-    this.canvas.onpointermove = (e) => { if (this.dragging) this.hooks.seek(this.beatAt(pointIn(this.canvas, e).x)); };
-    this.canvas.onpointerup = this.canvas.onpointercancel = () => { this.dragging = false; };
+    this.canvas.onpointermove = (e) => this.dragTo(pointIn(this.canvas, e).x);
+    this.canvas.onpointerup = this.canvas.onpointercancel = () => this.endDrag();
     this.canvas.oncontextmenu = (e) => e.preventDefault();
     const close = button('\u00d7', hooks.close, 'rc-close');
     close.title = 'Close (Esc)';
@@ -105,9 +106,11 @@ export class RecorderPanel {
         el('span', { className: 'rc-tempo' }, this.slower, this.bpm, el('small', { textContent: 'BPM' }), this.faster),
         this.cut, this.remove, this.undo, this.save)));
     this.view = null;
+    this.drag = null;   // the pointer on the ruler or track: { x, grabbed (clip or -1), offset, moving, shown }
     new ResizeObserver(() => this.draw()).observe(this.canvas);
   }
   show(open) {
+    this.drag = null;
     this.box.style.display = open ? 'flex' : 'none';
     if (open) this.close.focus({ preventScroll: true });
     this.close.blur();
@@ -117,28 +120,53 @@ export class RecorderPanel {
 
   // How many beats the track shows: at least four bars, a longer take four more at a time.
   shown(view = this.view) {
+    if (this.drag?.moving) return this.drag.shown;   // (the scale stays as it is while a clip is dragged)
     let end = view.clips.reduce((a, c) => Math.max(a, c.start + c.length), view.bar);
     end = view.notes.reduce((a, n) => Math.max(a, n.start + n.length), end);
     if (view.recording) end = Math.max(end, view.position);
     return Math.max(1, Math.ceil(end / (view.bar * 4) - 1e-9)) * view.bar * 4;
   }
   beatAt(x) { return (x - NAMES_W) / Math.max(1, this.canvas.offsetWidth - NAMES_W) * this.shown(); }
-  // Ruler or track: the position bar goes there and follows a drag; in the track the clip there is selected.
+  // Ruler or track: the position bar goes there and follows a drag; in the track the clip there is selected, and dragging it moves it.
   down(e) {
     const view = this.view;
-    this.dragging = false;
+    this.drag = null;
     if (!view || view.recording || !view.clips.length) return;
-    const { x, y } = pointIn(this.canvas, e), beat = this.beatAt(x);
+    const { x, y } = pointIn(this.canvas, e), beat = this.beatAt(x), onTrack = y >= RULER_H;
     if (x < NAMES_W) return;   // (on the names)
-    if (!this.hooks.seek(beat, y >= RULER_H ? beat : undefined)) return;
+    if (!this.hooks.seek(beat, onTrack ? beat : undefined, !e.button)) return;
     if (e.button === 2) {
       if (this.view.selected >= 0) popupMenu(e.clientX, e.clientY, [['Cut here (S)', () => this.hooks.cut()], ['Remove clip (Del)', () => this.hooks.remove()]]);
-    } else if (!e.button) { this.dragging = true; this.canvas.setPointerCapture(e.pointerId); }
+    } else if (!e.button) {
+      const grabbed = onTrack ? this.view.selected : -1;   // on a clip: dragging moves it (the ruler moves the bar)
+      this.drag = { x, grabbed, offset: grabbed >= 0 ? beat - this.view.clips[grabbed].start : 0, moving: false, shown: 0 };
+      this.canvas.setPointerCapture(e.pointerId);
+    }
+  }
+  dragTo(x) {
+    const d = this.drag, view = this.view;
+    if (!d || view.recording) return;
+    if (d.grabbed < 0) return void this.hooks.seek(this.beatAt(x), undefined, true);
+    if (!d.moving) {
+      if (Math.abs(x - d.x) < 4) return;   // (a click, not a drag)
+      const length = view.clips.reduce((a, c) => Math.max(a, c.start + c.length), 0);
+      d.shown = Math.ceil((length + view.bar) / (view.bar * 4) - 1e-9) * view.bar * 4;   // at least a bar of room behind the take
+      d.moving = true;
+    }
+    const clip = view.clips[d.grabbed];
+    if (clip) this.hooks.move(d.grabbed, Math.min(this.beatAt(x) - d.offset, d.shown - clip.length));
+  }
+  // The pointer is let go (or something else is about to change the clips): the move is done, or the bar goes to a quarter beat.
+  endDrag() {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    if (d.moving) this.hooks.endMove(d.grabbed); else this.hooks.release();
   }
 
   // state: { recording, playing, has, clickOn, instrument, busy, bpm, changed, clips, selected, canUndo, editing, keepsPlugin }
   buttons(s) {
-    picture(this.recordButton, s.recording ? 'stop' : 'record', s.recording ? 'Stop (Space)' : s.has ? 'Record again' : 'Record (Space)');
+    picture(this.recordButton, s.recording ? 'stop' : 'record', s.recording ? 'Stop (R or Space)' : s.has ? 'Record again (R)' : 'Record (R)');
     this.recordButton.classList.toggle('recording', s.recording);
     this.more.hidden = s.recording || !s.has;
     picture(this.playButton, s.playing ? 'stop' : 'play', s.playing ? 'Stop' : 'Play');
@@ -150,20 +178,20 @@ export class RecorderPanel {
     this.remove.disabled = s.busy || !s.selected;
     this.undo.disabled = s.recording || s.busy || !s.canUndo;
     this.title.textContent = s.editing ? 'Edit melody' : 'Record a melody';
-    this.hint.textContent = s.keepsPlugin ? 'Plugin sound: heard here as Synth, kept when saved' : 'S cuts at the position bar. Click a clip and press Del to remove it.';
+    this.hint.textContent = s.keepsPlugin ? 'Plugin sound: heard here as Synth, kept when saved' : 'Drag a clip to move it. S cuts at the position bar, Del removes a clip.';
     this.recordButton.disabled = this.more.disabled = s.busy;
     this.bpm.disabled = this.slower.disabled = this.faster.disabled = s.recording || s.playing || s.busy;
     this.bpm.value = Math.round(s.bpm);
     this.overview.select(s.instrument, !(s.recording || s.busy));
   }
 
-  // view: { notes, clips, sound, bar, position, from, selected, recording, playing }
+  // view: { notes, clips, sound, bar, position, from, selected, recording, playing, editing }
   draw(view = this.view) {
     this.view = view;
     const canvas = this.canvas, cw = canvas.offsetWidth, w = cw - NAMES_W, full = canvas.offsetHeight, h = Math.min(260, full - RULER_H), dpr = 2;
     if (!view || w <= 0 || h <= 0) return;
     if (canvas.width !== cw * dpr || canvas.height !== full * dpr) { canvas.width = cw * dpr; canvas.height = full * dpr; }
-    const ctx = canvas.getContext('2d'), { notes, clips, sound, bar, position, from, selected, recording, playing } = view;
+    const ctx = canvas.getContext('2d'), { notes, clips, sound, bar, position, from, selected, recording, playing, editing } = view;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cw, full);
     ctx.translate(NAMES_W, 0);   // from here on: beat 0 is at x = 0, the names are left of it
     const shown = this.shown(view), xAt = (beat) => beat / shown * w;
@@ -224,7 +252,7 @@ export class RecorderPanel {
     if (recording && position < from) {   // the count-in
       ctx.fillStyle = C.text; ctx.font = 'bold 44px system-ui, sans-serif'; ctx.fillText(String(Math.ceil(from - position - 0.02)), w / 2, h / 2);
     } else if (!notes.length && !recording) {
-      ctx.fillStyle = C.dim; ctx.font = '12.5px system-ui, sans-serif'; ctx.fillText('Press Record (or Space) and play', w / 2, h / 2);
+      ctx.fillStyle = C.dim; ctx.font = '12.5px system-ui, sans-serif'; ctx.fillText(editing || clips.length ? 'Press R and play' : 'Just play: the first note starts recording (R starts with a count-in)', w / 2, h / 2, w - 12);
     }
   }
 }

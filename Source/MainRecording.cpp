@@ -293,6 +293,25 @@ void MainComponent::pollRecordHold()
 {
     constexpr juce::uint32 holdMs = 500;
     const auto now = juce::Time::getMillisecondCounter();
+    if (mKeyDownMs != 0)
+    {
+        if (! juce::KeyPress::isKeyCurrentlyDown('M'))
+        {
+            mKeyDownMs = 0;
+            if (tracksLocked() || timeline.allSelected().empty())   // (while recording no clip can be muted: the metronome stays reachable)
+                sequencer.setMetronome(!sequencer.isMetronomeOn());
+            else
+                toggleMuteSelectedClips();   // mutes the highlighted clips; without any, the metronome (as in the web app)
+        }
+        else if (now - mKeyDownMs >= holdMs)
+        {
+            mKeyDownMs = 0;
+            mLongFired = true;
+            openMelodyRecorder();
+        }
+    }
+    else if (mLongFired && ! juce::KeyPress::isKeyCurrentlyDown('M'))
+        mLongFired = false;
     if (rKeyDownMs != 0)
     {
         if (!juce::KeyPress::isKeyCurrentlyDown('R'))

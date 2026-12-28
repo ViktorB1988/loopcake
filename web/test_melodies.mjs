@@ -9,6 +9,8 @@ import { document as doc, merge, same, idOf, run, syncStore } from './app/melody
 import * as Mel from './app/melodies.mjs';
 import { Take, recorderSound, clampBpm, noteLabels } from './app/melody-take.mjs';
 import { CloudApi } from './app/cloud-api.mjs';
+import { KeyHold } from './app/key-hold.mjs';
+import { writeSnapshot } from './snapshot.mjs';
 import { Store } from '../server/store.mjs';
 import { createServer } from '../server/cloud.mjs';
 
@@ -151,5 +153,94 @@ const labels = noteLabels([62, 60, 60, 61, 72].map((pitch) => ({ pitch })), (p) 
 assert.deepEqual(labels.map((l) => [l.name, l.column]), [['C4', 0], ['C#4', 1], ['C5', 0]]);
 assert.deepEqual(noteLabels([{ pitch: 60 }, { pitch: 63 }], (p) => (100 - p) * 5).map((l) => l.column), [0, 0]);
 assert.deepEqual(noteLabels([], () => 0), []);
+
+// dragging a clip: to a quarter beat, never over another one, the whole drag one step to undo
+{
+  const t = new Take(4), three = () => [0, 4, 8].map((start) => M.newClip(start, 4));
+  t.clips = three();
+  assert.equal(t.move(0, 0.1), false, 'still where it was');
+  assert.ok(t.move(0, 13.13) && t.move(0, 14.4));
+  assert.deepEqual([t.clips[0].start, t.canUndo], [14.5, false]);
+  assert.equal(t.endMove(0), 2, 'in order again');
+  assert.deepEqual(t.clips.map((c) => c.start), [4, 8, 14.5]);
+  assert.ok(t.undo() && !t.canUndo);
+  assert.deepEqual(t.clips.map((c) => c.start), [0, 4, 8]);
+  assert.ok(!t.move(1, 5), 'between its neighbours there is no other place');
+  assert.ok(!t.move(2, 2) && t.clips[2].start === 8, 'never over another one');
+  assert.equal(t.endMove(2), null);
+  t.clips = three(); t.undos = [];
+  assert.ok(t.move(2, 20) && t.move(2, 8));
+  assert.equal(t.endMove(2), null, 'dragged away and back');
+  assert.ok(!t.canUndo);
+}
+// a take that a note started has that note at 0, however late the engine stamped it; a short tap is kept
+{
+  const t = new Take(4);
+  t.start(false, { ...options, offsetSeconds: 0.3, fromNote: true });
+  t.events.push(...on(0.05, 60), ...off(0.15, 60), ...on(1.05, 62), ...off(2.05, 62));
+  t.stop(3);
+  assert.deepEqual(t.notes.map((n) => [n.pitch, +n.start.toFixed(3), +n.length.toFixed(3)]), [[60, 0, 0.1], [62, 1, 1]]);
+}
+
+// M: short on release, long after half a second, nothing when the window loses the keyboard
+{
+  const did = [], hold = new KeyHold(() => did.push('long'), 20), short = () => did.push('short'), wait = () => new Promise((ok) => setTimeout(ok, 40));
+  hold.down(short); assert.equal(did.length, 0, 'not on the way down'); hold.up();
+  hold.down(short); await wait(); hold.down(short); hold.up();
+  hold.down(short); hold.drop(); hold.up(); await wait();
+  assert.deepEqual(did, ['short', 'long']);
+}
+
+// the keys of the recorder, and the first note starting it
+{
+  globalThis.window ??= { addEventListener() {} };   // (the popups listen on it)
+  const { MelodyUi } = await import('./app/melody-ui.mjs');
+  const calls = [];
+  const ui = Object.assign(Object.create(MelodyUi.prototype), {
+    clickOn: false, h: { sampleRate: () => sr, offset: () => 0 }, renderRecorder() {},
+    recorderPanel: { commitTempo() {} }, recorderPlay() { calls.push('play'); },
+    side: { setMetronome() {}, startRecording: (from, countIn) => calls.push(['record', from, countIn]), midi: (status, pitch) => calls.push(['midi', pitch]) },
+  });
+  const fresh = (more) => (ui.recorder = { bpm, take: new Take(4), entry: null, playing: false, finishing: false, ...more });
+  fresh(); ui.space();
+  assert.deepEqual(calls, [], 'Space with no take does nothing');
+  ui.midi(0x80, 60, 0, 0); ui.midi(0x90, 60, 0, 0); ui.midi(0xb0, 64, 127, 0);
+  assert.ok(!ui.recorder.take.recording, 'only a note-on starts it');
+  calls.length = 0; ui.midi(0x90, 60, 100, 0); ui.midi(0x90, 64, 100, 0);
+  assert.deepEqual(calls, [['record', 0, 0], ['midi', 60], ['midi', 64]], 'started once, before the note, without a count-in');
+  calls.length = 0; ui.space();
+  assert.deepEqual(calls, ['play'], 'Space stops a recording');
+  for (const more of [{ entry: {} }, { playing: true }, { finishing: true }]) { fresh(more); ui.midi(0x90, 60, 100, 0); assert.ok(!ui.recorder.take.recording); }
+  fresh().take.clips = [M.newClip(0, 4)]; ui.midi(0x90, 60, 100, 0);
+  assert.ok(!ui.recorder.take.recording, 'not when there is a clip already');
+}
+
+// with the real engine: the note that starts the recording is heard and recorded
+{
+  const wasm = new WebAssembly.Module(fs.readFileSync(new URL('./host/engine.wasm', import.meta.url)));
+  const e = new WebAssembly.Instance(wasm, { env: { emscripten_notify_memory_growth() {} }, wasi_snapshot_preview1: { clock_time_get: () => 0 } }).exports;
+  e._initialize?.();
+  const rate = 48000;
+  e.host_init(rate);
+  const data = writeSnapshot({ ...M.newSong(), bpm: 120, tracks: [recorderSound(M.newTrack())] }), at = e.malloc(data.byteLength);
+  new Float64Array(e.memory.buffer, at, data.length).set(data);
+  assert.equal(e.host_load_snapshot(at, data.length, 1), 1);
+  e.host_set_armed(0); e.host_set_midi_latency(0.008);
+  // as EngineClient.startRecording(0, 0), with the note right behind it
+  e.host_set_song_silent(0); e.host_set_playing(0); e.host_set_recording(1); e.host_set_position(0); e.host_set_count_in_end(-1e9); e.host_set_playing(1);
+  e.host_midi(0.02, 0x90, 60, 100, 0); e.host_midi(0.1, 0x80, 60, 0, 0);
+  let peak = 0;
+  for (let k = 0; k < 100; ++k) {
+    e.host_render(128, k * 128 / rate);
+    for (const v of new Float32Array(e.memory.buffer, e.host_left(), 128)) peak = Math.max(peak, Math.abs(v));
+  }
+  const rec = e.malloc(8 * 4 * 16), count = e.host_take_recorded(rec, 16);
+  assert.ok(peak > 0.001, 'heard');
+  const t = new Take(4);
+  t.start(false, { bpm: 120, sampleRate: rate, offsetSeconds: 0.05, fromNote: true });
+  t.events.push(...new Float64Array(e.memory.buffer, rec, count * 4));
+  t.stop(e.host_position());
+  assert.deepEqual(t.notes.map((n) => [n.pitch, +n.start.toFixed(3), +n.length.toFixed(2)]), [[60, 0, 0.16]]);
+}
 
 console.log('melodies: ok');

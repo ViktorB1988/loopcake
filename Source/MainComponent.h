@@ -470,6 +470,9 @@ private:
     MelodyRecorder melodyRecorder;
     juce::AudioSourcePlayer recorderPlayer;
     MelodyRecorderPanel recorderPanel { melodyRecorder };
+    juce::uint32 mKeyDownMs = 0;    // M is held: short it mutes, long it opens the melody recorder
+    bool mLongFired = false;
+    juce::uint32 recorderKeyMs = 0;   // when R last came in while the recorder was open
     std::atomic<bool> recorderOpen { false };
     void openMelodyRecorder();
     void closeMelodyRecorder(bool keepQuestion = true);
@@ -477,7 +480,7 @@ private:
     void recorderPlay();     // play the take, or stop
     void saveRecordedMelody();
     void editMelody(int index);           // in the recorder
-    void showMelodyRecorder(Track sound);
+    void showMelodyRecorder(Track sound, int pluginTrack = -1);   // pluginTrack: whose plugin it may play
     bool placeClip(const Track& sound, Clip clip, int track, int lane, double beat);
     // The Beat builder (MainBeat.cpp).
     BeatMaker beatMaker;

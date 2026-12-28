@@ -299,8 +299,23 @@ public:
     // The position bar: where playing starts and where S cuts.
     double barAt() const { return recorder.isPlaying() ? recorder.position() : cursor; }
     void setBar(double beat) { cursor = juce::jlimit(0.0, recorder.length(), beat); }
+    // Something else is about to change the clips: a drag ends first (its clip number would no longer fit).
+    void endDrag()
+    {
+        if (grabbed >= 0)
+        {
+            const int at = recorder.endMove(grabbed);
+            if (selected == grabbed)
+                selected = at;
+        }
+        if (grabbed >= 0 || dragging)
+            setBar(std::round(cursor * 4.0) / 4.0);
+        grabbed = -1;
+        dragging = movingClip = false;
+    }
     void cutAtBar()
     {
+        endDrag();
         if (recorder.cut(barAt()))
         {
             selected = -1;
@@ -309,6 +324,7 @@ public:
     }
     void removeSelected()
     {
+        endDrag();
         if (recorder.remove(selected))
         {
             selected = -1;
@@ -318,6 +334,7 @@ public:
     }
     void undoStep(bool redo)
     {
+        endDrag();
         if (redo ? recorder.redo() : recorder.undo())
         {
             selected = -1;
@@ -326,9 +343,35 @@ public:
         }
     }
 
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (grabbed >= 0)
+        {
+            const int at = recorder.endMove(grabbed);
+            if (selected == grabbed)
+                selected = at;
+            grabbed = -1;
+            const bool moved = movingClip;
+            movingClip = false;
+            if (moved)
+            {
+                dragging = false;
+                setBar(cursor);
+                refresh();
+                return;
+            }
+        }
+        if (! dragging || recorder.isRecording())
+            return;
+        dragging = false;
+        setBar(std::round(cursor * 4.0) / 4.0);   // to a quarter beat
+        recorder.seek(cursor);
+        repaint(trackArea().withTop(trackArea().getY() - rulerH).expanded(8, 0));
+    }
     void mouseDown(const juce::MouseEvent& e) override
     {
-        dragging = false;
+        dragging = movingClip = false;
+        grabbed = -1;
         const auto track = trackArea();
         if (recorder.isRecording() || recorder.clips().empty()
             || ! track.withTop(track.getY() - rulerH).contains(e.getPosition()))
@@ -343,6 +386,11 @@ public:
             for (int i = 0; i < (int) clips.size(); ++i)
                 if (beat >= clips[(size_t) i].start && beat < clips[(size_t) i].start + clips[(size_t) i].length)
                     selected = i;
+            if (selected >= 0 && ! e.mods.isPopupMenu())   // on a clip: dragging moves it (the ruler moves the bar)
+            {
+                grabbed = selected;
+                grabOffset = beat - clips[(size_t) selected].start;
+            }
         }
         refresh();
         if (e.mods.isPopupMenu() && selected >= 0)
@@ -362,18 +410,35 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (grabbed >= 0 && ! recorder.isRecording())
+        {
+            if (! movingClip && std::abs(e.getDistanceFromDragStartX()) < 4)
+                return;
+            if (! movingClip)
+            {
+                // the scale stays as it is while dragging, with at least a bar of room behind the take
+                const double bar = barShape().barBeats();
+                dragShown = std::ceil((recorder.length() + bar) / (bar * 4.0) - 1.0e-9) * bar * 4.0;
+                movingClip = true;
+            }
+            recorder.moveClip(grabbed, juce::jmin(beatAt(e.x) - grabOffset, dragShown - recorder.clips()[(size_t) grabbed].length));
+            repaint(trackArea().withTop(trackArea().getY() - rulerH).expanded(8, 0));
+            return;
+        }
         if (dragging && ! recorder.isRecording())
         {
+            const double was = cursor;
             moveBar(e.x);
-            repaint();
+            if (cursor != was)   // only the ruler and the track: the rest of the window stays as it is
+                repaint(trackArea().withTop(trackArea().getY() - rulerH).expanded(8, 0));
         }
     }
 
     void opened()
     {
         cursor = 0.0;
-        selected = -1;
-        dragging = false;
+        selected = grabbed = -1;
+        dragging = movingClip = false;
         tempo.setValue(recorder.bpm(), juce::dontSendNotification);
         recorder.setMetronome(clickOn);
         refresh();
@@ -385,7 +450,7 @@ public:
     void refresh()
     {
         record.set(recorder.isRecording() ? RecorderButton::Icon::stop : RecorderButton::Icon::record,
-                   recorder.isRecording() ? "Stop (Space)" : recorder.hasTake() ? "Record again" : "Record (Space)");
+                   recorder.isRecording() ? "Stop (R or Space)" : recorder.hasTake() ? "Record again (R)" : "Record (R)");
         more.setVisible(! recorder.isRecording() && recorder.hasTake());
         play.set(recorder.isPlaying() ? RecorderButton::Icon::stop : RecorderButton::Icon::play, recorder.isPlaying() ? "Stop" : "Play");
         click.set(RecorderButton::Icon::click, clickOn ? "Click is on" : "Click is off");
@@ -417,6 +482,8 @@ public:
 
     void resized() override
     {
+        if (behind.isValid() && (getWidth() != behindW || getHeight() != behindH))
+            setBehind({});   // (the window changed its size: the picture no longer fits)
         const auto b = box();
         close.setBounds(b.getRight() - 36, b.getY() + 10, 26, 22);
         overview.setBounds(b.getRight() - listW() - 8, b.getY() + 42, listW(), b.getHeight() - 50);
@@ -440,6 +507,8 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        if (behind.isValid())
+            g.drawImage(behind, getLocalBounds().toFloat());
         g.fillAll(juce::Colours::black.withAlpha(0.45f));
         const auto b = box().toFloat();
         g.setColour(Palette::rowWhite);
@@ -453,7 +522,7 @@ public:
         g.setColour(Palette::dim);
         g.setFont(Palette::fs(11.0f));
         g.drawFittedText(recorder.keepsPlugin() ? "Plugin sound: heard here as Synth, kept when saved"
-                                                : "S cuts at the position bar. Click a clip and press Del to remove it.",
+                                                : "Drag a clip to move it. S cuts at the position bar, Del removes a clip.",
                          box().getX() + 168, box().getY() + 12, juce::jmax(10, trackArea().getRight() - box().getX() - 168), 18,
                          juce::Justification::centredLeft, 1);
 
@@ -471,7 +540,7 @@ public:
             end = juce::jmax(end, position);
         if (! recorder.clips().empty())
             end = juce::jmax(end, recorder.length());
-        const double shown = juce::jmax(1.0, std::ceil(end / (bar * 4.0))) * bar * 4.0;
+        const double shown = movingClip ? dragShown : juce::jmax(1.0, std::ceil(end / (bar * 4.0))) * bar * 4.0;
         const auto xAt = [&](double beat) { return (float) track.getX() + (float) (beat / shown) * (float) track.getWidth(); };
         // the ruler: bar numbers, and below them the beats within each bar
         const int beatsInBar = juce::jmax(1, (int) std::lround(bar));
@@ -591,11 +660,18 @@ public:
         {
             g.setColour(Palette::dim);
             g.setFont(Palette::fs(12.5f));
-            g.drawText("Press Record (or Space) and play", track, juce::Justification::centred);
+            g.drawText("Just play: the first note starts recording (R starts with a count-in)", track, juce::Justification::centred);
         }
     }
 
     void setBars(int num, int den) { timeNum = num; timeDen = den; }
+    void setBehind(juce::Image picture)   // empty: see-through again
+    {
+        behind = std::move(picture);
+        behindW = getParentWidth();
+        behindH = getParentHeight();
+        setOpaque(behind.isValid());
+    }
 
 private:
     juce::Rectangle<int> box() const
@@ -613,6 +689,8 @@ private:
     static constexpr int rulerH = 32, maxTrackH = 260, namesW = 56;   // (namesW: the note names, left of the track)
     double shownBeats() const
     {
+        if (movingClip)
+            return dragShown;
         const double bar = barShape().barBeats();
         return juce::jmax(1.0, std::ceil(recorder.length() / (bar * 4.0) - 1.0e-9)) * bar * 4.0;
     }
@@ -623,7 +701,7 @@ private:
     }
     void moveBar(int x)   // to a quarter beat
     {
-        setBar(std::round(beatAt(x) * 4.0) / 4.0);
+        setBar(beatAt(x));
         recorder.seek(cursor);
     }
     Song barShape() const
@@ -637,6 +715,8 @@ private:
     void timerCallback() override
     {
         recorder.collect();
+        if (recorder.takeNoteStart())
+            refresh();   // (the buttons show that it records)
         if (recorder.playedToEnd())
         {
             recorder.stop();
@@ -656,4 +736,9 @@ private:
     double cursor = 0.0;
     int selected = -1;
     int timeNum = 4, timeDen = 4;
+    int grabbed = -1;   // the clip the mouse is on, and whether it is being moved
+    bool movingClip = false;
+    double grabOffset = 0.0, dragShown = 0.0;
+    juce::Image behind;
+    int behindW = 0, behindH = 0;
 };

@@ -48,6 +48,10 @@ public:
     juce::AudioPluginInstance* getInstrumentPlugin(int track) const;
     juce::AudioPluginInstance* getEffectPlugin(int track, int slot) const;
 
+    // A track's plugin instrument lent to the melody recorder (-1: none): the project does not run it meanwhile.
+    std::atomic<int> lentTrack { -1 };
+    void renderLent(engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff);   // audio thread
+
     // --- juce::AudioSource (audio thread)
     void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override;
     void releaseResources() override {}
@@ -55,6 +59,7 @@ public:
 
 private:
     void renderInstrument(int track, engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff) override;
+    void renderPlugin(int track, engine::AudioView& audio, const std::vector<engine::MidiEvent>& events, bool allOff);
 
     juce::MidiMessageCollector collector;
     std::unique_ptr<juce::AudioPluginInstance> pluginInstr[maxTracks];   // VST3 instrument per track (guarded by fxLock)

@@ -234,9 +234,10 @@ void MainComponent::openMelodyRecorder()
     endInstrumentTrial();
     // It starts with the sound of the active track.
     Track sound;
+    captureVstStates();   // so a plugin's preset travels along
     if (SongEdit::validTrack(song, armedTrack))
         sound = song.tracks[(size_t) armedTrack];
-    showMelodyRecorder(std::move(sound));
+    showMelodyRecorder(std::move(sound), armedTrack);
 }
 
 void MainComponent::editMelody(int index)
@@ -257,14 +258,17 @@ void MainComponent::editMelody(int index)
 }
 
 // A plugin's place is taken by the synth.
-void MainComponent::showMelodyRecorder(Track sound)
+void MainComponent::showMelodyRecorder(Track sound, int pluginTrack)
 {
     sound.clips.clear();
     sound.volumeAuto.clear();
     sound.laneAuto.clear();
     sound.mute = false;
     sound.autoSlot = -1;
-    if (sound.instrument == Instrument::vst)
+    const bool hasPlugin = sound.instrument == Instrument::vst && pluginTrack >= 0 && pluginTrack < maxTracks
+                           && sequencer.getInstrumentPlugin(pluginTrack) != nullptr;
+    sequencer.lentTrack = hasPlugin ? pluginTrack : -1;
+    if (sound.instrument == Instrument::vst && ! hasPlugin)
     {
         sound.instrument = Instrument::synth;
         sayStatus("Plugin instruments are not available in the recorder");
@@ -275,6 +279,13 @@ void MainComponent::showMelodyRecorder(Track sound)
     recorderOpen = true;
     recorderPanel.setBars(song.timeSigNum, song.timeSigDen);
     recorderPanel.setInstruments(builtInInstruments());
+    if (! recorderPanel.isVisible())
+    {
+        float scale = 1.0f;
+        if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds()))
+            scale = (float) display->scale;
+        recorderPanel.setBehind(createComponentSnapshot(getLocalBounds(), true, scale));
+    }
     recorderPanel.setVisible(true);
     recorderPanel.toFront(false);
     recorderPanel.opened();
@@ -302,13 +313,17 @@ void MainComponent::closeMelodyRecorder(bool keepQuestion)
     sequencer.divertTo = nullptr;
     recorderOpen = false;
     melodyRecorder.close();
+    if (sequencer.lentTrack.exchange(-1) >= 0)
+        sequencer.requestRelease();   // (the plugin goes back without hanging notes)
     recorderPanel.closed();
     recorderPanel.setVisible(false);
+    recorderPanel.setBehind({});
     grabKeyboardFocus();
 }
 
 void MainComponent::recorderRecord(bool append)
 {
+    recorderPanel.endDrag();
     if (melodyRecorder.isRecording())
     {
         static const double grids[] = { 1.0, 0.5, 0.25, 0.125 };
@@ -343,6 +358,11 @@ void MainComponent::saveRecordedMelody()
     std::vector<Melody> kept;
     if (! Melodies::load(kept))
         return sayStatus("The melodies file cannot be read: the recording was not saved");
+    if (const int t = sequencer.lentTrack.load(); SongEdit::validTrack(song, t))
+    {
+        captureVstStates();   // (the plugin may have been adjusted since the recorder opened)
+        melodyRecorder.setPluginState(song.tracks[(size_t) t].vstState);
+    }
     const bool editing = melodyRecorder.isEditing();
     Melody* edited = nullptr;
     for (auto& old : kept)
