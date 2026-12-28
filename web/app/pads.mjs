@@ -1,12 +1,13 @@
 // The 16 play pads of the phone view: drum sounds, or notes of the scale for other instruments. They play like keys,
 // so chord mode and recording work with them.
-import { DRUM_FIRST, DRUM_PADS, DRUM_NAMES, isDrums, pitchLabel } from './steps-model.mjs';
+import { DRUM_FIRST, DRUM_PADS, isDrums, pitchLabel } from './steps-model.mjs';
+import { drumName } from './drum-kit.mjs';
 
 const COLOURS = ['#ff85bd', '#ffb877', '#ffe88a', '#8fe3b8', '#8fc8ff', '#c9a0ff'];
 
 // Pitches of the pads, bottom row first. `mask` = pitch classes of the scale; octave 3 starts at C3 (48).
 export function padPitches(drums, mask, octave) {
-  if (drums) return Array.from({ length: DRUM_PADS }, (_, i) => ({ pitch: DRUM_FIRST + i, label: DRUM_NAMES[i] }));
+  if (drums) return Array.from({ length: DRUM_PADS }, (_, i) => ({ pitch: DRUM_FIRST + i, label: drumName(i) }));
   const out = [];
   for (let p = 12 * (octave + 1); out.length < DRUM_PADS && p <= 127; ++p) if (!mask || (mask >> (p % 12)) & 1) out.push({ pitch: p, label: pitchLabel(p) });
   return out;

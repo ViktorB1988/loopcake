@@ -9,6 +9,7 @@
 #include "../engine/InstrumentExtras.h"
 #include "Palette.h"
 #include "EffectsPanel.h"
+#include "EqCurve.h"
 #include "DockButton.h"
 
 // The sound of the highlighted track in one view. Left, at a fixed place: envelope, filter, glide, pitch LFO,
@@ -30,6 +31,7 @@ public:
     std::function<int()> trackIndex;                        // of the highlighted track (-1: none)
     bool pinned = false;
     bool side = false;   // docked at the right: a column, everything stacked (the window scrolls it)
+    bool floating = false;   // that column in a window of its own
     int lane = -1;   // >= 1: the sound of this take lane (`track` then hands out a stand-in carrying the lane's values)
 
     SoundPanel()
@@ -77,6 +79,10 @@ public:
         }
         addAndMakeVisible(curve);
         addAndMakeVisible(pad);
+        // (the equalizer belongs to the whole track, not to a take lane)
+        eqCurve.track = [this] { return lane >= 1 || ! track ? nullptr : track(); };
+        eqCurve.onEdit = [this](const juce::String& key) { edited(key); };
+        addAndMakeVisible(eqCurve);
     }
 
     // The effect chain at the right (owned by the caller).
@@ -105,7 +111,7 @@ public:
         auto* t = track ? track() : nullptr;
         revert.setEnabled(t != nullptr);
         pin.set(pinned && ! side ? DockButton::Icon::undock : DockButton::Icon::bottom);
-        pinSide.set(pinned && side ? DockButton::Icon::undock : DockButton::Icon::right);
+        pinSide.set(pinned && side && ! floating ? DockButton::Icon::undock : DockButton::Icon::right);
         for (auto& k : knobs)
             k->slider.setScrollWheelEnabled(! side);   // (there the wheel scrolls the column)
         const juce::String revertText = lane >= 1 ? "Follow track" : side ? "Revert" : "Revert to default";
@@ -145,6 +151,20 @@ public:
             resized();
             changed = true;
         }
+        // Without an envelope (drums, piano) its block is left out, and the drums' Tone and Decay get no picture.
+        if (! isPlugin && t != nullptr)
+        {
+            curve.setVisible(enveloped(*t));
+            pad.setVisible(t->instrument != Instrument::drums);
+            const bool drums = t->instrument == Instrument::drums;
+            for (auto& k : knobs)
+            {
+                if (k->group == "AMP ENVELOPE")
+                    k->slider.setVisible(enveloped(*t));
+                else if (k->group == "PITCH LFO" || k->group == "OSCILLATOR 2" || k->group == "UNISON" || k->name == "Glide")
+                    k->slider.setVisible(! drums);   // (they do nothing to drums)
+            }
+        }
         for (auto& k : knobs)
         {
             // A lane has its own envelope, tone and volume (and effects); everything else comes from the track.
@@ -172,6 +192,9 @@ public:
             const auto e = envOf(*t);
             now = juce::String(t->name) + "/" + juce::String((int) t->instrument) + "/" + juce::String(e.attack) + "/" + juce::String(e.decay)
                   + "/" + juce::String(e.sustain) + "/" + juce::String(e.release);
+            now << "/eq" << (int) t->eq.on;
+            for (int b = 0; b < Eq::bands; ++b)
+                now << "," << t->eq.freq[b] << "," << t->eq.gain[b];
             for (const auto& fx : t->effects)
                 now << "/" << (int) fx.type << (fx.bypass ? "-" : "+") << fx.p[0] << "," << fx.p[1] << "," << fx.p[2] << fx.vstName;
         }
@@ -180,6 +203,9 @@ public:
             if (changed)
                 resized();
             shown = now;
+            eqCurve.repaint();
+            if (! side && chain != nullptr)
+                fitChain();   // (an effect more or less: the chain may need other room)
             repaint();
         }
         if (side)
@@ -199,14 +225,14 @@ public:
         const int h = juce::jmax(sideHeight(width), view->getHeight());
         if (width != getWidth() || h != getHeight())
             setSize(width, h);   // (lays out)
-        else if (relayout)
-            resized();
+        else if (relayout || (chain != nullptr && chainView.getHeight() != chain->heightFor(width - 12)))
+            resized();   // (the latter: an effect was added or removed while the view as a whole stayed as high)
     }
 
     int sideHeight(int width) const
     {
         std::vector<juce::Rectangle<int>> boxes;
-        int h = sideBoxes(width, boxes);
+        int h = sideBoxes(width, boxes) + sideEqH;
         if (chain != nullptr)
             h += 4 + chain->heightFor(width - 12) + 6;
         return h;
@@ -340,7 +366,10 @@ public:
         divider = 8 + width + 8;
         if (chain != nullptr)
         {
-            chainView.setBounds(divider + 2, headerH - 15, getWidth() - divider - 6, height - headerH + 11);
+            const int eqW = juce::jlimit(180, 340, (getWidth() - divider) / 2);
+            eqCurve.setBounds(divider + 8, headerH, eqW, height - headerH - 10);
+            const int chainX = divider + 8 + eqW + 4;
+            chainView.setBounds(chainX, headerH - 15, getWidth() - chainX - 4, height - headerH + 11);
             fitChain();
         }
         if (pluginTrack)
@@ -361,7 +390,7 @@ public:
             for (const auto& group : groups)
                 if (group.row == row && shownGroup(group))
                 {
-                    total += boxW + group.extra;
+                    total += boxW + extraWidth(group);
                 }
             const float stretch = (float) width / (float) juce::jmax(1, total);   // both rows end at the same place
             float x = 8.0f;
@@ -370,7 +399,7 @@ public:
             int h = 30;
             for (const auto& group : groups)
                 if (group.row == row && shownGroup(group))
-                    h = juce::jmax(h, 30 + (group.title == extraTitle ? extraCount * extraStep : group.count * lineH));
+                    h = juce::jmax(h, 30 + rowsOf(group) * (group.title == extraTitle ? extraStep : lineH));
             for (auto& group : groups)
             {
                 if (group.row != row)
@@ -380,9 +409,10 @@ public:
                     group.area = {};
                     continue;
                 }
-                const float w = stretch * (float) (boxW + group.extra);
+                const int extra = extraWidth(group);
+                const float w = stretch * (float) (boxW + extra);
                 group.area = { juce::roundToInt(x), y, juce::roundToInt(x + w) - juce::roundToInt(x), h };
-                const int listW = group.extra > 0 ? juce::roundToInt(w * (float) boxW / (float) (boxW + group.extra)) : group.area.getWidth();
+                const int listW = extra > 0 ? juce::roundToInt(w * (float) boxW / (float) (boxW + extra)) : group.area.getWidth();
                 const int step = group.title == extraTitle ? extraStep : lineH;
                 for (int i = 0; i < group.count; ++i)
                     knobs[(size_t) (group.first + i)]->slider.setBounds(group.area.getX() + 10 + labelW, y + 26 + i * step,
@@ -399,11 +429,18 @@ public:
     }
 
 private:
-    static constexpr int sideTop = 40, sidePluginH = 184, graphicH = 58, sideLineH = 21, sideTitleH = 17, twoColumnsFrom = 420;
+    static constexpr int sideEqH = 150, sideTop = 40, sidePluginH = 184, graphicH = 58, sideLineH = 21, sideTitleH = 17, twoColumnsFrom = 420;
     struct Group;
 
-    int rowsOf(const Group& g) const { return g.title == extraTitle ? extraCount : g.count; }
-    static bool hasGraphic(const Group& g) { return g.title == "AMP ENVELOPE" || g.title == "FILTER"; }
+    int rowsOf(const Group& g) const
+    {
+        if (g.title == extraTitle)
+            return extraCount;
+        return g.title == "FILTER" && drumsShown() ? g.count - 1 : g.count;   // (drums: no Glide, the last one)
+    }
+    bool drumsShown() const { return extrasFor == (int) Instrument::drums; }
+    bool hasGraphic(const Group& g) const { return g.title == "AMP ENVELOPE" || (g.title == "FILTER" && ! drumsShown()); }
+    int extraWidth(const Group& g) const { return g.title == "FILTER" && drumsShown() ? 0 : g.extra; }   // room for a picture
     int labelWidth() const { return side ? 66 : labelW; }
     int valueWidth() const { return side ? 52 : valueW; }
     int sideRight() const   // where the buttons end: 12 from the column's edge (which includes a scroll bar)
@@ -471,10 +508,11 @@ private:
                 else if (group.title == "FILTER")
                     pad.setBounds(spare);
             }
+        eqCurve.setBounds(14, end + 8, width - 28, sideEqH - 14);
         if (chain != nullptr)
         {
             const int h = chain->heightFor(width - 12);
-            chainView.setBounds(6, end + 4, width - 12, h);
+            chainView.setBounds(6, end + sideEqH + 4, width - 12, h);
             chain->setSize(width - 12, h);
             chain->repaint();
         }
@@ -675,7 +713,14 @@ private:
     };
 
     static constexpr const char* extraTitle = "SPECIAL";
-    bool shownGroup(const Group& g) const { return g.title != extraTitle || extraCount > 0; }
+    bool shownGroup(const Group& g) const
+    {
+        if (g.title == "AMP ENVELOPE" && extrasFor >= 0 && ! instrumentHasEnvelope((Instrument) extrasFor))
+            return false;
+        if (extrasFor == (int) Instrument::drums && (g.title == "PITCH LFO" || g.title == "OSCILLATOR 2" || g.title == "UNISON"))
+            return false;
+        return g.title != extraTitle || extraCount > 0;
+    }
 
     // Names the instrument's own knobs after it and shows as many as it has.
     void showExtras(const Track& t)
@@ -877,6 +922,7 @@ private:
     EffectsPanel* chain = nullptr;
     juce::Viewport chainView;
     int shownEffects = 0, shownTrack = -1;
+    EqCurve eqCurve;
     juce::TextButton revert { "Revert to default" }, close;
     DockButton pin, pinSide;
     std::vector<std::unique_ptr<Knob>> knobs;

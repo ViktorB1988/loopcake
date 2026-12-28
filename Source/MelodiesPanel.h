@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -12,9 +13,10 @@
 class MelodiesPanel : public juce::Component
 {
 public:
-    std::function<void()> onClose, onDock;   // onDock: change between right and bottom
+    std::function<void()> onClose, onDock, onFloat;   // onDock: to the other side; onFloat: a window of its own (in one: dock bottom)
+    bool floating = false;                            // in that window
     std::function<void()> onRecord;          // open the recorder
-    std::function<void(int)> onAdd, onRename, onDelete, onPreview;
+    std::function<void(int)> onAdd, onRename, onDelete, onPreview, onEdit;
     std::function<void(int, juce::Point<int>)> onDrag, onDrop;   // (screen position)
     std::function<void(int, double)> onMark;                     // the start marker was set (beats into the clip)
     std::function<void(int)> onPlayMarked;                       // ... and let go: listen from there
@@ -22,9 +24,23 @@ public:
     std::function<void(int, juce::String)> onCategory;           // it goes into this category (empty: none)
     std::function<void(int)> onNewCategory;                      // ask for the name of a new one for it
 
+    bool beats = false;   // which of the two lists is shown: "Beats for inspiration" or the melodies
+    void showKind(bool showBeats)
+    {
+        beats = showBeats;
+        scrollY = 0;
+        hover = pressed = -1;
+        recordButton.setButtonText(beats ? "Build" : "Record");
+        recordButton.setTooltip(beats ? "Open the Beat builder" : "Record a melody");
+        repaint();
+    }
+
     explicit MelodiesPanel(const std::vector<Melody>& l) : list(l)
     {
         dockButton.onClick = [this] { if (onDock) onDock(); };
+        floatButton.onClick = [this] { if (onFloat) onFloat(); };
+        floatButton.setMouseClickGrabsKeyboardFocus(false);
+        addAndMakeVisible(floatButton);
         closeButton.setButtonText(juce::String::charToString(0x00d7));
         closeButton.setTooltip("Close");
         closeButton.onClick = [this] { if (onClose) onClose(); };
@@ -41,9 +57,11 @@ public:
 
     void refresh(bool dockedRight, double beatsPerBar)
     {
-        right = dockedRight;
+        right = dockedRight || floating;
         barBeats = beatsPerBar;
-        dockButton.set(right ? DockButton::Icon::bottom : DockButton::Icon::right);
+        dockButton.set(right && ! floating ? DockButton::Icon::bottom : DockButton::Icon::right);
+        floatButton.set(floating ? DockButton::Icon::bottom : DockButton::Icon::undock);
+        floatButton.setColour(juce::TextButton::buttonColourId, Palette::control);
         for (auto* b : std::initializer_list<juce::TextButton*> { &recordButton, &dockButton, &closeButton })
         {
             b->setColour(juce::TextButton::buttonColourId, Palette::control);
@@ -64,9 +82,9 @@ public:
         }
     }
     int getPlaying() const { return playing; }
-    void setPosition(double beats)   // of the card that is being listened to
+    void setPosition(double at)      // of the card that is being listened to
     {
-        position = beats;
+        position = at;
         if (playing >= 0)
             repaint(card(playing));
     }
@@ -75,7 +93,8 @@ public:
     {
         closeButton.setBounds(getWidth() - 36, 8, 28, 22);
         dockButton.setBounds(getWidth() - 68, 8, 28, 22);
-        recordButton.setBounds(getWidth() - 140, 8, 68, 22);
+        floatButton.setBounds(getWidth() - 100, 8, 28, 22);
+        recordButton.setBounds(getWidth() - 172, 8, 68, 22);
         limitScroll();
     }
 
@@ -86,15 +105,16 @@ public:
         g.drawRect(getLocalBounds(), 1);
         g.setColour(Palette::text);
         g.setFont(juce::Font(juce::FontOptions(Palette::fs(13.0f), juce::Font::bold)));
-        g.drawText("Melodies for inspiration", 10, 10, juce::jmax(0, getWidth() - 156), 18, juce::Justification::left);
+        g.drawText(beats ? "Beats for inspiration" : "Melodies for inspiration", 10, 10, juce::jmax(0, getWidth() - 188), 18, juce::Justification::left);
 
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(1, header, getWidth() - 2, getHeight() - header - 1);
-        if (list.empty())
+        if (std::none_of(list.begin(), list.end(), [this](const Melody& m) { return m.beat == beats; }))
         {
             g.setColour(Palette::dim);
             g.setFont(Palette::fs(12.0f));
-            g.drawFittedText("Nothing here yet. Right-click a clip and choose \"Add to Melodies for inspiration\".",
+            g.drawFittedText(beats ? "Nothing here yet. Save a beat from the Beat builder, or right-click a drum clip."
+                                   : "Nothing here yet. Right-click a clip and choose \"Add to Melodies for inspiration\".",
                              10, header, juce::jmax(0, getWidth() - 20), 60, juce::Justification::topLeft, 4);
             return;
         }
@@ -111,7 +131,7 @@ public:
         for (int i = 0; i < (int) list.size(); ++i)
         {
             const auto r = places.cards[(size_t) i].translated(0, -scrollY);
-            if (r.getBottom() < header || r.getY() > getHeight())
+            if (r.isEmpty() || r.getBottom() < header || r.getY() > getHeight())
                 continue;
             const auto& m = list[(size_t) i];
             g.setColour(Palette::control.withAlpha(i == hover ? 0.7f : 0.4f));
@@ -183,6 +203,7 @@ public:
             juce::PopupMenu m;
             m.addItem(4, i == playing ? "Stop" : "Listen");
             m.addItem(1, "Add to the active track");
+            m.addItem(6, "Edit...");
             m.addItem(2, "Rename...");
             const auto names = categories();
             juce::PopupMenu sub;
@@ -206,6 +227,7 @@ public:
                     return;
                 if (id == 4 && safe->onPreview) safe->onPreview(i);
                 if (id == 1 && safe->onAdd)    safe->onAdd(i);
+                if (id == 6 && safe->onEdit) safe->onEdit(i);
                 if (id == 2 && safe->onRename) safe->onRename(i);
                 if (id == 5 && safe->onNewCategory) safe->onNewCategory(i);
                 if (id >= 100 && safe->onCategory) safe->onCategory(i, id == 100 ? juce::String() : names[id - 101]);
@@ -303,7 +325,7 @@ private:
     {
         juce::StringArray all;
         for (const auto& m : list)
-            if (m.category.isNotEmpty())
+            if (m.beat == beats && m.category.isNotEmpty())
                 all.addIfNotAlreadyThere(m.category);
         all.sortNatural();
         return all;
@@ -328,7 +350,7 @@ private:
         {
             std::vector<int> in;
             for (int i = 0; i < (int) list.size(); ++i)
-                if (list[(size_t) i].category == group)
+                if (list[(size_t) i].beat == beats && list[(size_t) i].category == group)
                     in.push_back(i);
             if (in.empty())
                 continue;
@@ -365,8 +387,8 @@ private:
             return;
         const auto r = notesRect(pressed);
         const double length = list[(size_t) pressed].clip().length;
-        const double beats = (double) (x - r.getX()) / juce::jmax(1, r.getWidth()) * length;
-        onMark(pressed, juce::jlimit(0.0, juce::jmax(0.0, length - 0.25), std::round(beats * 4.0) / 4.0));
+        const double at = (double) (x - r.getX()) / juce::jmax(1, r.getWidth()) * length;
+        onMark(pressed, juce::jlimit(0.0, juce::jmax(0.0, length - 0.25), std::round(at * 4.0) / 4.0));
         repaint();
     }
     juce::Rectangle<int> nameRect(int i) const { const auto r = card(i); return { r.getX(), r.getY(), r.getWidth() - 36, 36 }; }
@@ -426,7 +448,7 @@ private:
     }
 
     const std::vector<Melody>& list;
-    DockButton dockButton;
+    DockButton dockButton, floatButton;
     juce::TextButton closeButton, recordButton { "Record" };
     bool right = true, dragging = false;
     double barBeats = 4.0;

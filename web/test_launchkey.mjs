@@ -2,6 +2,7 @@
 import assert from 'node:assert';
 import * as M from './model.mjs';
 import * as L from './app/launchkey.mjs';
+import { drumLibrary } from './app/drum-kit.mjs';
 
 assert.ok(L.isDawPort('MIDIIN2 (Launchkey Mini MK4 37') && L.isDawPort('MIDIOUT2 (Launchkey Mini MK4 37') && L.isDawPort('Launchkey Mini MK4 37 DAW In'));
 assert.ok(!L.isDawPort('Launchkey Mini MK4 37 MIDI') && !L.isDawPort('MIDIIN2 (Other)'));
@@ -14,7 +15,7 @@ assert.equal(L.parse(0xbe, 21, 127), null);
 const song = M.newSong();
 song.tracks[0].instrument = M.INSTRUMENTS.indexOf('drums');
 let time = 0;
-const sent = [], log = [];
+const sent = [], log = [], played = [];
 const host = {
   song, armed: 0, locked: false, stepsOpen: false, stepsClip: null, unit: 0.25, position: 0, playing: false, recording: false,
   arm(t) { this.armed = t; }, openSteps() { this.stepsOpen = true; }, closeSteps() { this.stepsOpen = false; },
@@ -26,7 +27,9 @@ const host = {
   toggleLoop: () => log.push('loop'), toggleMetronome: () => log.push('metro'),
   colour: () => '#f2799f', say() {}, now: () => time,
   rowUses: 0, usedPitch: -1, showRow(p) { this.usedPitch = p; },
+  beat: null, selectedClip: () => -1, playPad: (status, pitch, velocity) => played.push([status, pitch, velocity]),
 };
+song.tracks[0].instrument = 0;   // (a highlighted drum track would make the pads its drums; see the end)
 const k = new L.Launchkey(host);
 k.connect((bytes) => sent.push(bytes.join(' ')));
 // always the DAW layout, one pad per track (selected bright), the others dark; no sysex before it is allowed
@@ -64,6 +67,7 @@ time = 2000; k.update(); assert.equal(red(), Math.round(255 * 0.45) >> 1);
 host.audible = false; k.update(); assert.equal(red(), 127);
 host.playing = false; host.level = 0; host.armed = 0; host.position = 0; time = 0;
 
+host.song.tracks[0].instrument = M.INSTRUMENTS.indexOf('drums');
 // "Drum" picked on the keyboard toggles the Steps view (not right after our own layout message)
 k.message(0xb6, 29, 15); assert.ok(!host.stepsOpen);
 time = 600; k.message(0xb6, 29, 15); assert.ok(host.stepsOpen);
@@ -121,4 +125,33 @@ assert.ok(rgb.filter((m) => m[6] === 4).length === 8 && text().length === 24);
 k.disconnect();
 assert.equal(sent.at(-1), '159 12 0');
 sent.length = 0; k.enterDawMode(); assert.equal(sent.length, 0);   // nothing connected
+// a highlighted drum track: the pads are its drums, as in the Beat builder; Shift shows the track pads again
+{
+  const kick = drumLibrary.drumAt(8), clip = M.newClip(0, 4);
+  clip.notes = [M.newNote(0, 0.25, 36 + kick), M.newNote(1, 0.25, 36 + drumLibrary.drumAt(0))];
+  host.song = { ...M.newSong(), tracks: [{ ...M.newTrack(), instrument: M.INSTRUMENTS.indexOf('drums'), clips: [clip] }] };
+  host.armed = 0; host.stepsOpen = false; host.position = 0; host.playing = false;
+  const d = new L.Launchkey(host), out = [];
+  d.connect((bytes) => out.push(bytes.join(' ')));
+  const pad = L.stepPadNote(8), tint = L.paletteColour('#f2799f');
+  assert.ok(out.includes(`144 ${pad} ${tint}`) && out.includes(`144 ${L.stepPadNote(1)} ${L.FAINT}`));
+  played.length = 0; out.length = 0; d.message(0x90, pad, 90); assert.ok(out.includes(`144 ${pad} ${L.WHITE}`)); d.message(0x80, pad, 0);
+  assert.deepEqual(played, [[0x90, 36 + kick, 90], [0x80, 36 + kick, 0]]);
+  // Func + pad erases that drum; Func alone stays the loop button
+  log.length = 0; d.message(0xb0, 105, 127); assert.ok(out.includes(`144 ${pad} ${L.RED}`)); d.message(0x90, pad, 90); d.message(0xb0, 105, 0);
+  assert.deepEqual([host.song.tracks[0].clips[0].notes.length, log], [1, []]);
+  d.message(0xb0, 105, 127); d.message(0xb0, 105, 0); assert.deepEqual(log, ['loop']);
+  played.length = 0; d.message(0xb0, 63, 127); d.message(0x90, L.stepPadNote(0), 90); d.message(0xb0, 63, 0);
+  assert.deepEqual([played, host.armed], [[], -1]);
+  // the Beat builder open: its pads, knobs and transport
+  const beat = { calls: [], editedDrum: -1, eraseHeld: false, playing: true, beat: { strength: 1, feel: () => 0.5, hasDrum: (drum) => drum === kick },
+    sounding: () => false, pad(i, v) { this.calls.push(['pad', i, Math.round(v * 127)]); }, setFeel(k_, v) { this.calls.push(['feel', k_, Math.round(v * 127)]); },
+    togglePlay() { this.calls.push(['play']); }, undo() { this.calls.push(['undo']); } };
+  host.beat = beat; out.length = 0; d.update();
+  assert.ok(out.includes(`144 ${pad} ${L.paletteColour('#2f6fd6')}`) && out.includes(`144 ${L.stepPadNote(1)} ${L.FAINT}`) && out.includes('176 115 21'));
+  d.message(0x90, pad, 100); d.message(0xbf, 22, 64); d.message(0xb0, 115, 127); d.message(0xb0, 63, 127); d.message(0xb0, 117, 127); d.message(0xb0, 105, 127);
+  assert.deepEqual(beat.calls, [['pad', 8, 100], ['feel', 1, 64], ['play'], ['undo']]);
+  assert.ok(beat.eraseHeld);
+  host.beat = null;
+}
 console.log('launchkey ok');

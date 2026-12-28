@@ -116,6 +116,10 @@ namespace engine::snapshot
                               (double) t.patch.extraFor, (double) t.patch.extra[0], (double) t.patch.extra[1], (double) t.patch.extra[2], (double) t.patch.extra[3], (double) t.patch.extra[4] })
                 out.push_back(v);
 
+            out.push_back(t.eq.on ? 1.0 : 0.0);
+            for (float v : t.eq.freq) out.push_back((double) v);
+            for (float v : t.eq.gain) out.push_back((double) v);
+
             pushEffects(t.effects, out);
             pushLine(t.volumeAuto, out);
 
@@ -140,7 +144,7 @@ namespace engine::snapshot
                 for (const auto& n : c.notes)
                 {
                     out.push_back(n.start); out.push_back(n.length); out.push_back((double) n.pitch); out.push_back((double) n.velocity);
-                    out.push_back(n.muted ? 1.0 : 0.0);
+                    out.push_back((double) (n.tone * 2 + (n.muted ? 1 : 0)));
                 }
             }
         }
@@ -158,7 +162,7 @@ namespace engine::snapshot
         s.masterVolume = (float) r.next();
         s.timeSigNum = r.index(1, 16);
         s.timeSigDen = r.index(1, 16);
-        const int numTracks = r.count(36);   // an empty track still takes 36 values
+        const int numTracks = r.count(45);   // an empty track still takes 45 values
         if (!r.ok || numTracks > maxTracks)
             return false;
 
@@ -182,6 +186,10 @@ namespace engine::snapshot
             sp.extraFor = r.index(-1, (int) lastInstrument);
             for (auto& v : sp.extra)
                 v = (float) r.next();
+
+            t.eq.on = r.next() != 0.0;
+            for (float& v : t.eq.freq) v = std::clamp((float) r.next(), Eq::lowest, Eq::highest);
+            for (float& v : t.eq.gain) v = std::clamp((float) r.next(), -Eq::maxGain, Eq::maxGain);
 
             readEffects(r, t.effects, false);
             readLine(r, t.volumeAuto);
@@ -217,7 +225,9 @@ namespace engine::snapshot
                 {
                     Note n;
                     n.start = r.next(); n.length = r.next(); n.pitch = r.index(0, 127); n.velocity = (float) r.next();
-                    n.muted = r.next() != 0.0;
+                    const auto flags = (std::uint64_t) std::clamp(r.next(), 0.0, 1.0e15);
+                    n.muted = (flags & 1) != 0;
+                    n.tone = flags >> 1;
                     c.notes.push_back(n);
                 }
                 t.clips.push_back(std::move(c));

@@ -13,6 +13,7 @@ namespace engine
     {
         int pos = 0;
         std::uint8_t status = 0, data1 = 0, data2 = 0;
+        std::uint64_t tone = 0;   // a note-on of a drum hit with its own settings (see packDrumTone)
 
         bool isNoteOn() const  { return (status & 0xF0) == 0x90 && data2 > 0; }
         bool isNoteOff() const { return (status & 0xF0) == 0x80 || ((status & 0xF0) == 0x90 && data2 == 0); }

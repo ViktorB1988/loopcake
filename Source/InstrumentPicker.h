@@ -25,11 +25,14 @@ public:
     std::function<void()> onClosed;
     std::function<bool(int id)> onRightClick;   // true: the row has a menu of its own (else the click picks it)
     std::function<void()> onPin;   // set before open(): a button that docks the list at the right, or undocks it again
+    std::function<void()> onPinBottom;   // the same for the bottom of the window
     std::function<void()> onCloseButton;   // set before open(): an x next to it
     bool docked = false;           // part of the window: stays open after a choice and takes the keyboard only when clicked
+    bool atBottom = false;         // docked there (else at the right)
+    bool floating = false;         // docked in a window of its own
     static constexpr int dockWidth = 310, minDockWidth = 260, maxDockWidth = 640;
     std::function<void(int width)> onResize;   // docked: the left edge was dragged to make the list this wide
-    bool onResizeEdge(int x) const { return docked && x < 8; }
+    bool onResizeEdge(int x) const { return docked && ! atBottom && ! floating && x < 8; }
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override { resizeFrom = 0; }
     void focusSearch() { editor.grabKeyboardFocus(); }
@@ -38,6 +41,7 @@ public:
     // Instrument lists: a click only tries an instrument out (what is played sounds it), a double click or Enter picks it.
     bool searchable = true;   // false (a short list): no search field, the keys still move and pick
     bool auditions = false;
+    std::function<bool(int id)> canTry;          // which entries can be tried out
     std::function<float()> level;                 // how loud the track sounds now: moves the bars of the tried row
     bool auditioning() const { return isVisible() && auditionId >= 0; }
     void cancelAudition();
@@ -112,7 +116,7 @@ private:
     bool rowLit = false;   // is that entry drawn as marked?
     std::function<void(int)> chooseCallback;
     FilterEditor editor;
-    DockButton pinButton;
+    DockButton pinButton, bottomButton;
     juce::TextButton closeButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(InstrumentPicker)

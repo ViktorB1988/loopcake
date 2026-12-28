@@ -83,6 +83,10 @@ void Core::applyTrackSettings(const Song& src)
         for (int k = 0; k < numSoundExtras; ++k)
             p.extra[k] = extras::value(tr, k);
         setInstrument(t, tr.instrument);
+        {
+            SpinLock::Scoped sl(eqLock);
+            eqSet[t] = tr.eq;
+        }
     }
     masterVolume = src.masterVolume;
 }
@@ -470,8 +474,17 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
     {
         const auto& tr = s->tracks[(size_t) t];
         const bool anyClipOver = std::any_of(tr.clips.begin(), tr.clips.end(), [](const Clip& c) { return clipOverrides(c); });
-        if ((tr.laneAuto.empty() && tr.laneSet.empty() && !anyClipOver) || (Instrument) instrument[t].load() == Instrument::vst)
+        if (tr.laneAuto.empty() && tr.laneSet.empty() && !anyClipOver)
             continue;
+        if ((Instrument) instrument[t].load() == Instrument::vst)
+        {
+            // A hosted plugin is one instrument for the whole track: only the notes of lanes / clips with an arpeggiator
+            // of their own take a way of their own, and join the track's notes again before the plugin.
+            for (int l = 0; l < maxLaneSets; ++l)
+                if (slotHasEngines(tr, l) && laneSets[t][l].load() != nullptr && slotCfg(tr, l).ownArp)
+                    laneMask[t] |= 1u << l;
+            continue;
+        }
         const bool trackArp = tr.arp.on || arp[t].wasOn;   // (the track's arpeggiator would not reach a lane's own engines)
         for (int l = 0; l < maxLaneSets; ++l)
             if (slotHasEngines(tr, l) && laneSets[t][l].load() != nullptr && (!trackArp || slotCfg(tr, l).ownArp))
@@ -533,7 +546,8 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 if ((laneMask[t] >> l) & 1u)
                 {
                     auto& le = laneSets[t][l].load()->events;
-                    scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow || (moved[t] && ((addedMask[t] >> l) & 1u) != 0), le, 1u << l);
+                    const bool hosted = (Instrument) instrument[t].load() == Instrument::vst;   // (all its notes are let go of when one moves)
+                    scheduleTrack(*s, t, filter, b0, b1, spb, n, justStarted || jumpedNow || (moved[t] && (hosted || ((addedMask[t] >> l) & 1u) != 0)), le, 1u << l, hosted);
                     sortByPosition(le);
                 }
         }
@@ -637,7 +651,14 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
                 lc.on = cfg.ownArp && cfg.arp.on;
                 const double sbA = 60.0 / s->bpm * sr, p0 = (double) position.load();
                 const bool clipArp = isPlaying && t < numTracks && arpClipActive(s->tracks[(size_t) t], p0 / sbA, (p0 + n) / sbA, 1u << l);
-                routeArp(ls->events, ls->arp, lc, clipArp, arpIn, arpRest, laneArpOut, n, isPlaying ? p0 : freeClock, sbA, silence || vstOff, arpLog[t], frames);
+                const bool reset = silence || vstOff || (chosen == Instrument::vst && !wanted);
+                routeArp(ls->events, ls->arp, lc, clipArp, arpIn, arpRest, laneArpOut, n, isPlaying ? p0 : freeClock, sbA, reset, arpLog[t], frames);
+            }
+            if (chosen == Instrument::vst)   // only the notes matter: the plugin makes the sound
+            {
+                trackEvents[t].insert(trackEvents[t].end(), ls->events.begin(), ls->events.end());
+                sortByPosition(trackEvents[t]);
+                continue;
             }
             const auto& lev = ls->events;
             ls->synth.render(lv, chosen == Instrument::synth ? lev : noEvents, 0, n);
@@ -685,6 +706,8 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         }
 
         // Hosted instrument (VST3): the host mixes it into the track.
+        if (chosen == Instrument::vst && moved[t])   // notes went to another arpeggiator: none may stay hanging
+            trackEvents[t].insert(trackEvents[t].begin(), MidiEvent { 0, 0xB0, 123, 0 });
         if (host != nullptr && fxGuard.isLocked() && chosen == Instrument::vst)
             host->renderInstrument(t, engView, ev, silence || vstOff);
 
@@ -696,6 +719,17 @@ void Core::renderBlock(float* const* out, int numChannels, int n, const std::vec
         for (int c = 0; c < outChannels; ++c)   // lanes with their own effects join here
             for (int i = 0; i < n; ++i)
                 engView.channel[c][i] += postFx[c][(size_t) i];
+
+        // The track's equalizer, over everything the track sends.
+        {
+            const SpinLock::ScopedTry eqGuard(eqLock);
+            if (eqGuard.isLocked())
+                eqNow[t] = eqSet[t];
+        }
+        float* eqChannels[AudioView::maxChannels];
+        for (int c = 0; c < outChannels; ++c)
+            eqChannels[c] = engView.channel[c];
+        eqFx[t].process(eqNow[t], eqChannels, outChannels, n, sr);
 
         // Fader, mute and balance glide from where the last block left them; the volume line comes on top.
         const float levelTarget = synths[t].params.mute.load() ? 0.0f : synths[t].params.volume.load();

@@ -69,8 +69,10 @@ export function addRecordedClip(song, track, notes, { startBeat, endBeat, quanti
 
 // What the Loop button repeats: a section whose clips are the given ones (from its start to its end), else the given clips, else the whole song
 // (rounded up to whole bars; an empty song: 4 bars). [lo, hi] or null.
-export function loopRange(song, sel) {
-  const sec = song.sections?.[M.sectionOfClips(song, sel)];
+// `scoped`: Loop is set on a track or lane, so it goes by its clips alone (no section, nothing when it has none).
+export function loopRange(song, sel, scoped = false) {
+  if (scoped && !sel.length) return null;
+  const sec = scoped ? undefined : song.sections?.[M.sectionOfClips(song, sel)];
   if (sec) return sec.end > sec.start + 0.25 ? [sec.start, sec.end] : null;
   const clips = sel.map(([t, i]) => song.tracks[t]?.clips[i]).filter(Boolean);
   let lo = 0, hi = 0;

@@ -106,6 +106,11 @@ public:
     std::function<void()> onAddTrack;
     std::function<void(double beat, int what)> onLoopMark;  // right-click on the ruler: 0 = the loop starts here, 1 = ends here, 2 = clear
     double loopFrom = -1.0, loopTo = -1.0;                  // the loop range set with those (-1: not set)
+    std::vector<std::pair<int, int>> loopClips;             // the clips Loop repeats right now: labelled LOOP
+    int loopTrack = -1, loopLane = -1;                      // the track (lane -1) or take lane Loop is set on: LOOP in its header
+    std::function<void(int track, int lane)> onLoopScope;   // switch Loop on a track or lane on / off
+    bool headerPicked = false;   // the last click was on a track's header: Loop then means the whole track
+    int pickedLane = 0;          // the take lane last clicked (header or empty space)
     std::function<void(double beat)> onAddMarker;           // right-click on the ruler
     std::function<void(int bar)> onRemoveBar;               // right-click on the ruler: remove that bar (0-based index)
     std::function<void(double beat)> onRemoveBeat;          // right-click on the ruler: remove the beat that starts there
@@ -158,6 +163,7 @@ public:
     std::function<void(int track, int lane, int what)> onLaneSetting;   // 0 tone, 1 envelope, 2 pan, 3 effects, 4 back to the track's
     std::function<void(int track, int which, float value)> onSetFilter;   // which: 0 = cutoff/tone, 1 = resonance/decay
     std::function<void(int track)> onPickInstrument;
+    std::function<void(int track)> onClickInstrument;   // its name in the header
     std::function<void(int track)> onPickEffect;   // opens the add-effect dropdown
     std::function<void(int track, const juce::String& name)> onRenameTrack;
     std::function<void(int track, int clip, const juce::String& name)> onRenameClip;   // double-click on a clip's title
@@ -401,6 +407,16 @@ private:
     int headerRow(int t, int close, int spread) const { return roomy(t) ? spread : close; }
     juce::Rectangle<int> collapseRect(int t) const   { return { 4, laneTop(t) + headerRow(t, 4, 7), 16, 16 }; }
 
+    static constexpr int drumIconW = 19;   // left of a drum track's name
+    // The LOOP chip in the header: beside the track's name, or beside "Lane N".
+    juce::Rectangle<int> loopChipRect(int t) const
+    {
+        if (loopLane >= 1 && ! isCollapsed(t))
+            return { 70, clipTop(t, loopLane) + headerRow(t, 4, 8) + 2, 34, 12 };
+        const int w = loopLane == 0 ? 48 : 34;
+        return { nameRect(t).getRight() - w, nameRect(t).getY() + 3, w, 12 };
+    }
+    bool hasLoopChip(int t) const { return t == loopTrack && (loopLane < 1 || isCollapsed(t) || (laneHeight(t) >= 56 && loopLane < laneCount(t))); }
     juce::Rectangle<int> nameRect(int t) const       { return { 22, laneTop(t) + headerRow(t, 4, 7), headerW - 96, 18 }; }
     // Take lanes below the first have their own small button row in the header: Pan, ARP, Sound (lit when the lane has its own).
     juce::Rectangle<int> laneSoloRect(int t, int lane) const { return { buttonsRight() - 50, clipTop(t, lane) + headerRow(t, 3, 7), 18, 16 }; }

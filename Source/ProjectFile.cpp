@@ -127,8 +127,10 @@ namespace ProjectFile
                     note.add(n.length);
                     note.add(n.pitch);
                     note.add((double) n.velocity);
-                    if (n.muted)
-                        note.add(1);   // optional fifth entry: muted
+                    if (n.muted || n.tone != 0)
+                        note.add(n.muted ? 1 : 0);   // optional fifth entry: muted
+                    if (n.tone != 0)
+                        note.add((juce::int64) n.tone);   // optional sixth: the hit's own drum settings
                     notes.add(juce::var(note));
                 }
                 auto* c = new juce::DynamicObject();
@@ -165,6 +167,20 @@ namespace ProjectFile
             t->setProperty("volume", (double) track.volume);
             t->setProperty("pan", (double) track.pan);
             t->setProperty("mute", track.mute);
+            if (const Eq d; ! track.eq.on || ! track.eq.flat() || ! std::equal(std::begin(d.freq), std::end(d.freq), std::begin(track.eq.freq)))
+            {
+                auto* eq = new juce::DynamicObject();
+                juce::Array<juce::var> freq, gain;
+                for (int b = 0; b < Eq::bands; ++b)
+                {
+                    freq.add((double) track.eq.freq[b]);
+                    gain.add((double) track.eq.gain[b]);
+                }
+                eq->setProperty("on", track.eq.on);
+                eq->setProperty("freq", freq);
+                eq->setProperty("gain", gain);
+                t->setProperty("eq", juce::var(eq));
+            }
             if (track.collapsed)
                 t->setProperty("collapsed", true);
             if (track.drumOrder.size() == 16)
@@ -415,6 +431,18 @@ namespace ProjectFile
                 track.volume = volume.isVoid() ? 0.8f : juce::jlimit(0.0f, maxVolume, (float) (double) volume);
                 track.pan = tv.getProperty("pan", {}).isVoid() ? 0.0f : juce::jlimit(-1.0f, 1.0f, (float) (double) tv.getProperty("pan", {}));
                 track.mute = (bool) tv.getProperty("mute", false);
+                if (const auto eq = tv.getProperty("eq", {}); eq.getDynamicObject() != nullptr)
+                {
+                    track.eq.on = (bool) eq.getProperty("on", true);
+                    const auto freq = eq.getProperty("freq", {}), gain = eq.getProperty("gain", {});
+                    for (int b = 0; b < Eq::bands; ++b)
+                    {
+                        if (b < freq.size())
+                            track.eq.freq[b] = juce::jlimit(Eq::lowest, Eq::highest, (float) (double) freq[b]);
+                        if (b < gain.size())
+                            track.eq.gain[b] = juce::jlimit(-Eq::maxGain, Eq::maxGain, (float) (double) gain[b]);
+                    }
+                }
                 track.collapsed = (bool) tv.getProperty("collapsed", false);
                 if (const auto* order = tv.getProperty("drumOrder", {}).getArray(); order != nullptr && order->size() == 16)
                 {
@@ -614,11 +642,13 @@ namespace ProjectFile
                                     n.pitch = juce::jlimit(0, 127, (int) (*a)[2]);
                                     n.velocity = juce::jlimit(0.0f, 1.0f, (float) (double) (*a)[3]);
                                     n.muted = a->size() >= 5 && (int) (*a)[4] != 0;
+                                    n.tone = a->size() >= 6 ? (std::uint64_t) juce::jmax((juce::int64) 0, (juce::int64) (*a)[5]) : 0;
                                     clip.notes.push_back(n);
                                 }
                         track.clips.push_back(std::move(clip));
                     }
                 tidyTakes(track);   // lanes are recomputed from the overlaps
+                clipArpToOverride(track);
                 s.tracks.push_back(std::move(track));
             }
         if (s.tracks.empty())

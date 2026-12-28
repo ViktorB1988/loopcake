@@ -69,6 +69,9 @@ namespace engine
         float levelNow[maxTracks] = {}, panNow[maxTracks] = {}, masterNow = 0.0f;   // faders as last rendered (see glide)
         bool fadersKnown[maxTracks] = {}, masterKnown = false;
         unsigned prevLaneMask[maxTracks] = {};   // which lanes had engines of their own in the last block
+        SpinLock eqLock;                     // guards eqSet
+        Eq eqSet[maxTracks], eqNow[maxTracks];   // as last applied; as the audio thread uses them
+        TrackEqProcessor eqFx[maxTracks];
         SpinLock fxLock;   // guards swapping effect objects and hosted instruments
 
         // --- control side (message thread)

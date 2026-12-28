@@ -74,6 +74,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
         if ('midiLatency' in m) e.host_set_midi_latency(m.midiLatency);
         if ('arpDelay' in m) this.arpDelay = m.arpDelay;
         break;
+      case 'drum': e.host_set_drum?.(m.pad, m.base, m.tune, m.length, m.bright, m.click, m.level); break;
       case 'position': e.host_set_position(m.beats); break;
       case 'solo':
         e.host_solo_clear();
@@ -81,7 +82,7 @@ class LoopcakeProcessor extends AudioWorkletProcessor {
         e.host_solo_commit();
         break;
       case 'loop': e.host_set_loop?.(m.on ? 1 : 0, m.start, m.end); break;
-      case 'midi': e.host_midi(m.at, m.status, m.d1, m.d2); break;
+      case 'midi': e.host_midi(m.at, m.status, m.d1, m.d2, m.tone || 0); break;
       case 'panic': e.host_panic(); break;
     }
   }

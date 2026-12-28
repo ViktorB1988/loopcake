@@ -7,6 +7,8 @@ import * as S from './steps-model.mjs';
 import { defaultEnv, hasEnvelope } from './env-model.mjs';
 import { newEffect } from './sound-model.mjs';
 import { ledColour } from './palette.mjs';
+import { drumLibrary, drumName } from './drum-kit.mjs';
+import { BEAT_BLUE } from './beat-colour.mjs';
 
 export const PADS = 16, KNOBS = 8, FIRST_KNOB = 21;   // pads 0..7 = top row, 8..15 = bottom row
 export const BUTTON = { shift: 63, play: 115, record: 117, padUp: 106, padDown: 107, pageRight: 104, func: 105, trackLeft: 103, trackRight: 102 };
@@ -28,7 +30,7 @@ export function parse(status, d1, d2 = 0) {
   if ((type === 0x90 || type === 0x80) && (channel === 1 || channel === 10)) {
     const down = type === 0x90 && d2 > 0;
     for (let i = 0; i < PADS; ++i) {
-      if (channel === 1 && d1 === stepPadNote(i)) return down ? { kind: 'stepPad', index: i, value: d2 } : null;
+      if (channel === 1 && d1 === stepPadNote(i)) return { kind: down ? 'stepPad' : 'stepPadUp', index: i, value: down ? d2 : 0 };
       if (channel === 10 && d1 === drumPadNote(i)) return { kind: down ? 'drumPad' : 'drumPadUp', index: i, value: down ? d2 : 0 };
     }
     return null;
@@ -85,11 +87,15 @@ export class Launchkey {
   //   row last clicked or edited in the Steps view), showRow(pitch) (highlights it there), selectClip(t, i), position,
   //   latency (audio output delay in seconds), activity(t) (0..1: how strongly a track sounds),
   //   canSound(t) (not muted or soloed away, and has notes), playing, recording,
+  //   beat (the Beat builder while it is open, else null), playPad(status, pitch, velocity), selectedClip(t) (-1: none),
   //   togglePlay, stopAndRewind, jumpTo(beat), record, undo, toggleLoop, toggleMetronome, colour(t) ('#rrggbb'), say(text), now()
   constructor(host) {
     this.host = host; this.send = null; this.sysex = null;
     this.shift = false; this.stepsShown = false; this.sound = 0; this.page = 0;
     this.turned = []; this.last = 0; this.layoutSent = -1e9;
+    // A highlighted drum track: the pads are its drums, as in the Beat builder. Func held: a pad erases its drum (let go
+    // unused, it is the loop button).
+    this.funcDown = false; this.funcUsed = false; this.drumsShown = false; this.beatShown = false; this.padPlaying = [];
     this.soundFor = ''; this.rowUses = 0;
     this.forget();
   }
@@ -130,7 +136,13 @@ export class Launchkey {
   message(status, d1, d2) {
     const e = parse(status, d1, d2);
     if (!e || !this.send) return;
-    if (e.kind === 'stepPad') this.host.stepsOpen ? this.toggleStep(e.index) : this.selectTrack(this.firstPadTrack() + e.index);
+    if (this.host.beat) return this.beatMessage(e);
+    if (e.kind === 'stepPad') {
+      if (this.host.stepsOpen) this.toggleStep(e.index);
+      else if (this.drumMode() && !this.shift) this.drumPad(e.index, e.value);
+      else this.selectTrack(this.firstPadTrack() + e.index);
+    }
+    else if (e.kind === 'stepPadUp') this.releasePad(e.index);
     else if (e.kind === 'knob') {
       this.turned[e.index] = this.host.now(); this.turn(e.index, e.value / 127);
       // Not sent back to the knob being turned: pan's dead centre would pull it back again and again.
@@ -143,6 +155,84 @@ export class Launchkey {
       this.stepsShown = this.host.stepsOpen; this.page = 0; this.sendLayout();
     }
     this.update();
+  }
+
+  drumMode() { return !this.host.stepsOpen && this.host.armed >= 0 && !!this.track() && S.isDrums(this.track()); }
+  drumPad(pad, velocity) {
+    const drum = drumLibrary.drumAt(pad);
+    if (this.funcDown) { this.funcUsed = true; return this.eraseDrum(drum); }
+    this.releasePad(pad);
+    this.padPlaying[pad] = S.DRUM_FIRST + drum;
+    this.host.playPad(0x90, this.padPlaying[pad], Math.max(1, Math.min(127, velocity)));
+  }
+  releasePad(pad) {
+    if (this.padPlaying[pad]) this.host.playPad(0x80, this.padPlaying[pad], 0);
+    this.padPlaying[pad] = 0;
+  }
+  // The clip of the drum track the pads go by: the one playing; stopped, the highlighted one, else the one at the position line.
+  drumClip() {
+    const h = this.host, t = h.armed, clips = h.song.tracks[t]?.clips ?? [];
+    if (!h.playing) { const i = h.selectedClip(t); if (clips[i]) return i; }
+    for (let i = clips.length; --i >= 0;) if (h.position >= clips[i].start && h.position < clips[i].start + clips[i].length) return i;
+    return -1;
+  }
+  eraseDrum(drum) {
+    const h = this.host, t = h.armed, i = this.drumClip();
+    if (h.locked) return h.say('Launchkey: nothing can be erased while recording');
+    if (i < 0) return h.say('Launchkey: no clip to erase from');
+    const song = structuredClone(h.song), clip = song.tracks[t].clips[i], before = clip.notes.length;
+    clip.notes = clip.notes.filter((n) => S.drumIndex(n.pitch) !== drum);
+    if (clip.notes.length === before) return;
+    h.commit(song, null);
+    h.say(`Launchkey: ${drumName(drum)} erased`);
+  }
+  // White when the drum sounds, the track's colour when the clip has it (red while Func is held: these can be erased),
+  // else a faint glow.
+  drumColour(pad, tint) {
+    const h = this.host, drum = drumLibrary.drumAt(pad), shown = this.drumClip(), now = h.position;
+    let used = false, sounding = this.padPlaying.includes(S.DRUM_FIRST + drum);
+    h.song.tracks[h.armed].clips.forEach((c, i) => {
+      if (shown >= 0 && i !== shown) return;
+      M.forEachClipNote(c, (start, length, n) => {
+        if (S.drumIndex(n.pitch) !== drum) return;
+        used = true;
+        if (h.playing && !c.muted && !n.muted && now >= start && now < start + 0.2) sounding = true;
+      });
+    });
+    return sounding ? WHITE : used ? (this.funcDown ? RED : tint) : FAINT;
+  }
+
+  // While the Beat builder is open the pads are its drums, knobs 1-3 its swing, feel and strength.
+  beatMessage(e) {
+    const beat = this.host.beat;
+    if (e.kind === 'stepPad' || e.kind === 'drumPad') beat.pad(e.index, e.value / 127);
+    else if (e.kind === 'knob' && e.index < 3) { beat.setFeel(e.index, e.value / 127); this.knobShown[e.index] = e.value; }
+    else if (e.kind === 'button') {
+      if (e.index === BUTTON.shift) this.shift = e.value > 0;
+      else if (e.index === BUTTON.func) beat.eraseHeld = e.value > 0;
+      else if (e.value > 0 && e.index === BUTTON.play) beat.togglePlay();
+      else if (e.value > 0 && e.index === BUTTON.record && this.shift) beat.undo();
+    } else if (e.kind === 'padLayout' && e.index === LAYOUT.drum && this.host.now() - this.layoutSent > 500) this.sendLayout();   // the pads stay ours to light
+    this.update();
+  }
+  // The pads in the Beat builder: white when the drum sounds, its colour with hits in the loop (red while Func is held:
+  // these can be erased), else a faint glow. The drum being edited pulses.
+  updateBeat(beat) {
+    const send = this.send, tint = paletteColour(BEAT_BLUE);
+    for (let i = 0; i < PADS; ++i) {
+      const drum = drumLibrary.drumAt(i), edited = drum === beat.editedDrum, sounding = beat.sounding(drum);
+      const colour = sounding ? WHITE : edited ? tint : beat.beat.hasDrum(drum) ? (beat.eraseHeld ? RED : tint) : FAINT, pulse = edited && !sounding;
+      const look = colour + (pulse ? 256 : 0);
+      if (look !== this.padShown[i]) { this.padShown[i] = look; this.padRgbShown[i] = -1; send([pulse ? 0x92 : 0x90, stepPadNote(i), colour]); }
+    }
+    ['swing', 'feel', 'strength'].forEach((name, k) => {
+      const feel = beat.beat.feel(k), v = clamp(Math.round(feel * 127), 0, 127);
+      if (v !== this.knobShown[k]) { this.knobShown[k] = v; send([0xbf, FIRST_KNOB + k, v]); }
+      const value = `${Math.round((k === 2 ? beat.beat.strength : feel) * 100)} %`;
+      this.screen(k, ['Beat builder', name, value]);
+    });
+    const playing = beat.playing ? GREEN : OFF;
+    if (playing !== this.playShown) send([0xb0, BUTTON.play, (this.playShown = playing)]);
   }
 
   // The track the knobs and steps work on: the highlighted one, else (none is highlighted) the one that was last.
@@ -179,11 +269,17 @@ export class Launchkey {
     const drums = S.isDrums(this.track());
     this.sound = drums ? S.drumIndex(S.DRUM_FIRST + this.sound + by) : clamp(this.sound + by, -48, 48);
     const pitch = this.stepPitch();
-    this.host.say('Launchkey: steps of ' + (drums ? S.DRUM_NAMES[S.drumIndex(pitch)] : S.pitchLabel(pitch)));
+    this.host.say('Launchkey: steps of ' + (drums ? drumName(S.drumIndex(pitch)) : S.pitchLabel(pitch)));
   }
 
   press(button, down) {
     if (button === BUTTON.shift) { this.shift = down; return; }
+    if (button === BUTTON.func && (this.funcDown || (down && this.drumMode()))) {
+      if (down) this.funcUsed = false;
+      this.funcDown = down;
+      if (down || this.funcUsed) return;
+      down = true;   // let go without a pad: what the button does otherwise
+    }
     if (!down) return;
     const h = this.host;
     if (button === BUTTON.play) this.shift ? h.stopAndRewind() : h.togglePlay();
@@ -269,19 +365,22 @@ export class Launchkey {
   updateScreen() {
     const tr = this.track();
     if (!this.sysex || !tr) return;
-    KNOB_NAMES.forEach((name, k) => {
-      const lines = [tr.name, name[0].toUpperCase() + name.slice(1), this.knobValueText(k)], all = lines.join('\n');
-      if (all === this.screenShown[k]) return;
-      this.screenShown[k] = all;
-      lines.forEach((text, line) => this.sysex([...SYSEX, 0x06, FIRST_KNOB + k, line,
-        ...Array.from(text).slice(0, 16).map((c) => { const n = c.codePointAt(0); return n >= 32 && n <= 126 ? n : 63; }), 0xf7]));
-    });
+    KNOB_NAMES.forEach((name, k) => this.screen(k, [tr.name, name[0].toUpperCase() + name.slice(1), this.knobValueText(k)]));
+  }
+  screen(k, lines) {
+    const all = lines.join('\n');
+    if (!this.sysex || all === this.screenShown[k]) return;
+    this.screenShown[k] = all;
+    lines.forEach((text, line) => this.sysex([...SYSEX, 0x06, FIRST_KNOB + k, line,
+      ...Array.from(text).slice(0, 16).map((c) => { const n = c.codePointAt(0); return n >= 32 && n <= 126 ? n : 63; }), 0xf7]));
   }
 
   // Called on a timer and after every message: follow the view, and send whatever changed (pad colours, knobs, buttons).
   update() {
     const h = this.host, send = this.send;
     if (!send) return;
+    if (!!h.beat !== this.beatShown) { this.beatShown = !!h.beat; this.funcDown = false; this.forget(); }
+    if (h.beat) return this.updateBeat(h.beat);
     if (h.armed >= 0) this.last = h.armed;
     if (this.stepsShown !== h.stepsOpen) { this.stepsShown = h.stepsOpen; this.page = 0; this.sendLayout(); }   // switched in the app
 
@@ -311,10 +410,18 @@ export class Launchkey {
     // A slow, even swell from 0 to 1 and back every two seconds, whatever the tempo (in steps, to send less).
     const breath = Math.round((0.5 - 0.5 * Math.cos(2 * Math.PI * h.now() / 2000)) * 8) / 8;
 
+    const drums = this.drumMode() && !this.shift;   // (Shift shows the track pads again)
+    if (drums !== this.drumsShown) {
+      this.drumsShown = drums;
+      this.padShown.fill(-1); this.padRgbShown.fill(-1);
+      if (drums) h.say('Launchkey: the pads play the drums (Shift + pad: pick a track)');
+    }
+
     for (let i = 0; i < PADS; ++i) {
       let light = { colour: OFF, pulse: false }, full = null;   // full: the exact colour of a track pad
       const step = this.page * PADS + i, k = this.firstPadTrack() + i, tr = h.song.tracks[k];
       if (this.stepsShown) light = stepLight(step, count, step === playStep, armed, !!clip && step < count && S.findNote(clip, this.row(), step, h.unit) >= 0, tint);
+      else if (drums) light.colour = this.drumColour(i, tint);
       else if (tr) {
         // One pad per track in its colour: the selected one bright, the others faint, muted ones grey.
         // While playing, every track that can be heard breathes slowly and evenly, and pulses more with its notes.

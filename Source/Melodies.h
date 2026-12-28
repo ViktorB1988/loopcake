@@ -15,6 +15,7 @@ struct Melody
     double from = 0.0;   // where listening starts (beats into the clip); not saved
     juce::String category;   // the user's own (empty: none)
     juce::String id;         // tells it apart on every computer it is synced to (empty: new, save() gives it one)
+    bool beat = false;       // one of "Beats for inspiration"
 
     const Clip& clip() const { return sound.clips.front(); }
 };
@@ -32,6 +33,7 @@ namespace Melodies
         if (! ProjectFile::fromJson(juce::JSON::toString(e.getProperty("melody", {})), song) || song.tracks.empty() || song.tracks.front().clips.empty())
             return false;
         m = { e.getProperty("name", "Melody").toString(), song.tracks.front(), 0.0, e.getProperty("category", "").toString(), MelodySync::idOf(e) };
+        m.beat = (bool) e.getProperty("beat", false);
         return true;
     }
 
@@ -100,7 +102,8 @@ namespace Melodies
 
     // Writes the list as it is shown; `removed` are the ids the user deleted (see MelodySync::edited). Entries of the file
     // that are not in the list, such as a newer version's, are written back as they are.
-    inline bool save(std::vector<Melody>& list, const juce::StringArray& removed = {})
+    // `rewritten` are the ids whose notes or sound were edited.
+    inline bool save(std::vector<Melody>& list, const juce::StringArray& removed = {}, const juce::StringArray& rewritten = {})
     {
         juce::var doc;
         if (! readDocument(doc))
@@ -117,10 +120,12 @@ namespace Melodies
             e->setProperty("name", m.name);
             if (m.category.isNotEmpty())
                 e->setProperty("category", m.category);
+            if (m.beat)
+                e->setProperty("beat", true);
             e->setProperty("melody", juce::JSON::parse(ProjectFile::toJson(song)));
             shown.add(juce::var(e));
         }
-        const auto next = MelodySync::edited(doc, shown, removed, juce::Time::currentTimeMillis());
+        const auto next = MelodySync::edited(doc, shown, removed, juce::Time::currentTimeMillis(), rewritten);
         return writeFiles(*next.getProperty("entries", {}).getArray(), next.getProperty("deleted", {}), (juce::int64) next.getProperty("ordered", 0));
     }
 

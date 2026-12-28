@@ -19,6 +19,8 @@ public:
     std::function<void()> onMixer;
     bool melodiesOpen = false;      // the Melodies button left of it: lit while that panel is open
     std::function<void()> onMelodies;
+    bool beatsOpen = false;         // the "Beats" list (it shares its place with the melodies)
+    std::function<void()> onBeats, onBeatBuilder;
 
     void paint(juce::Graphics& g) override
     {
@@ -46,10 +48,10 @@ public:
         }
 
         // At the right end: the panels that open and close.
-        for (const bool mixer : { false, true })
+        for (int k = 0; k < 4; ++k)
         {
-            const auto r = mixer ? mixerRect() : melodiesRect();
-            const bool open = mixer ? mixerOpen : melodiesOpen;
+            const auto r = k == 0 ? mixerRect() : k == 1 ? melodiesRect() : k == 2 ? beatsRect() : builderRect();
+            const bool open = k == 0 ? mixerOpen : k == 1 ? melodiesOpen : k == 2 && beatsOpen;
             const auto m = r.reduced(2, 2).toFloat();
             g.setColour(open ? accent : Palette::control);
             g.fillRoundedRectangle(m, 6.0f);
@@ -57,7 +59,7 @@ public:
             g.drawRoundedRectangle(m, 6.0f, 1.0f);
             g.setColour(open ? bg : text);
             g.setFont(juce::Font(juce::FontOptions(Palette::fs(16.0f), juce::Font::bold)));
-            g.drawText(mixer ? "Mixer" : "Melodies", r, juce::Justification::centred);
+            g.drawText(k == 0 ? "Mixer" : k == 1 ? "Melodies" : k == 2 ? "Beats" : "Beat builder", r, juce::Justification::centred);
         }
 
         g.setColour(dim);
@@ -76,6 +78,16 @@ public:
             if (onMelodies) onMelodies();
             return;
         }
+        if (beatsRect().contains(e.getPosition()))
+        {
+            if (onBeats) onBeats();
+            return;
+        }
+        if (builderRect().contains(e.getPosition()))
+        {
+            if (onBeatBuilder) onBeatBuilder();
+            return;
+        }
         for (int i = 0; i < 3; i += 2)
             if (tabRect(i).contains(e.getPosition()) && (i != 0 || notesEnabled) && onSelect)
                 onSelect(i);
@@ -86,6 +98,8 @@ private:
     juce::Rectangle<int> tabRect(int i) const { const int slot = i == 2 ? 1 : 0; return { 10 + slot * 112, handleH, 108, height - handleH }; }
     juce::Rectangle<int> mixerRect() const   { return { getWidth() - 10 - 108, handleH, 108, height - handleH }; }   // bottom right
     juce::Rectangle<int> melodiesRect() const { return mixerRect().translated(-112, 0); }
+    juce::Rectangle<int> beatsRect() const    { return mixerRect().translated(-224, 0); }
+    juce::Rectangle<int> builderRect() const  { return mixerRect().translated(-344, 0); }   // (a little apart: it opens a popup)
 };
 
 // Thin handle on the top edge of the notes / steps panel: drag it up or down to change the panel's height.

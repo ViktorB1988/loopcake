@@ -33,7 +33,7 @@ export function midiFile(song) {
 }
 
 // ---- WAV: rendered offline by a second engine instance, stereo 24 bit, with a 3 s tail for reverbs, delays and releases
-export function renderWav(module, snapshot, song, sampleRate = 48000, onProgress = null) {
+export function renderWav(module, snapshot, song, sampleRate = 48000, onProgress = null, kit = null) {
   let e = null;
   e = new WebAssembly.Instance(module, {
     env: { emscripten_notify_memory_growth: () => {} },
@@ -41,6 +41,7 @@ export function renderWav(module, snapshot, song, sampleRate = 48000, onProgress
   }).exports;
   e._initialize?.();
   e.host_init(sampleRate);
+  kit?.forEach((s, i) => e.host_set_drum(i, s.base, s.tune, s.length, s.bright, s.click, s.level));
   const p = e.malloc(snapshot.byteLength);
   new Float64Array(e.memory.buffer, p, snapshot.length).set(snapshot);
   const loaded = e.host_load_snapshot(p, snapshot.length);

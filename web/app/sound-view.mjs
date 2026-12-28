@@ -8,6 +8,7 @@ import { local, viewWidth, viewHeight } from './scale.mjs';
 import * as M from '../model.mjs';
 import * as S from './sound-model.mjs';
 import * as K from './sound-knobs.mjs';
+import * as Q from './eq-model.mjs';
 import { C, alpha } from './palette.mjs';
 import { dockIcon } from './column.mjs';
 import { instrumentLabel } from './melodies.mjs';
@@ -146,7 +147,7 @@ export class SoundView {
     this.cards = el('div', { className: 'sv-cards' });
     this.chainHead = el('div', { className: 'sv-head' }, this.chainTitle, this.pinButton, this.sideButton, this.closeButton);
     const chain = el('div', { className: 'sv-chain' }, this.chainHead, this.cards);
-    this.box.replaceChildren(this.instrument, chain);
+    this.box.replaceChildren(this.instrument, this.makeEq(), chain);
     new ResizeObserver(() => { if (this.isOpen) this.drawGraphics(); }).observe(this.box);
   }
 
@@ -182,15 +183,19 @@ export class SoundView {
     this.closeButton.hidden = !this.pinned;
     this.revert.disabled = !tr; this.revert.hidden = plugin && lane < 0;
     this.rows.hidden = plugin; this.pluginBox.hidden = !plugin;
+    // Without an envelope (drums, piano) its block is left out, and the drums' Tone and Decay get no picture.
+    const drums = !!tr && M.INSTRUMENTS[tr.instrument] === 'drums';
     for (const g of this.groups) {
       g.title.textContent = K.groupTitle(g.group, tr);
-      if (g.group.special) g.root.hidden = !K.extrasOf(tr).length;
+      g.root.hidden = !K.groupShown(g.group, tr);
     }
+    this.xy.hidden = drums; this.xy.closest('.sv-box').classList.toggle('wide', !drums);
     for (const k of this.knobs) {
       const output = k.knob.id === 'volume';
       if (output) (plugin ? this.pluginBody : this.groups[this.groups.length - 1].root.querySelector('.sv-list')).append(k.row);
       k.name.textContent = K.knobName(k.knob, tr);
       if (k.knob.extra !== undefined) k.row.hidden = k.knob.extra >= K.extrasOf(tr).length;
+      else k.row.hidden = !K.knobShown(k.knob, tr);
       const on = !!tr && (lane < 0 || laneHas(k.knob)) && k.knob.works(tr), value = tr ? k.knob.get(tr) : 0;
       this.show(k, value, on ? k.knob.text(value, tr) : '', on, !!tr && K.idle(k.group, k.knob, tr));
     }
@@ -280,7 +285,75 @@ export class SoundView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
     return { ctx, w, h };
   }
-  drawGraphics() { this.drawCurve(); this.drawPad(); }
+  drawGraphics() { this.drawCurve(); this.drawPad(); this.drawEq(); }
+
+  // ---- the equalizer (Source/EqCurve.h): the response as a curve with a point to drag for each of its four filters. It
+  // belongs to the whole track, not to a take lane.
+  eqTrack() { return this.shownLane() >= 0 ? null : this.track(); }
+  eqChange(fn, key) { if (this.eqTrack()) this.change((tr) => fn(tr.eq ??= M.newEq(), tr), key); }
+  makeEq() {
+    const canvas = el('canvas', { title: 'Drag a point of the equalizer; double-click it to set it back' });
+    this.eqCanvas = canvas; this.eqDrag = -1;
+    this.eqOn = button('On', 'Switch the equalizer on or off', () => { ++this.drags; this.eqChange((q) => { q.on = !q.on; }, 'sv' + this.drags); ++this.drags; });
+    this.eqReset = button('Reset', 'Set the equalizer back to flat', () => { ++this.drags; this.eqChange((q, tr) => { tr.eq = M.newEq(); }, 'sv' + this.drags); ++this.drags; });
+    const plot = () => ({ x: 0, y: 0, w: canvas.offsetWidth, h: canvas.offsetHeight });
+    const near = (x, y) => {
+      const tr = this.eqTrack();
+      if (!tr) return -1;
+      let best = -1, dist = 14;
+      for (let b = 0; b < M.EQ_BANDS; ++b) { const [px, py] = Q.pointOf(plot(), tr.eq, b), d = Math.hypot(px - x, py - y); if (d < dist) { dist = d; best = b; } }
+      return best;
+    };
+    let grab = [0, 0];
+    canvas.onpointerdown = (e) => {
+      const [x, y] = this.point(canvas, e), b = near(x, y);
+      if (b < 0 || e.button) return;
+      const [px, py] = Q.pointOf(plot(), this.eqTrack().eq, b);
+      grab = [px - x, py - y]; this.eqDrag = b; ++this.drags; canvas.setPointerCapture(e.pointerId); this.drawEq();   // (the point does not jump to the mouse)
+    };
+    canvas.onpointermove = (e) => {
+      const [x, y] = this.point(canvas, e);
+      if (this.eqDrag < 0) { canvas.style.cursor = near(x, y) < 0 ? 'default' : 'grab'; return; }
+      this.eqChange((q) => Q.dragPoint(q, this.eqDrag, plot(), x + grab[0], y + grab[1]), 'sv' + this.drags);
+    };
+    canvas.onpointerup = canvas.onpointercancel = () => { if (this.eqDrag >= 0) { this.eqDrag = -1; ++this.drags; this.drawEq(); } };
+    canvas.ondblclick = (e) => {
+      const b = near(...this.point(canvas, e));
+      if (b < 0) return;
+      ++this.drags; this.eqChange((q) => { q.gain[b] = 0; q.freq[b] = M.newEq().freq[b]; }, 'sv' + this.drags); ++this.drags;
+    };
+    return el('div', { className: 'sv-eq' }, el('div', { className: 'sv-head' }, el('span', { textContent: 'Equalizer' }), this.eqOn, this.eqReset), canvas);
+  }
+  drawEq() {
+    const canvas = this.eqCanvas, tr = this.eqTrack(), eq = tr?.eq ?? M.newEq();
+    this.eqOn.textContent = eq.on ? 'On' : 'Off';
+    this.eqOn.disabled = this.eqReset.disabled = !tr;
+    if (!canvas.offsetWidth) return;
+    const { ctx, w, h } = this.context(canvas), r = { x: 0, y: 0, w, h };
+    ctx.fillStyle = C.bg; ctx.beginPath(); ctx.roundRect(0, 0, w, h, 4); ctx.fill();
+    ctx.font = '9.5px system-ui, sans-serif'; ctx.textBaseline = 'bottom'; ctx.textAlign = 'left';
+    for (const [f0, name] of [[100, '100'], [1000, '1k'], [10000, '10k']]) {
+      ctx.fillStyle = alpha(C.gridBar, 0.45); ctx.fillRect(Q.xOf(r, f0), 0, 1, h);
+      ctx.fillStyle = alpha(C.dim, 0.7); ctx.fillText(name, Q.xOf(r, f0) + 3, h - 1);
+    }
+    ctx.fillStyle = C.gridBar; ctx.fillRect(0, Q.yOf(r, 0), w, 1);
+    const strength = !tr ? 0.35 : eq.on ? 1 : 0.5, filters = eq.freq.map((f0, b) => Q.biquad(b, f0, eq.gain[b]));
+    ctx.strokeStyle = alpha(C.accent, strength); ctx.lineWidth = 2; ctx.beginPath();
+    for (let x = 0; x <= w; x += 2) {
+      const f0 = Q.freqAt(r, x), y = Math.min(h, Math.max(0, Q.yOf(r, filters.reduce((db, q) => db + Q.response(q, f0), 0))));
+      if (x) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    for (let b = 0; b < M.EQ_BANDS; ++b) {
+      const [x, y] = Q.pointOf(r, eq, b);
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fillStyle = b === this.eqDrag ? C.accent : C.rollBg; ctx.fill(); ctx.stroke();
+    }
+    if (this.eqDrag >= 0) {
+      ctx.fillStyle = C.text; ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'right';
+      ctx.fillText(Q.readout(eq.freq[this.eqDrag], eq.gain[this.eqDrag]), w - 6, 3);
+    }
+    ctx.textAlign = 'left';
+  }
 
   makeCurve() {
     const canvas = el('canvas', { className: 'sv-curve', title: 'Drag the points of the envelope' }), PAD = 7;

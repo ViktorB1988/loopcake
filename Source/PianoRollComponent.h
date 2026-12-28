@@ -225,6 +225,7 @@ private:
     std::vector<double> guides;                   // beats where an edge of a dragged note lines up with an edge of another note (drawn as lines)
     void updateGuides(bool starts, bool ends);
     double downBeat = 0.0, anchorStart = 0.0;   // anchorStart: start of the note that was grabbed
+    double anchorEnd = 0.0;                   // where the grabbed note ended when the drag began
     static constexpr double viewPad = 12.0;   // beats you can scroll past either end of the clip (to see the neighbouring clips)
     double snapAbs(double relBeat) const;     // nearest grid line, counted from the song's beat 0 (not from the clip start)
     int downPitch = 0, lastPitch = -1, auditionPitch = -1, auditionToken = 0;

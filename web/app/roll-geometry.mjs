@@ -1,6 +1,15 @@
 // Layout and hit testing of the piano roll (Notes view). Pure functions of the view state: node-testable. Times are beats relative to the
 // clip start; snapping works on song time (the grid is counted from the song's beat 0, like Source/PianoRollComponent.cpp snapAbs).
 export const RULER_H = 24, KEY_W = 44, VEL_H = 56, SB = 12, EDGE_PX = 6, MIN_LEN = 1 / 32;
+export const MIN_RESIZE = 0.0625;   // the shortest note a resized right edge can make
+// Where the grabbed right edge lands (beats from the clip's start): on a grid line counted from the song's start, or on the end
+// of another note within `near` beats (also one off the grid). `off`: no grid (Alt).
+export function resizedEnd({ wanted, start, clipStart, step, near, ends, off = false }) {
+  let end = off ? wanted : Math.round((clipStart + wanted) / step) * step - clipStart, best = near;
+  if (!off) for (const other of ends) if (Math.abs(other - wanted) < best) { best = Math.abs(other - wanted); end = other; }
+  if (end < start + MIN_RESIZE) end = off ? start + MIN_RESIZE : end + step;
+  return end;
+}
 export const SNAPS = [1, 0.5, 0.25, 0.125], SNAP_NAMES = ['1/4', '1/8', '1/16', '1/32'];
 export const isBlack = (p) => [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];

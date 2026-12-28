@@ -36,17 +36,23 @@ export class Picker {
     if (!update) this.tried = null;
     if (this.tried === current) this.tried = null;
     this.items = [...(hooks.first ?? []), ...ITEMS];
-    const words = this.docked ? 'Undock: show the list under the track header again' : 'Dock right: show this list at the right side of the window';
+    // each button docks to its side; on the side the list already is, it undocks
+    const at = this.docked ? hooks.where ?? 'right' : null;
+    const dockButton = (side, cls) => {
+      const words = at === side ? 'Undock: show the list under the track header again' : `Dock ${side}: show this list at the ${side === 'right' ? 'right side' : 'bottom'} of the window`;
+      return `<button type="button" class="${cls}" title="${words}" aria-label="${words}">${dockIcon(at === side ? 'undock' : side)}</button>`;
+    };
     this.el.innerHTML = '<div class="top"><input type="search" placeholder="Search instruments..." aria-label="Search instruments">'
-      + (hooks.pin ? `<button type="button" class="pin" title="${words}" aria-label="${words}">${dockIcon(this.docked ? 'undock' : 'right')}</button>` : '')
+      + (hooks.pinBottom ? dockButton('bottom', 'pin low') : '') + (hooks.pin ? dockButton('right', 'pin side') : '')
       + (hooks.shut ? '<button type="button" class="shut" title="Close the list" aria-label="Close the list">\u00d7</button>' : '')
       + '</div><div class="list"></div>'
       + '<div class="hint">Click one and play to try it; Use or double-click to choose.</div>';
     this.input = this.el.querySelector('input'); this.list = this.el.querySelector('.list');
     this.input.oninput = () => this.fill();
     this.input.value = search;
-    const pin = this.el.querySelector('.pin');
+    const pin = this.el.querySelector('.pin.side'), low = this.el.querySelector('.pin.low');
     if (pin) pin.onclick = () => hooks.pin();
+    if (low) low.onclick = () => hooks.pinBottom();
     const shut = this.el.querySelector('.shut');
     if (shut) shut.onclick = () => hooks.shut();
     this.list.tabIndex = -1;   // (keys arrive without a row being marked)

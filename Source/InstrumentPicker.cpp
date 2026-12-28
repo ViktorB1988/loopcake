@@ -46,6 +46,9 @@ InstrumentPicker::InstrumentPicker()
     pinButton.setMouseClickGrabsKeyboardFocus(false);
     pinButton.onClick = [this] { if (auto pin = onPin) pin(); };
     addChildComponent(pinButton);
+    bottomButton.setMouseClickGrabsKeyboardFocus(false);
+    bottomButton.onClick = [this] { if (auto pin = onPinBottom) pin(); };
+    addChildComponent(bottomButton);
     closeButton.setButtonText(juce::String::charToString(0x00d7));
     closeButton.setTooltip("Close the list");
     closeButton.setMouseClickGrabsKeyboardFocus(false);
@@ -73,8 +76,12 @@ void InstrumentPicker::open(std::vector<Item> newItems, int currentId, std::func
     headerH = searchable ? 54 : 8;
     editor.setReadOnly(! searchable);   // (without a search field it stays, out of sight, to take the keys)
     pinButton.setVisible(onPin != nullptr);
-    pinButton.set(docked ? DockButton::Icon::undock : DockButton::Icon::right);
-    pinButton.setTooltip(docked ? "Undock: show the list under the track header again" : "Dock right: show this list at the right side of the window");
+    const bool atRight = docked && ! atBottom && ! floating, below = docked && atBottom && ! floating;
+    pinButton.set(atRight ? DockButton::Icon::undock : DockButton::Icon::right);
+    pinButton.setTooltip(atRight ? "Undock: make the list a window of its own" : "Dock right: show this list at the right side of the window");
+    bottomButton.setVisible(onPinBottom != nullptr);
+    bottomButton.set(below ? DockButton::Icon::undock : DockButton::Icon::bottom);
+    bottomButton.setTooltip(below ? "Undock: make the list a window of its own" : "Dock bottom: show this list at the bottom of the window");
     closeButton.setVisible(onCloseButton != nullptr);
     resized();
     refilter();
@@ -138,7 +145,7 @@ void InstrumentPicker::audition(int row)
         return;
     highlight = row;
     const int id = items[(size_t) shown[(size_t) row]].id;
-    auditionId = id < 100 ? id : -1;
+    auditionId = canTry && canTry(id) ? id : -1;
     notifyHighlight();
     repaint();
 }
@@ -354,10 +361,14 @@ void InstrumentPicker::choose(int row)
 void InstrumentPicker::resized()
 {
     // "Dock right" / "Undock" and the x side by side at the top right (as in the Sound view), level with the search field.
-    const int pinW = onPin != nullptr ? 28 : 0, closeW = onCloseButton != nullptr ? 28 : 0;
-    const int buttonsW = pinW + closeW + (pinW > 0 && closeW > 0 ? 4 : 0);
+    const int pinW = onPin != nullptr ? 28 : 0, lowW = onPinBottom != nullptr ? 28 : 0, closeW = onCloseButton != nullptr ? 28 : 0;
+    const int count = (pinW > 0) + (lowW > 0) + (closeW > 0);
+    const int buttonsW = pinW + lowW + closeW + juce::jmax(0, count - 1) * 4;
     editor.setBounds(12, searchable ? 12 : -40, juce::jmax(120, (getWidth() - 24 - buttonsW) / 2), 30);
-    pinButton.setBounds(getWidth() - 12 - buttonsW, 16, pinW, 22);
+    int x = getWidth() - 12 - buttonsW;
+    pinButton.setBounds(x, 16, pinW, 22);
+    x += pinW > 0 ? pinW + 4 : 0;
+    bottomButton.setBounds(x, 16, lowW, 22);
     closeButton.setBounds(getWidth() - 12 - closeW, 16, closeW, 22);
     if (columns)
         layoutLines();   // (another width or height: other columns)

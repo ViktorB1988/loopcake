@@ -4,9 +4,9 @@
 import * as M from '../model.mjs';
 import { writeSnapshot } from '../snapshot.mjs';
 import { local, viewWidth } from './scale.mjs';
-import { popupMenu, popupText, closePopup } from './popup.mjs';
+import { popupMenu, popupText, closePopup, popupOpen } from './popup.mjs';
 import { heardBeat } from './highlight.mjs';
-import { MelodyStore, readAll, addMelodies, renameMelody, setCategory, moveMelody, removeMelody, melodySound } from './melodies.mjs';
+import { MelodyStore, readAll, addMelodies, replaceSound, renameMelody, setCategory, moveMelody, removeMelody, melodySound } from './melodies.mjs';
 import { syncStore } from './melody-sync.mjs';
 import { Take, recorderSound, clampBpm, COUNT_BEATS } from './melody-take.mjs';
 import { MelodiesPanel } from './melodies-panel.mjs';
@@ -28,7 +28,8 @@ export class MelodyUi {
     this.panel = new MelodiesPanel(h.box, {
       close: () => this.show(false),
       dock: () => { h.set('melodiesRight', !h.settings.melodiesRight); this.layout(); },
-      record: () => this.openRecorder(),
+      record: () => (this.beats ? h.beatBuilder() : this.openRecorder()),
+      open: (id) => { const m = this.find(id); if (m) { if (m.beat) h.editBeat(m); else this.openRecorder(m); } },
       preview: (id) => (this.playing === id ? this.stopPreview() : this.play(id)),
       play: (id) => this.play(id),
       add: (id) => this.addToActive(id),
@@ -52,6 +53,10 @@ export class MelodyUi {
       save: () => this.saveRecording(),
       record: () => this.record(false),
       more: () => this.record(true),
+      seek: (beat) => this.seek(beat),
+      cut: () => this.cutAtBar(),
+      remove: () => this.removeSelected(),
+      undo: () => this.undoStep(false),
       play: () => this.recorderPlay(),
       click: () => { const r = this.recorder; if (!r) return; this.clickOn = !this.clickOn; if (!r.playing) this.side.setMetronome(this.clickOn); this.renderRecorder(); },
       instrument: (index) => this.chooseInstrument(index),
@@ -66,7 +71,13 @@ export class MelodyUi {
       if (!this.recording) return;
       e.stopImmediatePropagation();
       if (e.key === 'Escape') { e.preventDefault(); this.closeRecorder(); }
-      else if ((e.ctrlKey || e.metaKey) && ['z', 'y', 'o', 'l'].includes(e.key.toLowerCase())) e.preventDefault();
+      else if (popupOpen() || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.removeSelected(); }
+      else if ((e.ctrlKey || e.metaKey) && ['z', 'y', 'o', 'l', 's'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        const k = e.key.toLowerCase();
+        if (k === 'z' || k === 'y') this.undoStep(k === 'y' || e.shiftKey);
+      } else if (e.key.toLowerCase() === 's' && !e.altKey && !h.computerKeys()) this.cutAtBar();
     }, true);
   }
 
@@ -81,7 +92,15 @@ export class MelodyUi {
     this.layout();
     if (open) { this.reload(); this.syncSoon(); }
   }
-  toggle() { this.show(!this.h.settings.melodiesOpen); }
+  // The panel shows either the melodies or the beats of the collection.
+  get beats() { return !!this.h.settings.melodiesBeats; }
+  // Opens it at that kind; asked again for the kind it shows, closes it.
+  toggle(beats = false) {
+    if (this.isOpen && this.beats === beats) return this.show(false);
+    this.h.set('melodiesBeats', beats);
+    this.show(true);
+    this.refreshPanel();
+  }
   // Puts the panel in its place: its own column left of what is docked right, or a strip above the bottom tabs.
   layout() {
     const open = this.isOpen, right = open && this.h.settings.melodiesRight, box = this.h.box;
@@ -115,7 +134,7 @@ export class MelodyUi {
     box.addEventListener('pointerup', done); box.addEventListener('pointercancel', done);
   }
   bar() { return M.barBeats(this.h.app.history.current); }
-  refreshPanel() { this.barShown = this.bar(); this.panel.refresh(this.list, this.barShown, !!this.h.settings.melodiesRight); }
+  refreshPanel() { this.barShown = this.bar(); this.panel.refresh(this.list, this.barShown, !!this.h.settings.melodiesRight, this.beats); }
   apply(doc) {
     this.list = readAll(doc);
     if (this.playing && !this.find(this.playing)) this.stopPreview();
@@ -136,12 +155,27 @@ export class MelodyUi {
     } catch (e) { this.h.status('The melodies could not be saved: ' + e.message, true); return false; }
   }
 
-  async addSelection(sel) {
+  async addSelection(sel, beats = false) {
     const song = this.h.app.history.current;
-    const sounds = sel.filter(([t, i]) => song.tracks[t]?.clips[i]).map(([t, i]) => melodySound(song.tracks[t], i));
-    if (!sounds.length || !await this.edit((d) => addMelodies(d, sounds))) return;
+    const sounds = sel.filter(([t, i]) => song.tracks[t]?.clips[i] && (!beats || M.INSTRUMENTS[song.tracks[t].instrument] === 'drums'))
+      .map(([t, i]) => melodySound(song.tracks[t], i));
+    if (!sounds.length || !await this.edit((d) => addMelodies(d, sounds, Date.now(), beats))) return;
+    this.h.set('melodiesBeats', beats);
     if (!this.h.phone()) this.show(true);
-    this.h.status(sounds.length === 1 ? 'Clip added to Melodies for inspiration' : sounds.length + ' clips added to Melodies for inspiration');
+    const where = beats ? ' added to Beats for inspiration' : ' added to Melodies for inspiration';
+    this.h.status(sounds.length === 1 ? 'Clip' + where : sounds.length + ' clips' + where);
+  }
+  // A beat from the Beat builder: a new one, or the one with `id` rewritten. Returns its id; null: not saved.
+  async keepBeat(sound, id) {
+    let kept = id;
+    const saved = await this.edit((d) => {
+      const next = id ? replaceSound(d, id, sound) : null;
+      if (next) return next;
+      const added = addMelodies(d, [sound], Date.now(), true);
+      kept = added.entries[0].id;
+      return added;
+    });
+    return saved ? kept : null;
   }
   addToActive(id) {
     const song = this.h.app.history.current, armed = this.h.app.armed;
@@ -212,7 +246,8 @@ export class MelodyUi {
   }
 
   // ---- the recorder
-  async openRecorder() {
+  // `entry`: a saved melody, to be edited.
+  async openRecorder(entry = null) {
     const app = this.h.app;
     if (this.recorder || this.opening) return;
     if (app.locked()) return this.h.status("Can't open the recorder while recording or exporting");
@@ -222,10 +257,13 @@ export class MelodyUi {
       this.stopPreview();
       const engine = await this.engine();
       if (!engine) return;
-      const song = app.history.current, tr = song.tracks[app.armed];
-      if (tr?.instrument === M.INSTRUMENT_VST) this.h.status('Plugin instruments are not available in the recorder');
-      this.recorder = { sound: recorderSound(tr), bpm: song.bpm, num: song.timeSigNum, den: song.timeSigDen, take: new Take(M.barBeats(song)),
-        playing: false, position: 0, seen: false, finishing: false, timer: 0 };
+      const song = app.history.current, tr = entry ? entry.sound : song.tracks[app.armed];
+      const plugin = tr?.instrument === M.INSTRUMENT_VST;
+      if (plugin && !entry) this.h.status('Plugin instruments are not available in the recorder');
+      const take = new Take(M.barBeats(song));
+      if (entry) take.load(entry.clip);
+      this.recorder = { sound: recorderSound(tr), bpm: song.bpm, num: song.timeSigNum, den: song.timeSigDen, take,
+        entry, soundChanged: false, plugin: !!(entry && plugin), playing: false, position: 0, cursor: 0, selected: -1, seen: false, finishing: false, timer: 0 };
       engine.onRecorded = (events) => { this.recorder?.take.events.push(...events); };
       engine.onStatus = (s) => this.recorderStatus(s);
       engine.stop(); engine.panic(); engine.setArmed(0); engine.setClickStep(this.h.settings.clickStep); engine.setMetronome(this.clickOn);
@@ -235,21 +273,26 @@ export class MelodyUi {
       this.renderRecorder();
     } finally { this.opening = false; }
   }
-  // The engine gets the recorder's one track, with what there is of the take.
+  // The engine gets the recorder's one track, with the clips of the take.
   publish() {
     const r = this.recorder;
-    this.side.loadSong(writeSnapshot({ ...M.newSong(), bpm: r.bpm, timeSigNum: r.num, timeSigDen: r.den, tracks: [r.take.has ? r.take.withClip(r.sound) : r.sound] }), true);
+    this.side.loadSong(writeSnapshot({ ...M.newSong(), bpm: r.bpm, timeSigNum: r.num, timeSigDen: r.den, tracks: [{ ...r.sound, clips: r.take.clips }] }), true);
   }
   renderRecorder() {
     const r = this.recorder;
     if (!r) return;
-    this.recorderPanel.buttons({ recording: r.take.recording && !r.finishing, playing: r.playing, has: r.take.has || r.take.recording, clickOn: this.clickOn,
-      instrument: r.sound.instrument, busy: r.finishing, bpm: r.bpm });
+    const busy = r.finishing, recording = r.take.recording && !busy;
+    if (r.selected >= r.take.clips.length || r.take.recording) r.selected = -1;
+    this.recorderPanel.buttons({ recording, playing: r.playing, has: r.take.has || r.take.recording, clickOn: this.clickOn,
+      instrument: r.sound.instrument, busy, bpm: r.bpm, changed: r.take.changed(r.soundChanged), clips: r.take.clips.length,
+      selected: r.selected >= 0, canUndo: r.take.canUndo, editing: !!r.entry, keepsPlugin: r.plugin && !r.soundChanged });
     this.drawRecorder();
   }
   drawRecorder() {
     const r = this.recorder;
-    this.recorderPanel.draw({ notes: r.take.all(r.position), bar: r.take.bar, position: r.position, from: r.take.from, recording: r.take.recording && !r.finishing, playing: r.playing });
+    this.recorderPanel.draw({ notes: r.take.all(r.position), clips: r.take.clips, sound: r.sound, bar: r.take.bar,
+      position: r.take.recording || r.playing ? r.position : r.cursor, from: r.take.from, selected: r.selected,
+      recording: r.take.recording && !r.finishing, playing: r.playing });
   }
   recorderStatus(s) {
     const r = this.recorder;
@@ -257,10 +300,31 @@ export class MelodyUi {
     r.position = s.beats;
     if (r.playing) {
       if (s.beats <= r.take.length() + 0.5) r.seen = true;
-      else if (r.seen) return this.recorderStop();
+      else if (r.seen) { this.recorderStop(); r.cursor = 0; }   // played to the end
     }
     this.drawRecorder();
   }
+  // The position bar (in quarter beats) and the clip it was put on.
+  seek(beat, select) {
+    const r = this.recorder;
+    if (!r || r.finishing || r.take.recording || !r.take.clips.length) return false;
+    r.cursor = Math.max(0, Math.min(r.take.length(), Math.round(beat * 4) / 4));
+    if (select !== undefined) r.selected = r.take.clips.findIndex((c) => select >= c.start && select < c.start + c.length);
+    if (r.playing) { r.position = r.cursor; r.seen = false; this.side.panic(); this.side.setPosition(r.cursor); }
+    this.renderRecorder();
+    return true;
+  }
+  barAt() { const r = this.recorder; return r.playing ? r.position : r.cursor; }
+  edited(done) {
+    const r = this.recorder;
+    if (!done) return;
+    r.selected = -1;
+    r.cursor = Math.min(r.cursor, r.take.length());
+    this.publish(); this.renderRecorder();
+  }
+  cutAtBar() { const r = this.recorder; if (r && !r.finishing) this.edited(r.take.cut(this.barAt())); }
+  removeSelected() { const r = this.recorder; if (r && !r.finishing && r.take.remove(r.selected)) { this.side.panic(); this.edited(true); } }
+  undoStep(redo) { const r = this.recorder; if (r && !r.finishing && (redo ? r.take.redo() : r.take.undo())) { this.side.panic(); this.edited(true); } }
   // Record (a new take, or `append`: more of it), or stop.
   record(append = true) {
     const r = this.recorder, engine = this.side;
@@ -280,12 +344,13 @@ export class MelodyUi {
     if (!r || r.finishing) return;
     const end = r.position;
     engine.stop(); engine.panic();
+    if (r.playing) r.cursor = Math.max(0, Math.min(r.take.length(), end));   // (the bar stays where it was stopped)
     r.playing = false;
     if (r.take.recording) {
       r.finishing = true;   // the engine hands over the last block's events a moment after stopping
       r.timer = setTimeout(() => {
         r.take.stop(end, this.h.quantize());
-        r.finishing = false; r.position = 0;
+        r.finishing = false; r.position = 0; r.cursor = 0;
         this.publish(); this.renderRecorder();
       }, 200);
     }
@@ -295,10 +360,11 @@ export class MelodyUi {
     const r = this.recorder, engine = this.side;
     if (!r || r.finishing) return;
     if (r.take.recording || r.playing) return this.recorderStop();
-    if (!r.take.has) return;
+    if (!r.take.clips.length) return;
     this.publish();
-    r.playing = true; r.seen = false; r.position = 0;
-    engine.setMetronome(false); engine.setCountInEnd(NO_COUNT_IN); engine.setPosition(0); engine.setPlaying(true);
+    const from = r.cursor < r.take.length() - 1e-6 ? r.cursor : 0;
+    r.playing = true; r.seen = false; r.position = from;
+    engine.setMetronome(false); engine.setCountInEnd(NO_COUNT_IN); engine.setPosition(from); engine.setPlaying(true);
     this.renderRecorder();
   }
   // Space: stops a playback, else records or stops.
@@ -315,6 +381,7 @@ export class MelodyUi {
     // that instrument as it comes, without the old one's settings
     const tr = M.newTrack();
     r.sound = M.setTrackInstrument({ ...M.newSong(), tracks: [tr] }, 0, index)?.song.tracks[0] ?? tr;
+    r.soundChanged = true;
     this.publish(); this.renderRecorder();
   }
   // The recorder's tempo (the project's stays as it is); not while it records or plays.
@@ -326,23 +393,25 @@ export class MelodyUi {
   }
   async saveRecording() {
     const r = this.recorder;
-    if (!r || r.saving || r.finishing || r.take.recording || !r.take.has) return;
-    const sound = r.take.withClip(r.sound);
+    if (!r || r.saving || r.finishing || r.take.recording || !r.take.has || !r.take.changed(r.soundChanged)) return;
+    // an edited plugin melody keeps its plugin unless another instrument was chosen
+    const sound = r.take.withClip(r.entry && r.plugin && !r.soundChanged ? { ...r.entry.sound, clips: [] } : r.sound);
     r.saving = true;   // (a second click must not add it twice)
-    const saved = await this.edit((d) => addMelodies(d, [sound]));
+    const saved = await this.edit((d) => (r.entry && replaceSound(d, r.entry.id, sound)) || addMelodies(d, [sound]));
     r.saving = false;
     if (!saved) return;   // (the recorder stays: nothing is lost)
     this.closeRecorder(false);
-    this.h.status('Recording saved to Melodies for inspiration');
+    this.h.status(r.entry ? 'Melody saved' : 'Recording saved to Melodies for inspiration');
   }
   closeRecorder(ask = true) {
     const r = this.recorder;
     if (!r) return;
-    if (ask && (r.take.has || r.take.recording)) {
+    if (ask && (r.take.recording || r.take.changed(r.soundChanged))) {
       this.recorderStop();
       const box = this.h.recorderBox.firstElementChild.getBoundingClientRect();
       return popupMenu(box.left + box.width / 3, box.top + box.height / 3,
-        ['Close without saving? The recording will be lost.', ['Discard', () => this.closeRecorder(false)], ['Keep', () => {}]]);
+        [r.entry ? 'Close without saving? The changes will be lost.' : 'Close without saving? The recording will be lost.',
+          ['Discard', () => this.closeRecorder(false)], ['Keep', () => {}]]);
     }
     clearTimeout(r.timer);
     closePopup();

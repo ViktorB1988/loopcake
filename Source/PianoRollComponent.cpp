@@ -1,3 +1,4 @@
+#include "DrumLibrary.h"
 #include "PianoRollComponent.h"
 #include "../engine/SongEdit.h"
 #include "../engine/DrumKit.h"
@@ -1280,12 +1281,16 @@ void PianoRollComponent::paint(juce::Graphics& g)
             g.setColour(sequencer.isNoteHeld(p) ? bg : main ? Palette::text : Palette::text.withAlpha(0.6f));
             g.setFont(Palette::fs(juce::jlimit(8.0f, 11.0f, (float) rowH)));
             const int pad = juce::jmax(0, (16 - rowH) / 2 + 1);   // small rows: the text box is taller than the row, or JUCE draws nothing
-            g.drawText(drumName(drumIndex(p)), 22, (int) y - pad, keyW() - 24, rowH + 2 * pad, juce::Justification::centredLeft);
+            g.drawText(drumLibrary().name(drumIndex(p)), 22, (int) y - pad, keyW() - 24, rowH + 2 * pad, juce::Justification::centredLeft);
         }
-        else if (!drumTrack && p % 12 == 0)
+        else if (!drumTrack)   // every key is named; the Cs stand out, to find the octaves
         {
-            g.setFont(Palette::fs(11.0f));
-            g.drawText(juce::MidiMessage::getMidiNoteName(p, true, true, 3), 0, (int) y, keyW() - 6, rowH, juce::Justification::centredRight);
+            const bool c4 = p % 12 == 0;
+            if (!sequencer.isNoteHeld(p))
+                g.setColour(c4 ? Palette::text : dim);
+            g.setFont(juce::Font(juce::FontOptions(Palette::fs(juce::jlimit(8.0f, 11.0f, (float) rowH - 1.0f)), c4 ? juce::Font::bold : juce::Font::plain)));
+            const int pad = juce::jmax(0, (16 - rowH) / 2 + 1);   // small rows: the text box is taller than the row
+            g.drawText(juce::MidiMessage::getMidiNoteName(p, true, true, 3), 0, (int) y - pad, keyW() - 6, rowH + 2 * pad, juce::Justification::centredRight);
         }
     }
     g.restoreState();
@@ -1605,6 +1610,7 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& e)
         dragLen = c->length;
         downBeat = beatAt((float) e.x);
         anchorStart = c->notes[(size_t) hit].start;
+        anchorEnd = anchorStart + c->notes[(size_t) hit].length;
         downPitch = lastPitch = pitchAt((float) e.y);
         if (drag == Drag::move)
             audition(c->notes[(size_t) hit].pitch);
@@ -1767,13 +1773,26 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
         }
         else
         {
+            // The grabbed end lands on a grid line, or on the end of another note close by (also when it was off the grid).
+            const double wanted = anchorEnd + (beatAt((float) e.x) - downBeat);
+            double end = snapAbs(wanted);
+            double near = 7.0 / ppb();
+            for (auto& [i, n] : others)
+                if (const double other = n.start + n.length; std::abs(other - wanted) < near)
+                {
+                    near = std::abs(other - wanted);
+                    end = other;
+                }
+            if (end < anchorStart + 0.0625)
+                end += s;
+            dBeat = end - anchorEnd;
             const bool ripple = closeGapToggle.getToggleState() != e.mods.isAltDown();
             const Note* last = nullptr;   // the selected note that starts last decides how far the rest moves
             for (auto& [i, n] : original)
             {
                 auto& target = c->notes[(size_t) i];
                 target = n;
-                target.length = juce::jmax(s, n.length + dBeat);
+                target.length = juce::jmax(0.0625, n.length + dBeat);
                 if (last == nullptr || n.start > last->start)
                     last = &n;
             }
@@ -1782,7 +1801,7 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& e)
                 auto& target = c->notes[(size_t) i];
                 target = n;
                 if (ripple && last != nullptr && n.start >= last->start + last->length - 1.0e-6)
-                    target.start = n.start + (juce::jmax(s, last->length + dBeat) - last->length);
+                    target.start = n.start + (juce::jmax(0.0625, last->length + dBeat) - last->length);
             }
         }
         dirty = true;

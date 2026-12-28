@@ -29,8 +29,10 @@ namespace MelodySync
 
     // The document after the lists here were edited: `list` is what is shown now (entries without "changed"), `removed`
     // the ids the user deleted. Only those count as removed: an entry that is merely not in the list (another window added
-    // it, or a newer version wrote it) stays. What an entry holds besides name and category is kept as it was.
-    inline juce::var edited(const juce::var& doc, const juce::Array<juce::var>& list, const juce::StringArray& removed, juce::int64 now)
+    // it, or a newer version wrote it) stays. What an entry holds besides name and category is kept as it was, except the
+    // melody itself of the ids in `rewritten`.
+    inline juce::var edited(const juce::var& doc, const juce::Array<juce::var>& list, const juce::StringArray& removed, juce::int64 now,
+                            const juce::StringArray& rewritten = {})
     {
         auto* deleted = new juce::DynamicObject();
         const juce::var deletedVar(deleted);
@@ -64,7 +66,10 @@ namespace MelodySync
                 n->setProperty("category", category);
             else
                 n->removeProperty("category");
-            const bool unchanged = was != nullptr && was->getProperty("name", {}).toString() == e.getProperty("name", {}).toString()
+            const bool anew = rewritten.contains(id);
+            if (anew)
+                n->setProperty("melody", e.getProperty("melody", {}));
+            const bool unchanged = was != nullptr && ! anew && was->getProperty("name", {}).toString() == e.getProperty("name", {}).toString()
                                    && was->getProperty("category", {}).toString() == category;
             n->setProperty("changed", unchanged ? changedAt(*was) : now);
             entries.add(entry);

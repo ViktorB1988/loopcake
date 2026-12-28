@@ -353,10 +353,12 @@ void MainComponent::hostSoundPanel()
     soundScroll.setVisible(soundOpen && right);
 }
 
-void MainComponent::pinSound(bool pin, bool right)
+void MainComponent::pinSound(bool pin, bool right, bool floating)
 {
     soundPinned = pin;
     soundSide = pin && right;
+    soundFloat = pin && right && floating;
+    soundPanel.floating = soundFloat;
     soundOpen = true;   // (unpinned it floats on; the x closes it)
     soundPanel.pinned = pin;
     hostSoundPanel();
@@ -398,7 +400,12 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
     {
         // next to the "+ Add effect" card of the chain that asked: the popup's or the Sound view's
         const auto& chain = fxOpen ? fxPanel : soundChain;
-        const auto a = getLocalArea(&chain, chain.addCardRect());
+        auto a = getLocalArea(&chain, chain.addCardRect());
+        if (! fxOpen && soundWindow != nullptr)   // the Sound view is a window over this one: the list opens beside it
+        {
+            const auto over = getLocalArea(nullptr, soundPlace = floatPlace(1));
+            a.setX(over.getX() - picker.getWidth() - 8 >= 0 ? over.getX() - picker.getWidth() - 8 : over.getRight() + 8);
+        }
         picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.getX()),
                                   juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.getBottom() + 8));
     }
@@ -406,6 +413,7 @@ void MainComponent::openEffectPicker(int t, bool belowHeader, bool thenShowPanel
     picker.auditions = false;
     picker.searchable = pluginsOnly;   // (there may be many plugins)
     picker.onPin = nullptr;
+    picker.onPinBottom = nullptr;
     picker.open(std::move(items), -1, [this, t, vsts, thenShowPanel, lane](int id)
                 {
                     if (id >= 100 && id - 100 < (int) vsts.size())
@@ -628,6 +636,7 @@ void MainComponent::trimPluginCache()
 // track (and effect slot) stays where it is and only gets that project's settings, the others go into the cache.
 void MainComponent::reusePlugins(Song& next)
 {
+    endFavouriteTrial();   // (the slots hold the tracks' own plugins again)
     for (int t = 0; t < maxTracks; ++t)
     {
         Track* track = t < (int) next.tracks.size() ? &next.tracks[(size_t) t] : nullptr;
@@ -668,6 +677,7 @@ void MainComponent::reusePlugins(Song& next)
 
 void MainComponent::syncInstrumentPlugins()
 {
+    endFavouriteTrial();   // (syncEngines tries it again afterwards)
     // First let go of every instance that is about to be replaced or dropped, before any is created, so there are never
     // two copies of Play, not even for a moment. The slot is checked: moving or deleting a track and opening a project
     // clear loadedInstrId while the instance is still in its slot.
@@ -796,7 +806,7 @@ void MainComponent::captureVstStates()
     for (int t = 0; t < (int) song.tracks.size() && t < maxTracks; ++t)
     {
         auto& tr = song.tracks[(size_t) t];
-        if (tr.instrument == Instrument::vst)
+        if (tr.instrument == Instrument::vst && t != trialPluginTrack)   // (not the settings of a tried favourite)
             if (auto* p = sequencer.getInstrumentPlugin(t))
                 tr.vstState = encode(*p);
         for (int i = 0; i < (int) tr.effects.size() && i < maxEffects; ++i)
@@ -839,6 +849,7 @@ void MainComponent::closePluginWindows()
 
 void MainComponent::openInstrumentPluginWindow(int t)
 {
+    endInstrumentTrial();   // the track's own plugin, not one being tried
     if (t < 0 || t >= (int) song.tracks.size() || song.tracks[(size_t) t].instrument != Instrument::vst)
         return;
     openPluginWindow(sequencer.getInstrumentPlugin(t), "i" + juce::String(t),

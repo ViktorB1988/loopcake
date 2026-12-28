@@ -4,7 +4,7 @@ import { uiScale, local, pointIn } from './scale.mjs';
 import * as M from '../model.mjs';
 import { C, trackColour, pitchColour, alpha, blend } from './palette.mjs';
 import { noteLevel } from './highlight.mjs';
-import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName } from './roll-geometry.mjs';
+import { RollView, RULER_H, KEY_W, VEL_H, SB, MIN_LEN, isBlack, pitchName, resizedEnd, MIN_RESIZE } from './roll-geometry.mjs';
 import { RollTouch } from './touch.mjs';
 import { RollTools } from './roll-tools.mjs';
 import { buildGroup, writeGroup, validRefs, inGap, gaps } from './roll-group.mjs';
@@ -200,7 +200,11 @@ export class Roll {
     ctx.save(); ctx.beginPath(); ctx.rect(0, RULER_H, KEY_W, gb - RULER_H); ctx.clip();
     for (let p = v.topPitch, y = RULER_H; y < gb; --p, y += v.rowH) {
       ctx.fillStyle = isBlack(p) ? C.deep : C.panel; ctx.fillRect(0, y, KEY_W, v.rowH - 1);
-      if (p % 12 === 0 || v.rowH >= 14 && !isBlack(p)) { ctx.fillStyle = p % 12 === 0 ? C.text : C.faint; ctx.textAlign = 'right'; ctx.fillText(pitchName(p), KEY_W - 4, y + v.rowH / 2); }
+      // every key is named; the Cs stand out, to find the octaves
+      const isC = p % 12 === 0;
+      ctx.fillStyle = isC ? C.text : C.dim; ctx.textAlign = 'right';
+      ctx.font = `${isC ? 'bold ' : ''}${Math.max(8, Math.min(11, v.rowH - 1))}px system-ui, sans-serif`;
+      ctx.fillText(pitchName(p), KEY_W - 4, y + v.rowH / 2);
     }
     ctx.restore(); ctx.textAlign = 'left';
   }
@@ -351,8 +355,16 @@ export class Roll {
       s = this.withClip(d.song, (cl) => { d.sel.forEach((k, j) => { cl.notes[k].start = starts[j]; }); return true; });
     } else if (d.kind === 'resize') {
       s = this.withClip(d.song, (cl) => {
-        const end = Math.max(d.start0 + MIN_LEN, v.snap(v.xToBeat(x), off)), delta = end - (d.start0 + d.orig[d.sel.indexOf(d.k)].length);
-        d.sel.forEach((k, j) => { cl.notes[k].length = Math.max(MIN_LEN, d.orig[j].length + delta); }); return true;
+        const end0 = d.start0 + d.orig[d.sel.indexOf(d.k)].length;
+        const end = resizedEnd({ wanted: end0 + v.xToBeat(x) - d.beat0, start: d.start0, clipStart: c0.start, step: v.snapStep, near: 7 / v.ppb, off,
+          ends: c0.notes.filter((_n, k) => !d.sel.includes(k)).map((n) => n.start + n.length) });
+        const delta = end - end0;
+        d.sel.forEach((k, j) => { cl.notes[k].length = Math.max(MIN_RESIZE, d.orig[j].length + delta); });
+        if (this.tools.ripple) {   // the notes behind the one that starts last move along
+          const last = d.orig.reduce((a, b) => (b.start > a.start ? b : a)), by = Math.max(MIN_RESIZE, last.length + delta) - last.length;
+          cl.notes.forEach((n, k) => { if (!d.sel.includes(k) && c0.notes[k].start >= last.start + last.length - 1e-6) n.start = c0.notes[k].start + by; });
+        }
+        return true;
       });
     } else {   // resizeStart: the end stays
       s = this.withClip(d.song, (cl) => {

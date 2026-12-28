@@ -1,5 +1,5 @@
-// The take of the melody recorder (the logic of Source/MelodyRecorder.h): the notes recorded so far, more of it appended
-// behind its last bar, whole bars long. The engine only plays and reports; no DOM here: tested by web/test_melodies.mjs.
+// The take of the melody recorder (the logic of Source/MelodyRecorder.h): a list of clips, each recording its own one,
+// appended behind the last bar, whole bars long; they can be cut, removed and undone. The engine only plays and reports; no DOM here: tested by web/test_melodies.mjs.
 import * as M from '../model.mjs';
 import { notesFromEvents } from './record.mjs';
 
@@ -12,38 +12,91 @@ export function clampBpm(value, old) {
 }
 
 export class Take {
-  constructor(bar = 4) { this.bar = bar; this.notes = []; this.events = []; this.from = 0; this.recording = false; this.options = null; }
-  get has() { return this.notes.length > 0; }
-  // Whole bars up to the last note's end (at least one).
-  length(notes = this.notes) {
-    const end = notes.reduce((a, n) => Math.max(a, n.start + n.length), 0);
-    return Math.max(1, Math.ceil(end / this.bar - 1e-6)) * this.bar;
+  constructor(bar = 4) {
+    this.bar = bar; this.clips = []; this.events = []; this.from = 0; this.recording = false; this.options = null;
+    this.undos = []; this.redos = []; this.before = []; this.editing = false;
+  }
+  // A saved melody is taken up to be edited: its clip, with the loop written out.
+  load(clip) {
+    const c = M.copyClip(clip);
+    M.bakeLoop(c);
+    c.start = 0; c.lane = 0; c.muted = false;
+    this.clips = [c]; this.undos = []; this.redos = []; this.editing = true;
+  }
+  // All notes where they are in the take, in the order of the clips.
+  get notes() { return this.clips.flatMap((c) => c.notes.map((n) => ({ ...n, start: n.start + c.start }))); }
+  get has() { return this.clips.some((c) => c.notes.length > 0); }
+  get canUndo() { return this.undos.length > 0; }
+  // Is there something that would be lost?
+  changed(soundChanged = false) { return this.editing ? soundChanged || this.canUndo : this.has; }
+  // Where the take ends (a bar, when there is nothing).
+  length() {
+    const end = this.clips.reduce((a, c) => Math.max(a, c.start + c.length), 0);
+    return end > 0 ? end : this.bar;
   }
   // A new take, or (`append`) more of it. options: { bpm, sampleRate, offsetSeconds }. Returns where recording starts.
   start(append, options) {
-    if (!append) this.notes = [];
-    this.from = this.notes.length ? this.length() : 0;
+    this.before = this.clips;
+    if (!append) this.clips = [];
+    this.from = this.clips.length ? Math.ceil(this.length() / this.bar - 1e-6) * this.bar : 0;
     this.events = []; this.options = options; this.recording = true;
     return this.from;
   }
-  // The notes, while recording with those played so far (keys still down as long as they are by `beat`).
-  all(beat = this.from) {
-    if (!this.recording) return this.notes;
-    const fresh = notesFromEvents(this.events, { ...this.options, startBeat: this.from, endBeat: Math.max(this.from, beat) });
-    return [...this.notes, ...fresh.map((n) => M.newNote(n.start, n.length, n.pitch, Math.fround(n.velocity)))];
+  fresh(beat) {
+    return notesFromEvents(this.events, { ...this.options, startBeat: this.from, endBeat: Math.max(this.from, beat) })
+      .map((n) => M.newNote(n.start, n.length, n.pitch, Math.fround(n.velocity)));
   }
+  // The notes, while recording with those played so far (keys still down as long as they are by `beat`).
+  all(beat = this.from) { return this.recording ? [...this.notes, ...this.fresh(beat)] : this.notes; }
   // Ends the recording at `beat`. `grid` > 0: the new notes are quantized to it (what was there before stays as it is).
   stop(beat, grid = 0) {
     if (!this.recording) return;
-    const kept = this.notes.length, all = this.all(beat);
+    const notes = this.fresh(beat);
     if (grid > 0)
-      for (const n of all.slice(kept)) { n.start = Math.max(0, Math.round(n.start / grid) * grid); n.length = Math.max(grid, Math.round(n.length / grid) * grid); }
-    this.notes = all; this.events = []; this.recording = false;
+      for (const n of notes) { n.start = Math.max(this.from, Math.round(n.start / grid) * grid); n.length = Math.max(grid, Math.round(n.length / grid) * grid); }
+    if (notes.length) {
+      const end = notes.reduce((a, n) => Math.max(a, n.start + n.length), this.from + this.bar);
+      const clip = M.newClip(this.from, Math.ceil((end - this.from) / this.bar - 1e-6) * this.bar);
+      clip.notes = notes.map((n) => ({ ...n, start: n.start - this.from }));
+      this.clips = [...this.clips, clip];
+    }
+    if (notes.length || this.clips.length !== this.before.length) this.remember(this.before);   // (else nothing is different)
+    this.events = []; this.before = []; this.recording = false;
   }
-  // The sound (a track) with the notes as its one clip.
+  remember(was) { this.undos.push(was); this.redos = []; }
+  step(back, forth) {
+    if (this.recording || !back.length) return false;
+    forth.push(this.clips);
+    this.clips = back.pop();
+    return true;
+  }
+  undo() { return this.step(this.undos, this.redos); }
+  redo() { return this.step(this.redos, this.undos); }
+  // Cuts the clip under `beat` in two (to a quarter beat). False: there is nothing to cut there.
+  cut(beat) {
+    if (this.recording) return false;
+    for (let i = 0; i < this.clips.length; ++i) {
+      const r = M.splitClip({ ...M.newSong(), tracks: [{ ...M.newTrack(), clips: this.clips }] }, 0, i, beat);
+      if (!r) continue;
+      this.remember(this.clips);
+      this.clips = r.song.tracks[0].clips.slice().sort((a, b) => a.start - b.start);
+      return true;
+    }
+    return false;
+  }
+  // Removes a clip; the others stay where they are.
+  remove(index) {
+    if (this.recording || !(index >= 0 && index < this.clips.length)) return false;
+    this.remember(this.clips);
+    this.clips = this.clips.filter((c, i) => i !== index);
+    return true;
+  }
+  // The sound (a track) with all clips joined into its one, which starts where the first does.
   withClip(sound) {
-    const clip = M.newClip(0, this.length());
-    clip.notes = this.notes.map((n) => ({ ...n }));
+    if (!this.clips.length) return { ...sound, clips: [M.newClip(0, this.bar)] };
+    const first = this.clips[0].start;
+    const clip = { ...structuredClone(this.clips[0]), start: 0, length: this.length() - first };
+    clip.notes = this.clips.flatMap((c) => c.notes.map((n) => ({ ...n, start: n.start + c.start - first })));
     return { ...sound, clips: [clip] };
   }
 }

@@ -2,6 +2,7 @@
 // The song itself lives in `app.history`; during a drag the timeline shows a preview song and commits it on mouse up.
 import { uiScale, local, pointIn } from './scale.mjs';
 import * as M from '../model.mjs';
+import { drawDrumIcon } from './drum-icons.mjs';
 import { C, trackColour, pitchColour, alpha, blend } from './palette.mjs';
 import { noteLevel } from './highlight.mjs';
 import { View, RULER_H, SCROLL_W } from './timeline-geometry.mjs';
@@ -24,9 +25,13 @@ const faded = (hex) => {
   return `rgba(${rgb.map((c) => Math.round(top - (top - c) * 0.25)).join(',')},0.45)`;
 };
 
+const hasClipArp = (c) => !!c.over?.ownArp && !!c.over.arp.on;
+
 export class Timeline {
   // app: { history, engine?, commit(result, label, mergeKey), position() -> beats, playing() }
   constructor(canvas, app) {
+    this.loopClips = []; this.loopTrack = -1; this.loopLane = -1; this.loopKey = '';   // what Loop repeats (app.mjs showLoop)
+    this.headerPicked = false; this.pickedLane = 0;   // the last click was on a header; the take lane clicked last
     this.canvas = canvas; this.app = app; this.view = new View();
     this.sel = [];            // selected clips [[track, clip], ...]
     this.drag = null; this.preview = null; this.marquee = null; this.hover = null; this.cursor = 'default';
@@ -182,7 +187,10 @@ export class Timeline {
     } else {
       const nameY = top + (v.roomy(t) ? 15 : 12);
       ctx.fillText(coll ? '\u25b8' : '\u25be', 7, nameY);
-      ctx.save(); ctx.beginPath(); ctx.rect(22, top, v.headerW - 96, 24); ctx.clip(); ctx.fillText(tr.name || 'Track ' + (t + 1), 22, nameY); ctx.restore();
+      const chip = this.loopLane < 1 || coll ? this.loopChip(t) : null, drums = M.INSTRUMENTS[tr.instrument] === 'drums';
+      ctx.save(); ctx.beginPath(); ctx.rect(22, top, chip ? chip.x - 25 : v.headerW - 96, 24); ctx.clip();
+      if (drums) drawDrumIcon(ctx, 0, 22, nameY - 8, 16, col);   // a drum before the name: seen at once which track is the beat
+      ctx.fillText(tr.name || 'Track ' + (t + 1), drums ? 41 : 22, nameY); ctx.restore();
     }
     for (const r of v.headerRects(t)) {
       if (r.key === 'collapse') continue;
@@ -201,6 +209,10 @@ export class Timeline {
       const label = { solo: 'S', mute: 'M', laneSolo: 'S', laneMute: 'M', arp: 'ARP', arpMore: '\u25be', sound: 'Sound', laneSound: 'Sound' }[r.key] ?? r.key.replace('lane', '');
       ctx.globalAlpha = r.off ? 0.45 : 1;
       ROUND(ctx, r.x, r.y, r.w, r.h, 4); ctx.fillStyle = on ? (r.key === 'mute' ? C.armedMark : C.accent) : C.control; ctx.fill();
+      // some clip of the track (or lane) has an arpeggiator of its own: the ARP button is half filled
+      if (!on && (r.key === 'arp' || r.key === 'laneARP') && tr.clips.some((c) => hasClipArp(c) && (r.key === 'arp' || c.lane === r.lane))) {
+        ctx.fillStyle = alpha(C.accent, 0.5); ctx.fillRect(r.x, r.y + r.h / 2, r.w, r.h / 2);
+      }
       ctx.fillStyle = on ? C.deep : C.dim; ctx.textAlign = 'center'; ctx.font = '10.5px system-ui, sans-serif';
       if (r.key === 'auto') {   // the little "volume line" icon
         const mode = this.autoModes[t] ?? AUTO.HIDDEN, has = tr.volumeAuto.length || tr.laneAuto.some((l) => l.length);
@@ -220,6 +232,7 @@ export class Timeline {
     for (const r of v.paramRects(t)) this.drawFader(ctx, t, r, tr, col);
     ctx.font = '12px system-ui, sans-serif';
     if (lanes > 1 && !coll) { ctx.fillStyle = alpha(C.gridBar, 0.35); for (let l = 1; l < lanes; ++l) ctx.fillRect(0, top + l * lh - 1, v.width, 1); }
+    this.drawLoopChip(ctx, t);
     if (armed) { ctx.fillStyle = C.armedMark; ctx.fillRect(0, top, 5, h - 1); }   // the armed track: an amber marker
   }
 
@@ -308,9 +321,17 @@ export class Timeline {
       });
     }
     ctx.restore();
-    if (bar && M.clipOverrides(c) && r.w > 60) {   // the clip has sound settings of its own
-      ctx.fillStyle = C.accent; ctx.fillRect(r.x + r.w - 32, r.y + 1.5, 28, 10);
-      ctx.fillStyle = C.bg; ctx.font = '8.5px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('SND', r.x + r.w - 18, r.y + 7); ctx.textAlign = 'left';
+    if (bar && r.w > 60) {   // labels at the right of the title: LOOP, sound settings of its own, an arpeggiator of its own
+      let right = r.x + r.w - 4;
+      const label = (text) => {
+        if (right - 28 < r.x + 8) return;
+        ctx.fillStyle = C.accent; ctx.fillRect(right - 28, r.y + 1.5, 28, 10);
+        ctx.fillStyle = C.bg; ctx.font = 'bold 8.5px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(text, right - 14, r.y + 7); ctx.textAlign = 'left';
+        right -= 31;
+      };
+      if (this.loopClips.some(([a, b]) => a === t && b === i)) label('LOOP');
+      if (M.clipOverrides(c)) label('SND');
+      if (hasClipArp(c)) label('ARP');
     }
     if (bar) {
       ctx.save(); ctx.beginPath(); ctx.rect(Math.max(r.x + 2, v.headerW), r.y, Math.max(0, r.x + r.w - 2 - Math.max(r.x + 2, v.headerW)), 13); ctx.clip();
@@ -318,6 +339,28 @@ export class Timeline {
       ctx.fillText((c.loop > 0 ? '\u21bb ' : '') + (c.name || (v.laneCount(t) > 1 ? 'Take ' + (c.lane + 1) : 'Clip ' + (i + 1))), Math.max(r.x + 5, v.headerW + 5), r.y + 7);
       ctx.font = '12px system-ui, sans-serif'; ctx.restore();
     }
+  }
+
+  // The LOOP chip in a header: beside the track's name, or beside "Lane N". Null: this track has none.
+  loopChip(t) {
+    const v = this.view;
+    if (t !== this.loopTrack || v.rail) return null;
+    const lane = this.loopLane, coll = v.isCollapsed(t);
+    if (lane >= 1 && !coll) {
+      if (v.laneH(t) < 56 || lane >= v.laneCount(t)) return null;
+      return { x: 70, y: v.clipTop(t, lane) + (v.roomy(t) ? 8 : 4) + 2, w: 34, h: 12 };
+    }
+    const w = lane === 0 ? 48 : 34;
+    return { x: 22 + v.headerW - 96 - w, y: v.trackTop(t) + (v.roomy(t) ? 7 : 4) + 3, w, h: 12 };
+  }
+  loopChipHit(t, x, y) { const r = this.loopChip(t); return !!r && x >= r.x - 2 && x <= r.x + r.w + 2 && y >= r.y - 2 && y <= r.y + r.h + 2; }
+  drawLoopChip(ctx, t) {
+    const r = this.loopChip(t);
+    if (!r) return;
+    ROUND(ctx, r.x, r.y, r.w, r.h, 2.5); ctx.fillStyle = C.accent; ctx.fill();
+    ctx.fillStyle = C.bg; ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(this.loopLane === 0 && !this.view.isCollapsed(t) ? 'LOOP L1' : 'LOOP', r.x + r.w / 2, r.y + r.h / 2 + 0.5);
+    ctx.textAlign = 'left'; ctx.font = '12px system-ui, sans-serif';
   }
 
   // The take being recorded: grows with the playhead, the notes appear as they are played.
@@ -436,6 +479,11 @@ export class Timeline {
 
   down(e) {
     const { x, y } = this.pos(e), v = this.view, song = this.app.history.current;
+    if (x >= v.headerW) {
+      this.headerPicked = false;
+      const t = v.trackAt(y);
+      if (t >= 0) this.pickedLane = !v.isCollapsed(t) && v.laneCount(t) > 1 ? v.laneAt(t, y) : 0;
+    }
     this.canvas.setPointerCapture(e.pointerId);
     this.canvas.focus();
     if (e.button === 2) return this.rightClick(e, x, y);
@@ -529,9 +577,14 @@ export class Timeline {
   headerDown(x, y) {
     const v = this.view, t = v.trackAt(y);
     if (t < 0) return;
+    if (this.loopChipHit(t, x, y)) return this.app.toggleLoopScope(t, this.loopLane);   // (the chip switches it off)
     const r = v.hitHeader(x, y), edit = (change, label) => this.app.edit(M.changeTrack(this.app.history.current, t, change), label);
     const below = this.canvas.getBoundingClientRect().top + (r ? r.y + r.h + 2 : 0) * uiScale;
-    if (!r) return this.app.selectTrack(t);
+    if (!r) {
+      this.headerPicked = true;   // Loop then means the whole track, or the take lane clicked
+      this.pickedLane = !v.isCollapsed(t) && v.laneCount(t) > 1 ? v.laneAt(t, y) : 0;
+      return this.app.selectTrack(t);
+    }
     if (r.off) return;
     if (r.key === 'laneMute') return edit((tr) => { this.ownLane(tr, r.lane).muted = !tr.laneSet[r.lane]?.muted; }, 'Mute lane');
     if (r.key === 'laneSolo') return this.app.toggleLaneSolo(t, r.lane);

@@ -50,8 +50,270 @@ static float peakOf(Eng& e, int note, bool hold)
     return p;
 }
 
+// Stands in for the plugin host and counts the note-ons a hosted instrument is sent.
+struct NoteCounter : engine::InstrumentHost
+{
+    int ons = 0;
+    void renderInstrument(int, engine::AudioView&, const std::vector<engine::MidiEvent>& events, bool) override
+    {
+        for (const auto& e : events)
+            ons += e.isNoteOn() ? 1 : 0;
+    }
+};
+
 int main()
 {
+    // --- the drum kit: a pad's sound can be changed
+    {
+        const auto play = [](int note, int& crossings)
+        {
+            engine::DrumEngine e;
+            e.prepare(48000.0);
+            std::vector<float> l(24000, 0.0f), r(24000, 0.0f);
+            engine::AudioView v; v.numChannels = 2; v.numSamples = 24000; v.channel[0] = l.data(); v.channel[1] = r.data();
+            e.render(v, { engine::MidiEvent::noteOn(1, note, 100, 0) }, 0, 24000);
+            double sum = 0.0;
+            crossings = 0;
+            for (int i = 1; i < 24000; ++i)
+            {
+                sum += (double) l[(size_t) i] * l[(size_t) i];
+                crossings += l[(size_t) i - 1] < 0.0f && l[(size_t) i] >= 0.0f ? 1 : 0;
+            }
+            return std::sqrt(sum / 24000.0);
+        };
+        int plain = 0, deep = 0, n = 0;
+        const double normal = play(42, plain);   // the low tom
+        DrumSound s;
+        s.base = 6;
+        s.tune = -12.0f;
+        drumkit::set(6, s);
+        CHECK(play(42, deep) > 0.01 && deep < plain * 3 / 4);
+        s.level = 0.0f;
+        drumkit::set(6, s);
+        CHECK(play(42, n) < 1.0e-6);
+        s = DrumSound();
+        s.base = 6;
+        drumkit::set(1, s);   // another pad takes over that sound
+        drumkit::set(6, s);
+        CHECK(std::abs(play(37, n) - normal) < normal * 0.05);
+        for (int i = 0; i < drumPads; ++i)
+        {
+            s = DrumSound();
+            s.base = i;
+            drumkit::set(i, s);
+        }
+    }
+
+    // --- every drum sound is heard, stays within bounds and ends
+    for (int k = 0; k < drumSounds; ++k)
+    {
+        DrumSound s;
+        s.base = k;
+        drumkit::set(0, s);
+        engine::DrumEngine e;
+        e.prepare(48000.0);
+        const int total = 48000 * 8;
+        std::vector<float> l(total, 0.0f), r(total, 0.0f);
+        engine::AudioView v; v.numChannels = 2; v.numSamples = total; v.channel[0] = l.data(); v.channel[1] = r.data();
+        e.render(v, { engine::MidiEvent::noteOn(1, 36, 127, 0) }, 0, total);
+        float peak = 0.0f, late = 0.0f;
+        for (int i = 0; i < total; ++i)
+        {
+            peak = std::max(peak, std::abs(l[(size_t) i]));
+            if (i > 48000 * 6)
+                late = std::max(late, std::abs(l[(size_t) i]));
+        }
+        CHECK(peak > 0.04f && peak < 1.2f && late < 1.0e-4f);
+        if (! (peak > 0.04f && peak < 1.2f && late < 1.0e-4f))
+            std::printf("drum sound %d: peak %f, late %f\n", k, peak, late);
+        drumkit::set(0, DrumSound { 0, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f });
+    }
+
+    // --- a hit with its own settings: kept in one number, and only that hit sounds different
+    {
+        const DrumSound plain { 0, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f }, deep { 0, -12.0f, 2.5f, 0.4f, 0.3f, 1.2f };
+        DrumSound back = plain;
+        applyDrumTone(packDrumTone(deep), back);
+        CHECK(back.tune == -12.0f && back.length == 2.5f && std::abs(back.bright - 0.4f) < 1.0e-5f
+              && std::abs(back.click - 0.3f) < 1.0e-5f && std::abs(back.level - 1.2f) < 1.0e-5f);
+        CHECK(packDrumTone(plain) != 0 && packDrumTone(deep) < (1ull << 40));
+        auto render = [](std::uint64_t tone)
+        {
+            engine::DrumEngine e;
+            e.prepare(48000.0);
+            std::vector<float> l(4800, 0.0f), r(4800, 0.0f);
+            engine::AudioView v; v.numChannels = 2; v.numSamples = 4800; v.channel[0] = l.data(); v.channel[1] = r.data();
+            auto on = engine::MidiEvent::noteOn(1, 36, 100, 0);
+            on.tone = tone;
+            e.render(v, { on }, 0, 4800);
+            return l;
+        };
+        drumkit::set(0, plain);
+        CHECK(render(0) == render(packDrumTone(plain)));
+        CHECK(render(0) != render(packDrumTone(deep)));
+
+        Note n;
+        n.pitch = 36; n.tone = packDrumTone(deep); n.muted = true;
+        Clip c;
+        c.length = 4.0;
+        c.notes = { n };
+        Track t;
+        t.instrument = Instrument::drums;
+        t.clips = { c };
+        Song song, read;
+        song.tracks = { t };
+        std::vector<double> data;
+        engine::snapshot::write(song, data);
+        CHECK(engine::snapshot::read(data.data(), data.size(), read));
+        CHECK(read.tracks.size() == 1 && read.tracks[0].clips[0].notes[0].tone == n.tone && read.tracks[0].clips[0].notes[0].muted);
+    }
+
+    // --- the clips of a looped track or lane
+    {
+        Clip a, b;
+        a.length = b.length = 4.0;
+        b.lane = 1;
+        Track t;
+        t.clips = { a, b };
+        Song song;
+        song.tracks = { t };
+        CHECK(SongEdit::clipsOfLane(song, 0, -1).size() == 2);
+        CHECK((SongEdit::clipsOfLane(song, 0, 1) == std::vector<std::pair<int, int>> { { 0, 1 } }));
+        CHECK(SongEdit::clipsOfLane(song, 3, -1).empty());
+    }
+
+    // --- a looped clip is found again after edits
+    {
+        Song s;
+        s.tracks = { Track() };
+        Clip a, b;
+        a.length = b.length = 4.0;
+        b.start = 4.0;
+        Note n; n.pitch = 62; n.start = 0.0; n.length = 1.0; n.velocity = 0.8f;
+        b.notes = { n };
+        s.tracks[0].clips = { a, b };
+        SongEdit::ClipMark m { 0, 1, b };
+        s.tracks[0].clips.erase(s.tracks[0].clips.begin());   // the clip before it goes
+        CHECK(SongEdit::followClip(s, m) && m.clip == 0);
+        s.tracks[0].clips[0].start = 8.0;                     // moved
+        CHECK(SongEdit::followClip(s, m) && m.clip == 0 && m.was.start == 8.0);
+        s.tracks[0].clips[0].notes.push_back(n);              // edited
+        CHECK(SongEdit::followClip(s, m));
+        s.tracks[0].clips.clear();
+        CHECK(! SongEdit::followClip(s, m));
+    }
+
+    // --- pasting notes into a clip
+    {
+        Song s;
+        s.tracks = { Track() };
+        Clip source;
+        source.start = 8.0;
+        source.length = 8.0;
+        Note a; a.pitch = 60; a.start = 0.0; a.length = 1.0; a.velocity = 0.8f;
+        Note b = a; b.pitch = 64; b.start = 5.0;
+        source.notes = { a, b };
+        Clip target;
+        target.length = 4.0;
+        target.notes = { a };
+        s.tracks[0].clips = { target };
+        CHECK(SongEdit::sameNotes(source, source) && ! SongEdit::sameNotes(source, target));
+        CHECK(SongEdit::pasteNotesInto(s, source, 0, 0));   // grows to 8 beats, the note already there is not doubled
+        CHECK(s.tracks[0].clips[0].length == 8.0 && s.tracks[0].clips[0].notes.size() == 2);
+        Clip next;
+        next.start = 4.0;
+        s.tracks[0].clips = { target, next };
+        CHECK(! SongEdit::pasteNotesInto(s, source, 0, 0) && s.tracks[0].clips[0].length == 4.0);
+    }
+
+    // --- the old ARP switch of a clip becomes an override of the arpeggiator
+    {
+        Track t;
+        t.clips.resize(3);
+        for (auto& c : t.clips)
+            c.arp = true;
+        t.clips[1].over.ownArp = true;   // already overridden (switched off): that wins
+        clipArpToOverride(t);
+        CHECK(! t.clips[0].arp && t.clips[0].over.ownArp && t.clips[0].over.arp.on);
+        CHECK(! t.clips[1].arp && ! t.clips[1].over.arp.on);
+        t.arp.on = true;   // the track arpeggiates anyway: no override needed
+        t.clips[2] = Clip();
+        t.clips[2].arp = true;
+        clipArpToOverride(t);
+        CHECK(! t.clips[2].arp && ! t.clips[2].over.ownArp);
+    }
+
+    // --- arpeggiator overrides reach a hosted plugin too
+    for (const bool trackArp : { true, false })
+        for (const bool viaLane : { false, true })
+        {
+            auto song = std::make_shared<Song>();
+            song->bpm = 120.0;
+            Track t;
+            t.instrument = Instrument::vst;
+            t.arp.on = trackArp;
+            t.arp.rate = 2;
+            Clip c;
+            c.length = 4.0;
+            Note note;
+            note.pitch = 60; note.start = 0.0; note.length = 4.0; note.velocity = 0.8f;
+            c.notes.push_back(note);
+            t.clips.push_back(c);
+            LaneSettings over;
+            over.ownArp = true;
+            over.arp = t.arp;
+            over.arp.on = !trackArp;   // the override says the opposite of the track
+            if (viaLane)
+            {
+                t.laneSet.resize(1);
+                t.laneSet[0] = over;
+            }
+            else
+                t.clips[0].over = over;
+            song->tracks = { t };
+            engine::Core core;
+            core.prepare(48000.0);
+            core.setInstrument(0, Instrument::vst);
+            core.setSong(song);
+            core.setPlaying(true);
+            NoteCounter host;
+            std::vector<float> l(480), r(480);
+            float* out[2] = { l.data(), r.data() };
+            for (int i = 0; i < 100; ++i)   // one second: two beats
+                core.render(out, 2, 480, {}, &host);
+            CHECK(trackArp ? host.ons == 1 : host.ons > 3);
+            CHECK(arpAffects(song->tracks[0], 0) == !trackArp);
+        }
+
+    // --- the equalizer of a track
+    {
+        const auto loud = [](const Eq& eq, double freq)   // the level of a tone after it, in dB
+        {
+            TrackEqProcessor fx;
+            std::vector<float> x(48000);
+            for (int i = 0; i < 48000; ++i)
+                x[(size_t) i] = (float) std::sin(2.0 * 3.14159265358979 * freq * i / 48000.0);
+            for (int at = 0; at < 48000; at += 480)
+            {
+                float* data[1] = { x.data() + at };
+                fx.process(eq, data, 1, 480, 48000.0);
+            }
+            double sum = 0.0;   // (the average: the highest sample of a high tone can miss its top)
+            for (int i = 24000; i < 48000; ++i)
+                sum += (double) x[(size_t) i] * x[(size_t) i];
+            return 10.0 * std::log10(2.0 * sum / 24000.0);
+        };
+        Eq eq;
+        CHECK(std::abs(loud(eq, 500.0)) < 0.01);
+        eq.gain[1] = 12.0f;
+        CHECK(std::abs(loud(eq, 500.0) - 12.0) < 0.2 && std::abs(loud(eq, 8000.0)) < 0.5);
+        eq.gain[1] = 0.0f;
+        eq.gain[0] = -12.0f;
+        eq.gain[3] = 6.0f;
+        CHECK(std::abs(loud(eq, 30.0) + 12.0) < 0.5 && std::abs(loud(eq, 16000.0) - 6.0) < 0.5);
+        eq.on = false;
+        CHECK(std::abs(loud(eq, 30.0)) < 0.01);
+    }
     // --- addTrack / removeTrack
     {
         Song s; s.tracks.resize(1);

@@ -1,3 +1,4 @@
+#include "DrumLibrary.h"
 #include "StepSequencer.h"
 #include "Palette.h"
 #include "../engine/DrumKit.h"
@@ -188,7 +189,7 @@ void StepSequencer::buildRows()
         for (int k = drumPads - 1; k >= 0; --k)   // same order as the piano roll: the highest row on top (the pads can be reordered)
         {
             const int i = drumPadAtSlot(song.tracks[(size_t) trackIndex], k);
-            rows.push_back({ drumFirstNote + i, drumName(i), true });
+            rows.push_back({ drumFirstNote + i, drumLibrary().name(i), true });
         }
         return;
     }

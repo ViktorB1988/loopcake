@@ -90,6 +90,8 @@ void MainComponent::publishSong(const juce::String& coalesceKey, bool keepVoices
         tidyTakes(tr);   // lanes follow the overlaps
     recordEdit(coalesceKey);
     sequencer.setSong(playbackSong(), keepVoices);
+    picker.reapplyAudition();   // (the song just sent replaced a favourite being tried out)
+    dock.reapplyAudition();
 }
 
 void MainComponent::resetHistory()

@@ -1,5 +1,6 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "MainComponent.h"
+#include "FloatWindow.h"
 #include "Palette.h"
 #include "PluginSafety.h"
 
@@ -187,23 +188,7 @@ private:
            #endif
         }
 
-        // Windows 10/11: dark caption instead of the white native one.
-        void applyDarkTitleBar()
-        {
-           #if JUCE_WINDOWS
-            if (auto* peer = getPeer())
-            {
-                auto hwnd = (HWND) peer->getNativeHandle();
-                const BOOL dark = Palette::lightTheme ? FALSE : TRUE;
-                DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-                auto rgb = [](juce::Colour c) { return RGB(c.getRed(), c.getGreen(), c.getBlue()); };
-                const COLORREF caption = rgb(Palette::topBar), border = rgb(Palette::control), textCol = rgb(Palette::text);
-                DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
-                DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
-                DwmSetWindowAttribute(hwnd, 36 /* DWMWA_TEXT_COLOR */, &textCol, sizeof(textCol));
-            }
-           #endif
-        }
+        void applyDarkTitleBar() { themeTitleBar(*this); }
 
         bool stateSaved = false;
         ~MainWindow() override

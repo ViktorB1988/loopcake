@@ -68,7 +68,13 @@ export const newLane = () => ({ muted: false, volume: 1, ownSound: false, cutoff
   ownArp: false, arp: newArp(), ownFx: false, effects: [] });
 export const laneAny = (l) => l.ownSound || l.ownPan || l.ownFx || l.ownArp;
 export const clipOverrides = (c) => !!c.over && laneAny(c.over);
-export const newNote = (start, length, pitch = 60, velocity = f(0.8)) => ({ start, length, pitch, velocity, muted: false });
+// (tone: drums only, this hit's own settings, see app/drum-kit.mjs packTone; 0: as its pad sounds)
+export const newNote = (start, length, pitch = 60, velocity = f(0.8)) => ({ start, length, pitch, velocity, muted: false, tone: 0 });
+
+// The equalizer of a track (Eq in engine/Song.h): a low shelf, two bells and a high shelf.
+export const EQ_BANDS = 4, EQ_MAX_GAIN = 18, EQ_LOWEST = 20, EQ_HIGHEST = 20000;
+export const newEq = () => ({ on: true, freq: [100, 500, 2000, 8000], gain: [0, 0, 0, 0] });
+export const eqFlat = (eq) => eq.gain.every((g) => Math.abs(g) <= f(0.05));
 // A copy of a clip for another place: without the transient `looped` mark of its notes (app/loop-follow.mjs).
 export function copyClip(c) {
   const copy = structuredClone(c);
@@ -103,7 +109,7 @@ export const newTrack = (name = 'Track 1') => ({
   name, instrument: 0, vstId: '', vstName: '', vstState: '', cutoff: f(0.65), resonance: f(0.1), volume: f(0.8), pan: 0, mute: false,
   effects: [], clips: [], volumeAuto: [], laneSet: [], laneAuto: [], arp: newArp(),
   collapsed: false, colour: -1, autoSlot: -1, minLanes: 1, drumOrder: [], env: newEnv(), envStash: [],
-  patch: newPatch(),
+  patch: newPatch(), eq: newEq(),
 });
 export const MAX_MARKERS = 64;
 export const newSong = () => ({ bpm: 120, master: 1, timeSigNum: 4, timeSigDen: 4, keyLock: 0, tracks: [newTrack()], markers: [], sections: [] });
@@ -154,12 +160,25 @@ export function arpAffects(track, i) {
   const c = track?.clips[i];
   if (!c) return false;
   if (c.arp) return true;
-  if (INSTRUMENTS[track.instrument] === 'vst') return !!track.arp.on;   // (lane arpeggiators don't reach a hosted plugin)
   // (a clip beyond the last slot plays with its lane's settings)
   const own = clipOverrides(c) && track.clips.slice(0, i).filter(clipOverrides).length < MAX_SLOTS - LANE_SLOTS;
   const lane = track.laneSet[Math.min(c.lane, LANE_SLOTS - 1)];
   if (own && c.over.ownArp) return !!c.over.arp.on;
   return lane?.ownArp ? !!lane.arp.on : !!track.arp.on;
+}
+
+// A clip has no ARP switch of its own any more (its sound settings override the arpeggiator instead): one saved with it
+// becomes an override where it would otherwise stop being arpeggiated (clipArpToOverride in engine/Song.h). In place.
+export function clipArpToOverride(track) {
+  for (const c of track.clips) {
+    if (!c.arp) continue;
+    c.arp = false;
+    const lane = track.laneSet[Math.min(c.lane, LANE_SLOTS - 1)];
+    const followed = lane?.ownArp ? lane.arp : track.arp;
+    if (c.over.ownArp || followed.on) continue;
+    c.over.ownArp = true;
+    c.over.arp = { ...followed, on: true };
+  }
 }
 
 // Calls fn(absoluteStart, length, note) for every note the clip plays, repeats of a looped clip included.
@@ -364,11 +383,20 @@ export function parseProject(root) {
         if (Array.isArray(nv) && nv.length >= 4) {
           const n = newNote(Math.max(0, num(nv[0], 0)), Math.max(0.0625, num(nv[1], 0)), clamp(Math.trunc(num(nv[2], 0)), 0, 127), f(clamp(num(nv[3], 0), 0, 1)));
           n.muted = nv.length >= 5 && toInt(nv[4]) !== 0;
+          n.tone = nv.length >= 6 ? Math.max(0, Math.floor(num(nv[5], 0))) : 0;
           c.notes.push(n);
         }
       tr.clips.push(c);
     }
     tidyTakes(tr);   // lanes are recomputed from the overlaps
+    clipArpToOverride(tr);
+    if (isObj(tvv.eq)) {
+      tr.eq.on = tvv.eq.on === undefined ? true : !!tvv.eq.on;
+      for (let k = 0; k < EQ_BANDS; ++k) {
+        if (Array.isArray(tvv.eq.freq) && k < tvv.eq.freq.length) tr.eq.freq[k] = f(clamp(num(tvv.eq.freq[k], tr.eq.freq[k]), EQ_LOWEST, EQ_HIGHEST));
+        if (Array.isArray(tvv.eq.gain) && k < tvv.eq.gain.length) tr.eq.gain[k] = f(clamp(num(tvv.eq.gain[k], 0), -EQ_MAX_GAIN, EQ_MAX_GAIN));
+      }
+    }
     song.tracks.push(tr);
   }
   if (song.tracks.length === 0) song.tracks.push(newTrack());
@@ -406,6 +434,8 @@ export function projectToObject(song) {
     if (t.patch.extraFor === t.instrument) changed.push(...EXTRA_KEYS.filter((k) => t.patch[k] >= 0));
     if (changed.length) o.patch = Object.fromEntries(changed.map((k) => [k, t.patch[k]]));
     if (t.env.custom) o.env = envObj(t.env);
+    const q = t.eq;
+    if (q && (!q.on || !eqFlat(q) || q.freq.some((v, k) => v !== newEq().freq[k]))) o.eq = { on: q.on, freq: [...q.freq], gain: [...q.gain] };
     if (t.envStash.length) o.envStash = t.envStash.map((s) => ({ instrument: fileInstrumentName(s.instrument), ...envObj(s.env) }));
     const a = t.arp;
     if (a.on || a.pattern !== 0 || a.rate !== 2 || a.octaves !== 1 || a.gate !== f(0.6)) o.arp = arpObj(a);
@@ -426,7 +456,12 @@ export function projectToObject(song) {
       if (c.arp) co.arp = true;
       if (clipOverrides(c)) co.sound = laneBlockObject(c.over, false);
       if (c.lane > 0) co.lane = c.lane;
-      co.notes = c.notes.map((n) => (n.muted ? [n.start, n.length, n.pitch, n.velocity, 1] : [n.start, n.length, n.pitch, n.velocity]));
+      co.notes = c.notes.map((n) => {
+        const note = [n.start, n.length, n.pitch, n.velocity];
+        if (n.muted || n.tone) note.push(n.muted ? 1 : 0);
+        if (n.tone) note.push(n.tone);
+        return note;
+      });
       return co;
     });
     return o;
@@ -447,6 +482,59 @@ const validTrack = (s, t) => Number.isInteger(t) && t >= 0 && t < s.tracks.lengt
 const validClip = (s, t, i) => validTrack(s, t) && Number.isInteger(i) && i >= 0 && i < s.tracks[t].clips.length;
 const done = (song, track = -1, clip = -1) => ({ song, track, clip });
 const edit = (song, fn) => { const s = structuredClone(song); const r = fn(s); return r ? (r === true ? done(s) : r) : null; };
+
+// ---- what Loop holds on to (SongEdit.h ClipMark, followClip, clipsOfLane)
+// The clips Loop repeats when it is set on a whole track (lane -1) or on one take lane of it: [[t, i], ...].
+export const clipsOfLane = (song, t, lane = -1) => (song.tracks[t]?.clips ?? []).flatMap((c, i) => (lane < 0 || c.lane === lane ? [[t, i]] : []));
+
+// A clip that is remembered while the song is edited (clips have no id): where it is and what it holds, { track, clip, was }.
+// Finds it again after edits, moves and deletions of other clips: the mark is updated. False: it is gone.
+export function followClip(song, mark) {
+  const was = mark.was;
+  const sameContent = (c) => Math.abs(c.length - was.length) <= EPS && c.notes.length === was.notes.length
+    && c.notes.every((n, i) => n.pitch === was.notes[i].pitch && Math.abs(n.start - was.notes[i].start) <= EPS);
+  const samePlace = (c) => c.lane === was.lane && Math.abs(c.start - was.start) < EPS;
+  const found = (t, i) => { mark.track = t; mark.clip = i; mark.was = song.tracks[t].clips[i]; return true; };
+  const search = (t, fits) => song.tracks[t]?.clips.findIndex(fits) ?? -1;
+  const now = song.tracks[mark.track]?.clips[mark.clip];
+  if (now && samePlace(now) && sameContent(now)) return found(mark.track, mark.clip);
+  let i = search(mark.track, (c) => samePlace(c) && sameContent(c));
+  if (i >= 0) return found(mark.track, i);   // (another clip number)
+  if (now && (samePlace(now) || sameContent(now))) return found(mark.track, mark.clip);   // (edited, or moved)
+  i = search(mark.track, samePlace);
+  if (i >= 0) return found(mark.track, i);
+  for (let t = 0; t < song.tracks.length; ++t) {   // moved to another place or track
+    i = search(t, sameContent);
+    if (i >= 0) return found(t, i);
+  }
+  return false;
+}
+
+// ---- pasting notes into a clip (SongEdit::sameNotes, pasteNotesInto)
+// Would pasting `source` into `target` add nothing (the clip itself, or a copy of it)?
+export function sameNotes(source, target) {
+  const list = (c) => { const v = []; forEachClipNote(c, (at, _l, n) => v.push([at - c.start, n.pitch])); return JSON.stringify(v.sort((a, b) => a[0] - b[0] || a[1] - b[1])); };
+  return list(source) === list(target);
+}
+// The notes of `source` join clip i of track t, at the same places counted from the clip's start. A shorter clip grows when the
+// room behind it is free (else the notes past its end stay silent). A note that is already there is not doubled.
+// Result: { song, track, clip, all } (all: no note ended up past the end) or null.
+export function pasteNotesInto(song, source, t, i) {
+  if (!validClip(song, t, i)) return null;
+  const s = structuredClone(song), clips = s.tracks[t].clips, target = clips[i];
+  bakeLoop(target);
+  if (source.length > target.length + EPS && freeClipStart(clips, target.start, source.length, i, true, target.lane) <= target.start + EPS)
+    target.length = source.length;
+  let all = true;
+  forEachClipNote(source, (at, length, n) => {
+    const copy = { ...n, start: at - source.start, length };
+    delete copy.looped;
+    if (target.notes.some((o) => o.pitch === copy.pitch && Math.abs(o.start - copy.start) < 1e-6)) return;
+    all = all && copy.start < target.length - EPS;
+    target.notes.push(copy);
+  });
+  return { ...done(s, t, i), all };
+}
 
 export const moveClip = (song, from, clip, to, newStart, lane = -1) => !validClip(song, from, clip) || !validTrack(song, to) ? null : edit(song, (s) => {
   const [moved] = s.tracks[from].clips.splice(clip, 1);

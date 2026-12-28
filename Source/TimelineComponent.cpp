@@ -1,6 +1,7 @@
 #include "TimelineComponent.h"
 #include "../engine/SongEdit.h"
 #include "Palette.h"
+#include "DrumIcons.h"
 #include <algorithm>
 
 namespace
@@ -628,9 +629,23 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                         g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
                     }
                     float nameRight = bar.getRight();
-                    if (clip.arp && bar.getWidth() > 60.0f)   // ARP is enabled for this clip
+                    float soloRoom = clipSolo.first == t && clipSolo.second == i ? 14.0f : 0.0f;
+                    if (std::find(loopClips.begin(), loopClips.end(), std::pair<int, int> { t, i }) != loopClips.end() && bar.getWidth() > 60.0f)
                     {
-                        const auto ab = juce::Rectangle<float>(bar.getRight() - 30.0f - (clipSolo.first == t && clipSolo.second == i ? 14.0f : 0.0f), bar.getY() + 1.5f, 27.0f, 10.0f);
+                        const auto lb = juce::Rectangle<float>(bar.getRight() - 35.0f - soloRoom, bar.getY() + 1.5f, 32.0f, 10.0f);
+                        g.setColour(accent);
+                        g.fillRoundedRectangle(lb, 2.0f);
+                        g.setColour(bg);
+                        g.setFont(juce::Font(juce::FontOptions(Palette::fs(8.5f), juce::Font::bold)));
+                        g.drawText("LOOP", lb.toNearestInt(), juce::Justification::centred);
+                        g.setColour(text.withAlpha(style.titleText));
+                        g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
+                        nameRight = lb.getX();
+                        soloRoom = bar.getRight() - lb.getX();   // (the ARP label goes left of it)
+                    }
+                    if (clip.over.ownArp && clip.over.arp.on && bar.getWidth() > 60.0f)   // the clip has an arpeggiator of its own
+                    {
+                        const auto ab = juce::Rectangle<float>(bar.getRight() - 30.0f - soloRoom, bar.getY() + 1.5f, 27.0f, 10.0f);
                         g.setColour(accent);
                         g.fillRoundedRectangle(ab, 2.0f);
                         g.setColour(bg);
@@ -1036,12 +1051,17 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             {
                 g.setColour(tr.mute ? dim : text);
                 g.setFont(Palette::fs(13.0f));
-                g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::left);
+                auto nameArea = nameRect(t);
+                if (hasLoopChip(t))
+                    nameArea.setRight(loopChipRect(t).getX() - 3);
+                if (tr.instrument == Instrument::drums)   // a drum before the name: seen at once which track is the beat
+                    DrumIcons::draw(g, 0, nameArea.removeFromLeft(drumIconW).withTrimmedRight(3).toFloat(), Palette::trackColour(effectiveColour(tr)));
+                g.drawText(juce::String(tr.name), nameArea, juce::Justification::left);
                 if (trackPlays(t))
                 {
                     const auto nr = nameRect(t);
                     const float tw = juce::Font(juce::FontOptions(Palette::fs(13.0f))).getStringWidthFloat(juce::String(tr.name));
-                    drawPlayingBars(t, juce::jmin((float) nr.getRight() - 14.0f, (float) nr.getX() + tw + 8.0f), (float) nr.getBottom() - 4.0f,
+                    drawPlayingBars(t, juce::jmin((float) nr.getRight() - 14.0f, (float) nr.getX() + (tr.instrument == Instrument::drums ? (float) drumIconW : 0.0f) + tw + 8.0f), (float) nr.getBottom() - 4.0f,
                                     Palette::trackColour(effectiveColour(tr)));
                 }
             }
@@ -1060,7 +1080,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
             const bool aon = tr.arp.on;
             bool clipArp = false;   // some clip of the track has ARP: the button is half filled
             for (const auto& c : tr.clips)
-                clipArp = clipArp || c.arp;
+                clipArp = clipArp || (c.over.ownArp && c.over.arp.on);
             g.setColour(aon ? accent : Palette::control);
             g.fillRoundedRectangle(pr, 3.0f);
             if (!aon && clipArp)
@@ -1108,13 +1128,18 @@ void TimelineComponent::paintContent(juce::Graphics& g)
         {
             g.setColour(tr.mute ? dim : text);
             g.setFont(Palette::fs(14.0f));
-            g.drawText(juce::String(tr.name), nameRect(t), juce::Justification::left);
+            auto nameArea = nameRect(t);
+            if (hasLoopChip(t) && loopLane < 1)
+                nameArea.setRight(loopChipRect(t).getX() - 3);
+            if (tr.instrument == Instrument::drums)   // a drum before the name: seen at once which track is the beat
+                DrumIcons::draw(g, 0, nameArea.removeFromLeft(drumIconW).withTrimmedRight(3).toFloat(), Palette::trackColour(effectiveColour(tr)));
+            g.drawText(juce::String(tr.name), nameArea, juce::Justification::left);
         }
         if (trackPlays(t))
         {
             const auto nr = nameRect(t);
             const float tw = juce::Font(juce::FontOptions(Palette::fs(14.0f))).getStringWidthFloat(juce::String(tr.name));
-            drawPlayingBars(t, juce::jmin((float) nr.getRight() - 14.0f, (float) nr.getX() + tw + 8.0f), (float) nr.getBottom() - 4.0f,
+            drawPlayingBars(t, juce::jmin((float) nr.getRight() - 14.0f, (float) nr.getX() + (tr.instrument == Instrument::drums ? (float) drumIconW : 0.0f) + tw + 8.0f), (float) nr.getBottom() - 4.0f,
                             Palette::trackColour(effectiveColour(tr)));
         }
 
@@ -1182,7 +1207,7 @@ void TimelineComponent::paintContent(juce::Graphics& g)
                     {
                         bool clipArp = false;   // a clip of this lane has ARP: half filled
                         for (const auto& c : tr.clips)
-                            clipArp = clipArp || (c.arp && c.lane == l);
+                            clipArp = clipArp || (c.over.ownArp && c.over.arp.on && c.lane == l);
                         if (clipArp)
                         {
                             g.setColour(accent.withAlpha(0.5f));
@@ -1245,6 +1270,16 @@ void TimelineComponent::paintContent(juce::Graphics& g)
 
 
     }
+    if (loopTrack >= 0 && loopTrack < n && hasLoopChip(loopTrack))
+    {
+        const auto chip = loopChipRect(loopTrack).toFloat();
+        g.setColour(accent);
+        g.fillRoundedRectangle(chip, 2.5f);
+        g.setColour(bg);
+        g.setFont(juce::Font(juce::FontOptions(Palette::fs(9.0f), juce::Font::bold)));
+        g.drawText(loopLane == 0 && ! isCollapsed(loopTrack) ? "LOOP L1" : "LOOP", chip.toNearestInt(), juce::Justification::centred);
+    }
+
     // Clear separation between tracks: a dark band (with a thin edge) under every lane and header.
     for (int t = 0; t < n; ++t)
     {
@@ -1513,6 +1548,8 @@ int TimelineComponent::markerAt(int x, int y) const
 
 void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.x >= headerW)
+        headerPicked = false;
     refreshSqueezed();
     if (!e.mods.isMiddleButtonDown() && !e.mods.isPopupMenu() && onHeaderEdge(e.x, e.y))
     {
@@ -1762,6 +1799,13 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             return;   // empty space below the tracks: the selection stays
         }
 
+        if (!e.mods.isPopupMenu() && hasLoopChip(t) && loopChipRect(t).expanded(2).contains(e.getPosition()))
+        {
+            if (onLoopScope)
+                onLoopScope(t, loopLane);   // the chip switches it off
+            return;
+        }
+
         if (!e.mods.isPopupMenu() && collapseRect(t).expanded(3).contains(e.getPosition()))
         {
             if (onSetCollapsed)
@@ -1813,6 +1857,12 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         if (e.mods.isPopupMenu())
         {
             juce::PopupMenu menu;
+            const int menuLane = isCollapsed(t) || laneCount(t) < 2 ? -1 : laneAtY(t, e.y);
+            menu.addItem(5, "Loop track", ! song.tracks[(size_t) t].clips.empty(), loopTrack == t && loopLane < 0);
+            if (menuLane >= 0)
+                menu.addItem(6, "Loop lane " + juce::String(menuLane + 1),
+                             ! SongEdit::clipsOfLane(song, t, menuLane).empty(), loopTrack == t && loopLane == menuLane);
+            menu.addSeparator();
             menu.addItem(2, "Change instrument...");
             menu.addItem(10, "Copy sound (instrument and settings)");
             menu.addItem(11, "Paste sound", canPasteSound);
@@ -1898,7 +1948,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                 menu.addSubMenu("Delete lane", lanes, nl > 1 && !isCollapsed(t));
             }
             menu.addItem(1, "Delete track", numTracks() > 1);
-            menu.showMenuAsync(juce::PopupMenu::Options(), [this, t, tonic, isMinor](int result)
+            menu.showMenuAsync(juce::PopupMenu::Options(), [this, t, tonic, isMinor, menuLane](int result)
             {
                 if (result >= 500 && result < 520)
                 {
@@ -1939,7 +1989,8 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
                         onTransposeTrack(t, shift);
                     return;
                 }
-                if (result == 1 && onDeleteTrack)         onDeleteTrack(t);
+                if ((result == 5 || result == 6) && onLoopScope)   onLoopScope(t, result == 5 ? -1 : menuLane);
+                else if (result == 1 && onDeleteTrack)         onDeleteTrack(t);
                 else if (result == 2 && onPickInstrument) onPickInstrument(t);
                 else if (result == 3)                     beginRename(t);
                 else if (result == 10)                    { if (onCopySound) onCopySound(t, -1); }
@@ -1978,7 +2029,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         else if (laneHeight(t) >= 56 && instrumentRect(t).contains(e.getPosition()))
         {
             if (onSelect) onSelect(t, -1);
-            if (onPickInstrument) onPickInstrument(t);
+            if (onClickInstrument) onClickInstrument(t);
         }
         else
         {
@@ -2515,6 +2566,10 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         headerDownT = headerDropIdx = -1;
         headerDragging = false;
         setMouseCursor(juce::MouseCursor::NormalCursor);
+        const int lane = from < numTracks() && ! isCollapsed(from) && laneCount(from) > 1 ? laneAtY(from, headerDownY) : 0;
+        const bool sameLane = lane == pickedLane;   // (another lane of the highlighted track: it stays highlighted)
+        if (! longPress && ! moved)
+            pickedLane = lane;
         if (longPress)
         {
             // the hold already soloed the track
@@ -2526,7 +2581,7 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         }
         else if (from < numTracks() && onEmpty)
         {
-            if (emptyPrevClip < 0 && from == armedTrack && onToggleTrack)
+            if (emptyPrevClip < 0 && from == armedTrack && sameLane && onToggleTrack)
                 onToggleTrack(from);   // empty space on the highlighted track: take the highlight away
             else if (onSelect)
                 onSelect(from, -1);
@@ -2534,7 +2589,8 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         else if (from < numTracks())
         {
             // (a highlighted clip stays highlighted: clip and track are highlighted independently)
-            if (from == armedTrack && onToggleTrack)
+            headerPicked = true;
+            if (from == armedTrack && sameLane && onToggleTrack)
                 onToggleTrack(from);   // clicking the highlighted track again takes the highlight away
             else if (onSelect)
                 onSelect(from, -1);

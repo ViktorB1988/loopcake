@@ -173,7 +173,9 @@ juce::PopupMenu MainComponent::AppMenu::getMenuForIndex(int index, const juce::S
             m.addItem(41, "Piano roll\tEnter", hasClip, o.pianoRollOpen);
             m.addItem(46, "Step sequencer\tG", true, o.stepsOpen);
             m.addItem(42, "Mixer\tX", true, o.mixerOpen);
-            m.addItem(900, "Melodies for inspiration", true, o.melodiesOpen);
+            m.addItem(900, "Melodies for inspiration", true, o.melodiesOpen && ! o.melodyPanel.beats);
+            m.addItem(906, "Beats for inspiration", true, o.melodiesOpen && o.melodyPanel.beats);
+            m.addItem(903, "Beat builder...");
             m.addSeparator();
             {
                 juce::PopupMenu zoom, look;
@@ -320,7 +322,6 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 191: o.combineSelectedClips(); break;
         case 195: o.createSectionFromSelection(); break;
         case 193: o.toggleMuteSelectedClips(); break;
-        case 196: o.toggleArpSelectedClips(); break;
         case 150: o.addMarkerAt(o.sequencer.getPositionBeats()); return;
         case 151: o.repeatSectionAtPlayhead(1); break;
         case 152: o.repeatSectionAtPlayhead(2); break;
@@ -360,7 +361,11 @@ void MainComponent::AppMenu::menuItemSelected(int id, int)
         case 70: o.toggleChordMode(); break;
         case 42: o.toggleMixer(); break;
         case 902: o.reconnectLaunchkey(); return;
-        case 900: o.showMelodies(! o.melodiesOpen); return;
+        case 900: o.toggleInspiration(false); return;
+        case 906: o.toggleInspiration(true); return;
+        case 904: o.editBeatClip(o.timeline.selectedClipTrack, o.timeline.selectedClip); return;
+        case 905: o.addSelectionToMelodies(true); return;
+        case 903: o.openBeatBuilder(); return;
         case 901: o.addSelectionToMelodies(); return;
         case 46: if (o.stepsOpen) o.closeSteps(); else o.openSteps(); break;
         case 43: o.timeline.zoomBy(1.25); break;

@@ -26,16 +26,19 @@ export class ContextMenus {
     const each = (fn, label) => { let s = song; for (const [a, b] of sel) s = fn(s, a, b)?.song ?? s; this.run(s === song ? null : { song: s }, label); };
     const transpose = (d) => change((cl) => { if (cl.notes.every((n) => n.pitch + d >= 0 && n.pitch + d <= 127)) for (const n of cl.notes) n.pitch += d; return true; }, 'Transpose');
     const stretch = (f) => each((s, a, b) => M.stretchClip(s, a, b, f), 'Stretch clip');
-    const x = e.clientX, y = e.clientY, muted = sel.every(([a, b]) => song.tracks[a].clips[b].muted), arp = sel.every(([a, b]) => song.tracks[a].clips[b].arp);
+    const x = e.clientX, y = e.clientY, muted = sel.every(([a, b]) => song.tracks[a].clips[b].muted);
     popupMenu(x, y, [
       ['Edit notes', () => app.openRoll(t, i), { shortcut: 'Enter' }],
       ['Rename...', () => popupText(x, y, 'Clip name', c.name, (n) => this.run(M.changeTrack(this.song, t, (tr) => { tr.clips[i].name = n; }), 'Rename clip'))],
       ['Mute', () => change((cl) => { cl.muted = !muted; }, 'Mute clips'), { checked: muted, shortcut: 'M' }],
-      ['Arpeggiate', () => change((cl) => { cl.arp = !arp; }, 'Clip arpeggiator'), { checked: arp }],
       ['Loop', () => each(M.toggleLoop, 'Loop clips'), { checked: c.loop > 0, shortcut: 'L' }],
       ['Sound settings...', () => app.openSound({ t, clip: i }, x, y)],
       null,
       ['Add to Melodies for inspiration', () => app.addToMelodies()],
+      ...(M.INSTRUMENTS[song.tracks[t].instrument] === 'drums' ? [
+        ['Edit in Beat builder', () => app.editBeatClip(t, i), { enabled: !many }],
+        ['Add to Beats for inspiration', () => app.addToBeats()],
+      ] : []),
       null,
       ['Duplicate', () => tl.key({ key: 'd' }), { shortcut: 'D' }],
       ['Split at the position line', () => tl.key({ key: 's' }), { shortcut: 'S', enabled: app.position() > c.start && app.position() < c.start + c.length }],
@@ -74,9 +77,15 @@ export class ContextMenus {
 
   track(e, t) {
     const app = this.app, tr = this.song.tracks[t], x = e.clientX, y = e.clientY;
+    const view = this.tl.view, looped = app.loopScope();
+    // the take lane the menu was opened on (-1: a folded track or one without lanes)
+    const menuLane = view.isCollapsed(t) || M.laneCountOf(tr) < 2 ? -1 : view.laneAt(t, this.tl.pos(e).y);
     const change = (fn, label) => this.run(M.changeTrack(this.song, t, fn), label);
     const lanes = M.laneCountOf(tr), notes = tr.clips.flatMap((c) => c.notes), melodic = M.INSTRUMENTS[tr.instrument] !== 'drums' && notes.length > 0;
     popupMenu(x, y, [
+      ['Loop track', () => app.toggleLoopScope(t, -1), { checked: looped.t === t && looped.lane < 0, enabled: tr.clips.length > 0 }],
+      ...(menuLane >= 0 ? [[`Loop lane ${menuLane + 1}`, () => app.toggleLoopScope(t, menuLane), { checked: looped.t === t && looped.lane === menuLane, enabled: tr.clips.some((c) => c.lane === menuLane) }]] : []),
+      null,
       ['Change instrument...', () => app.pickInstrument(t, y), { shortcut: 'I' }],
       ['Copy sound (instrument and settings)', () => app.copySound(t)],
       ['Paste sound', () => app.pasteSound(t), { enabled: app.canPasteSound() }],

@@ -151,8 +151,6 @@ void MainComponent::syncEngines()
 {
     refreshAutoColours();
     sequencer.applyTrackSettings(song);
-    picker.reapplyAudition();   // an edit must not end the trying out of an instrument
-    dock.reapplyAudition();
 
     if (armedTrack >= (int) song.tracks.size())
         armedTrack = (int) song.tracks.size() - 1;
@@ -165,6 +163,92 @@ void MainComponent::syncEngines()
     mixer.repaint();
     sequencer.setArmedTrack(trackActive ? armedTrack : -1);
     syncEffects();
+    picker.reapplyAudition();   // an edit must not end the trying out of an instrument (after syncEffects: a favourite's too)
+    dock.reapplyAudition();
+}
+
+void MainComponent::tryFavourite(const Track& sound, int t)
+{
+    if (!SongEdit::validTrack(song, t))
+        return;
+    if (sound.instrument != Instrument::vst)
+        endPluginTrial();
+    else if (!tryPlugin(sound, t))
+        return;
+    SongEdit::SoundCopy copy;
+    copy.track = sound;
+    Song trial = *playbackSong();
+    const float volume = trial.tracks[(size_t) t].volume, pan = trial.tracks[(size_t) t].pan;
+    SongEdit::pasteSound(trial, copy, t, -1);
+    auto& tr = trial.tracks[(size_t) t];
+    tr.volume = volume;
+    tr.pan = pan;
+    // Plugin effects are not part of a trial: a loaded one stays in its slot, the favourite's own are left out.
+    const auto& real = song.tracks[(size_t) t].effects;
+    for (size_t i = 0; i < tr.effects.size(); ++i)
+        if (i < real.size() && real[i].type == EffectType::vst)
+            tr.effects[i] = real[i];
+        else if (tr.effects[i].type == EffectType::vst)
+            tr.effects[i].type = EffectType::none;
+    sequencer.setSong(std::make_shared<Song>(trial), true);   // (the arpeggiator is read from the song)
+    sequencer.applySettings(trial);
+    favouriteTrial = true;
+}
+
+bool MainComponent::tryPlugin(const Track& sound, int t)
+{
+    if (trialPluginTrack == t && trialPluginId == sound.vstId && trialPluginState == sound.vstState)
+        return true;   // it is in place already
+    endPluginTrial();
+    if (tracksLocked() || SongEdit::isNovationPlay(sound.vstId))
+        return false;
+    const LoadingSpinner::Scope spinning(loadingSpinner, *this);
+    auto plugin = takeCachedPlugin(sound.vstId, sound.vstState);
+    if (plugin == nullptr)
+    {
+        juce::PluginDescription desc;
+        juce::String error;
+        if (pluginHost.find(sound.vstId, desc))
+            plugin = pluginHost.create(desc, sequencer.getSampleRate(), error);
+        juce::MemoryBlock state;
+        if (plugin != nullptr && state.fromBase64Encoding(sound.vstState) && state.getSize() > 0)
+            plugin->setStateInformation(state.getData(), (int) state.getSize());
+    }
+    if (plugin == nullptr)
+    {
+        sayStatus("\"" + juce::String(sound.vstName) + "\" could not be loaded");
+        return false;
+    }
+    captureVstStates();     // the track's own settings, while its plugin is still in place
+    closePluginWindows();   // (a window must not show the one or the other by accident)
+    trialHeld = sequencer.takeInstrumentPlugin(t);
+    sequencer.setInstrumentPlugin(t, std::move(plugin));
+    trialPluginTrack = t;
+    trialPluginId = sound.vstId;
+    trialPluginState = sound.vstState;
+    return true;
+}
+
+void MainComponent::endPluginTrial()
+{
+    if (trialPluginTrack < 0)
+        return;
+    const int t = trialPluginTrack;
+    trialPluginTrack = -1;
+    closePluginWindows();
+    cachePlugin(trialPluginId, trialPluginState, sequencer.takeInstrumentPlugin(t));   // (quick to try again)
+    if (trialHeld != nullptr)
+        sequencer.setInstrumentPlugin(t, std::move(trialHeld));
+}
+
+void MainComponent::endFavouriteTrial()
+{
+    endPluginTrial();
+    if (!favouriteTrial)
+        return;
+    favouriteTrial = false;
+    sequencer.setSong(playbackSong(), true);
+    sequencer.applySettings(song);
 }
 
 // An instrument being tried out belongs to the track it was clicked for: before the highlighted track, the track numbers or the
@@ -305,25 +389,27 @@ void MainComponent::openInstrumentPicker(int t)
     picker.setTopLeftPosition(juce::jlimit(0, juce::jmax(0, getWidth() - picker.getWidth()), a.x),
                               juce::jlimit(0, juce::jmax(0, getHeight() - picker.getHeight()), a.y));
     picker.onPin = [this] { setInstrumentDock(true); };
+    picker.onPinBottom = [this] { setInstrumentDock(true, true); };
     showInstrumentList(picker, t);
     pickerJustOpened = true;
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this)] { if (safe != nullptr) safe->pickerJustOpened = false; });
 }
 
-void MainComponent::setInstrumentDock(bool on)
+void MainComponent::setInstrumentDock(bool on, bool bottom, bool floating)
 {
     // (called from the button of a list that goes away: change it once that click is over)
-    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), on]
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), on, bottom, floating]
     {
-        if (safe == nullptr || safe->instrumentDock == on)
+        if (safe == nullptr || (safe->instrumentDock == on && (! on || (safe->instrumentDockBottom == bottom && safe->listFloat == floating))))
             return;
         auto& o = *safe;
         o.instrumentDock = on;
+        o.instrumentDockBottom = bottom;
+        o.listFloat = floating;
         o.instrumentDockClosed = false;
         o.picker.close();
         o.dockShown = {};
-        if (! on)
-            o.dock.close();
+        o.dock.close();   // (also on the way to the other side: it is filled anew)
         o.resized();
         o.refreshInstrumentDock();
         o.grabKeyboardFocus();
@@ -356,6 +442,8 @@ void MainComponent::refreshInstrumentDock()
     if (now == dockShown && dock.isVisible())
         return;
     dockShown = now;
+    dock.floating = listFloat;
+    dock.atBottom = instrumentDockBottom && ! listFloat;
     showInstrumentList(dock, armedTrack);
 }
 
@@ -500,12 +588,25 @@ void MainComponent::showInstrumentList(InstrumentPicker& list, int t)
             }
         }
     }
-    list.onHighlight = [this, t](int id)
+    list.onHighlight = [this, t, mine = favourites](int id)
     {
-        // Playing a key while hovering an instrument sounds that instrument (audio only; the song is unchanged).
-        if (t >= (int) song.tracks.size())
-            return;
-        sequencer.setInstrument(t, id >= 0 && id < 100 && t == armedTrack ? (Instrument) id : song.tracks[(size_t) t].instrument);
+        // Playing a key after clicking an instrument or a favourite sounds it (audio only; the song is unchanged).
+        if (id >= favouriteId && id - favouriteId < (int) mine.size() && t < (int) song.tracks.size() && t == armedTrack)
+            return tryFavourite(mine[(size_t) (id - favouriteId)].sound, t);
+        endFavouriteTrial();
+        if (t < (int) song.tracks.size())
+            sequencer.setInstrument(t, id >= 0 && id < 100 && t == armedTrack ? (Instrument) id : song.tracks[(size_t) t].instrument);
+    };
+    list.canTry = [mine = favourites](int id)
+    {
+        if (id >= favouriteId)   // (never Play: a second copy of it crashes Loopcake)
+        {
+            if (id - favouriteId >= (int) mine.size())
+                return false;
+            const auto& sound = mine[(size_t) (id - favouriteId)].sound;
+            return sound.instrument != Instrument::vst || ! SongEdit::isNovationPlay(sound.vstId);
+        }
+        return id >= 0 && id < 100;
     };
     list.auditions = true;
     list.searchable = true;

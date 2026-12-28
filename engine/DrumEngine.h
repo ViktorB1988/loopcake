@@ -31,10 +31,13 @@ private:
         bool dying = false;     // retriggered: fades out quickly instead of being cut (a cut makes a click)
         float fade = 1.0f;
         float lp = 0.0f;        // filter state for noise high-pass
+        float soft = 0.0f;      // filter state for "bright"
+        float ratio = 1.0f;     // pitch, from the tune
+        DrumSound sound;        // how its pad sounded when it was hit
         std::uint64_t order = 0;
     };
 
-    void trigger(int pitch, float velocity);
+    void trigger(int pitch, float velocity, std::uint64_t tone);
     float tick(Voice&, float decay);
     float noise()
     {

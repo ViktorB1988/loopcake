@@ -24,7 +24,7 @@ import { SoundPanel } from './sound-panel.mjs';
 import { copyClips, copyTracks, pasteCopied, pasteForeign, pasteAtHeld, pastedText, otherTakes } from './clipboard.mjs';
 import { popupMenu, popupText, closePopup, popupOpen } from './popup.mjs';
 import { notesFromEvents, addRecordedClip, addLoopTakes, liveTakes } from './record.mjs';
-import { noMarks, markLoop, marksSet, clearLooped, noteRange, onlyLooped, chosenRange, playingClip } from './loop-follow.mjs';
+import { noMarks, markLoop, marksSet, clearLooped, noteRange, onlyLooped, chosenRange, playingClip, LoopClips } from './loop-follow.mjs';
 import { Mixer } from './mixer.mjs';
 import { EnvPanel } from './env-panel.mjs';
 import { StepRecord } from './step-record.mjs';
@@ -40,6 +40,8 @@ import * as files from './local-file.mjs';
 import { heardBeat, clipSounds, trackActivity, canSound, nothingSelected } from './highlight.mjs';
 import { splitColumn } from './column.mjs';
 import { MelodyUi } from './melody-ui.mjs';
+import { BeatUi } from './beat-ui.mjs';
+import { drumLibrary } from './drum-kit.mjs';
 import { loadText } from './load-meter.mjs';
 import { loadSettings, saveSettings, scaleCanvasFonts, CLICK_STEPS, FONT_PERCENTS, UI_PERCENTS, TRACK_PERCENTS, DOCK_MIN, DOCK_MAX } from './settings.mjs';
 
@@ -98,12 +100,14 @@ const app = {
     const clips = M.clipsInSection(history.current, sec);
     if (!clips.length) return;
     timeline.setSelection(clips); this.selectionChanged();
-    loopSel = clips.map((c) => [...c]);   // (also while another loop is running)
     stopNoteLoop(); marks = noMarks();    // the section replaces a range set by hand
-    loopOn = true; $('loop').classList.add('on');
+    loop.choose(clips); loop.on = true;    // (also while another loop is running)
     if (!playing) this.seek(sec.start);
     updateLoop();
   },
+  // ---- Loop on a whole track or take lane (track header menu, the LOOP chip)
+  toggleLoopScope: (t, lane) => toggleLoopScope(t, lane),
+  loopScope: () => ({ t: timeline.loopTrack, lane: timeline.loopLane }),
   // ---- the loop range of the beat-number menu, and looping single notes on their own
   // the bar in the rulers: only a range set by hand, and not while notes are looped (it is not in effect then)
   loopBar: () => (noteLoop ? noMarks() : marks),
@@ -112,7 +116,7 @@ const app = {
     stopNoteLoop();
     marks = markLoop(marks, beat, what); loopTab = projects.current;
     if (what !== 'clear' && marksSet(marks)) {   // both ends set: loop it
-      loopOn = true; $('loop').classList.add('on');
+      loop.tag = 0; loop.on = true;
       if (!playing) this.seek(marks.from);
     }
     updateLoop(); redrawRulers();
@@ -126,7 +130,7 @@ const app = {
     for (const k of notes) if (clip.notes[k]) clip.notes[k].looped = true;   // (in place: no undo step, nothing to save)
     const range = noteRange(history.current);
     if (!range) return;
-    noteLoop = true; loopTab = projects.current; loopOn = true; $('loop').classList.add('on');
+    noteLoop = true; loopTab = projects.current; loop.tag = 0; loop.on = true;
     sync(); updateLoop(); this.seek(range[0]); redrawRulers();
     if (!playing) togglePlay();
     setStatus('Looping only the selected notes. Switch Loop off to hear everything again.');
@@ -164,6 +168,8 @@ const app = {
   clipboard: null, clipboardFrom: null,   // { tab, tracks }: the project the clips were copied in and its tracks
   canPaste() { return !!this.clipboard; },
   addToMelodies() { melodies?.addSelection(timeline.sel); },
+  addToBeats() { melodies?.addSelection(timeline.sel, true); },
+  editBeatClip(t, i) { beatUi?.editClip(t, i); },
   copy() {
     const g = copyClips(history.current, timeline.sel);
     if (!g) { setStatus('Highlight a clip to copy it'); return false; }
@@ -177,6 +183,15 @@ const app = {
     if (!this.clipboard) { setStatus('Nothing copied yet'); return false; }
     // While the position bar is held, the clips land where it is and the ones there make room.
     const held = at ? null : timeline.heldBeat(), foreign = this.clipboardFrom.tab !== projects.current;
+    // One clip copied and a different one highlighted: ask where it goes.
+    if (!at && held === null && this.clipboard.length === 1 && timeline.sel.length) {
+      const [t, i] = timeline.sel[0], target = history.current.tracks[t]?.clips[i];
+      if (target && !M.sameNotes(this.clipboard[0][1], target)) {
+        popupMenu(window.innerWidth / 2 - 170, window.innerHeight / 3, ['Paste the copied notes into the highlighted clip, or paste the copied clip after it?', null,
+          ['Into the clip', () => this.pasteAtClip(t, i, true)], ['After the clip', () => this.pasteAtClip(t, i, false)], ['Cancel', () => {}]]);
+        return true;
+      }
+    }
     // (copied in another project: same place, on the highlighted track)
     const r = held !== null ? pasteAtHeld(history.current, this.clipboard, held, this.armed, foreign ? this.clipboardFrom.tracks : null)
       : !at && foreign ? pasteForeign(history.current, this.clipboard, this.clipboardFrom.tracks, this.armed)
@@ -185,6 +200,16 @@ const app = {
     this.commit(r.song, 'Paste', true); timeline.setSelection(r.placed); timeline.reveal(...r.placed[0]); this.selectionChanged();
     if (!at) setStatus(pastedText(r.song, r.placed));
     return true;
+  },
+  // The answer to the question of paste().
+  pasteAtClip(t, i, into) {
+    const marked = history.current.tracks[t]?.clips[i];
+    if (rec || !this.clipboard || !marked) return;
+    const source = this.clipboard[0][1];
+    const r = into ? M.pasteNotesInto(history.current, source, t, i) : M.pasteClip(history.current, source, t, marked.start + marked.length, marked.lane);
+    if (!r) return;
+    this.commit(r.song, 'Paste', true); timeline.setSelection([[r.track, r.clip]]); timeline.reveal(r.track, r.clip); this.selectionChanged();
+    setStatus(!into ? pastedText(r.song, [[r.track, r.clip]]) : r.all ? 'Notes pasted into the clip' : 'Notes pasted into the clip; those past its end are silent (no room to make it longer)');
   },
   // ---- "Copy sound" / "Paste sound" of a track or lane (lane -1: the track); outlives tab changes like the clipboard
   soundClip: null,
@@ -280,7 +305,7 @@ const app = {
       if (settings.instrumentDockClosed) { set('instrumentDockClosed', false); refreshDock(); }
       return dock.input?.focus();
     }
-    picker.open(history.current.tracks[t].instrument, y, { ...instrumentHooks(t), pin: () => setTimeout(() => setDock(true)) });
+    picker.open(history.current.tracks[t].instrument, y, { ...instrumentHooks(t), pin: () => setTimeout(() => setDock(true)), pinBottom: () => setTimeout(() => setDock(true, true)) });
   },
 };
 // The instrument list of track t, with the favourites as they are when it opens.
@@ -289,7 +314,12 @@ const instrumentHooks = (t) => {
   return {
     first: F.favouriteItems(favourites),
     env: envMarked(history.current.tracks[t]),
-    preview: (i) => { if (t === app.armed) sync(M.setTrackInstrument(history.current, t, i)?.song ?? { ...history.current }); },   // (a copy: not the song itself)
+    // (a favourite is tried with its whole sound, at the track's own volume and balance)
+    preview: (i) => {
+      if (t !== app.armed) return;
+      const r = i >= F.FIRST_ID ? F.applyFavourite(history.current, favourites[i - F.FIRST_ID], t) : M.setTrackInstrument(history.current, t, i);
+      sync(r?.song ?? { ...history.current });   // (a copy: not the song itself)
+    },
     cancel: () => sync(),
     choose: (i) => {
       if (i >= F.FIRST_ID) return applyFavourite(t, favourites[i - F.FIRST_ID]);
@@ -348,6 +378,7 @@ const chords = new Chords(sendNote, () => scaleMask(chordKey(history.current, ap
 // Every note that sounds (after key lock and chord mode): to the engine, and into the step being recorded.
 function sendNote(status, pitch, velocity, time) {
   if (melodies?.recording) return melodies.midi(status, pitch, velocity, time);
+  if (beatUi?.isOpen) return beatUi.midi(status, pitch, velocity, time);
   engine?.midi(status, pitch, velocity, time);
   if (!stepRec.on) return;
   if ((status & 0xf0) === 0x90 && velocity > 0) stepRec.noteOn(pitch, velocity / 127);
@@ -381,6 +412,9 @@ function runMidiAction(action, v) {
 // ---- Novation Launchkey in DAW mode (launchkey.mjs); it comes and goes with the other MIDI devices
 const launchkey = new Launchkey({
   get song() { return history.current; }, get armed() { return app.armed; }, arm: (t) => app.arm(t), get locked() { return !!rec; },
+  get beat() { return beatUi?.isOpen ? beatUi : null; },
+  playPad: (status, pitch, velocity) => sendNote(status, pitch, velocity, performance.now()),
+  selectedClip: (t) => timeline.sel.find(([at]) => at === t)?.[1] ?? -1,
   get stepsOpen() { return steps.isOpen; }, openSteps: () => { if (!steps.isOpen) toggleSteps(); }, closeSteps: () => closeSteps(),
   get stepsClip() { return steps.ref && steps.ref.i >= 0 ? steps.ref : null; }, get unit() { return steps.unit; },
   get rowUses() { return steps.rowUses; }, get usedPitch() { return steps.usedPitch; }, showRow: (pitch) => steps.showRow(pitch),
@@ -455,20 +489,24 @@ const soundView = new SoundView($('soundview'), app, {
 const docked = () => settings.instrumentDock && !document.body.classList.contains('phone');
 const dockShowing = () => docked() && !settings.instrumentDockClosed;   // (closed with its x: the instrument name or I brings it back)
 let dockShown = '', favouritesRevision = 0;
-function setDock(on) {
-  set('instrumentDock', on); set('instrumentDockClosed', false); picker.cancel(); dockShown = '';
+function setDock(on, bottom = false) {
+  set('instrumentDock', on); set('instrumentDockBottom', on && bottom); set('instrumentDockClosed', false); picker.cancel(); dockShown = '';
   refreshDock();
+  timeline.resize();
 }
 // Follows the highlighted track and what it plays.
 function refreshDock() {
   const on = dockShowing(), tr = history.current.tracks[app.armed];
   document.body.classList.toggle('docked', on);
+  document.body.classList.toggle('docklow', on && settings.instrumentDockBottom);
+  document.body.style.setProperty('--dockh', settings.dockHeight + 'px');
   if (!on) { dock.restore(); if (dock.hooks) dock.close(); dockShown = ''; placeColumn(); return; }
   placeColumn();
-  const now = JSON.stringify([projects.active, app.armed, tr?.instrument, favouritesRevision, [...envMarked(tr)]]);
+  const where = settings.instrumentDockBottom ? 'bottom' : 'right';
+  const now = JSON.stringify([projects.active, where, app.armed, tr?.instrument, favouritesRevision, [...envMarked(tr)]]);
   if (!tr || (now === dockShown && dock.hooks)) return;
   dockShown = now;
-  dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), pin: () => setTimeout(() => setDock(false)), shut: () => setTimeout(closeDock), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });
+  dock.open(tr.instrument, 0, { ...instrumentHooks(app.armed), where, pin: () => setTimeout(() => setDock(where !== 'right')), pinBottom: () => setTimeout(() => setDock(where !== 'bottom', true)), shut: () => setTimeout(closeDock), leave: () => { document.activeElement?.blur(); $('tl').focus(); } });
 }
 function closeDock() {
   dock.restore();   // (an instrument still being tried out)
@@ -497,12 +535,35 @@ function widthEdge(el, active) {
   const done = () => { if (from) { from = null; saveSettings(settings); } };
   el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
 }
-widthEdge($('dock'), () => true);
+widthEdge($('dock'), () => !settings.instrumentDockBottom);
+$('soundview').before($('dock'));   // (docked at the bottom it lies in the page, above the Sound view)
+// Docked at the bottom, its height is dragged at its top edge.
+{
+  const el = $('dock');
+  const onEdge = (e) => settings.instrumentDockBottom && local(e.clientY - el.getBoundingClientRect().top) < 8;
+  let from = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button || !onEdge(e)) return;
+    e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId);
+    from = { y: e.clientY, height: el.offsetHeight };
+  }, true);
+  el.addEventListener('pointermove', (e) => {
+    if (!settings.instrumentDockBottom) return;
+    el.classList.toggle('sizing', !!from || onEdge(e));
+    if (!from) return;
+    e.stopPropagation();
+    settings.dockHeight = Math.round(Math.min(DOCK_LOW_MAX, Math.max(DOCK_LOW_MIN, from.height - local(e.clientY - from.y))));
+    document.body.style.setProperty('--dockh', settings.dockHeight + 'px');
+    timeline.resize(); placeColumn();
+  }, true);
+  const done = () => { if (from) { from = null; saveSettings(settings); } };
+  el.addEventListener('pointerup', done); el.addEventListener('pointercancel', done);
+}
 widthEdge($('soundview'), () => soundView.right);
 // Between the top bar and the bottom tabs: the instrument list, the Sound view docked right, or the one above the other.
 function placeColumn() {
   melodies?.layout();
-  const listed = dockShowing(), right = soundView.isOpen && soundView.right;
+  const listed = dockShowing() && !settings.instrumentDockBottom, right = soundView.isOpen && soundView.right;
   document.body.classList.toggle('column', listed || right);
   const grip = $('sidegrip');
   grip.style.display = listed && right ? 'block' : 'none';
@@ -540,7 +601,7 @@ function placeColumn() {
 }
 window.addEventListener('resize', placeColumn);
 const QUEUE_LATENCY = 0.008;   // the engine delays live notes by this much so that they start on exact samples
-window.loopcake = { get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, steps, stepRec, mixer, midiLearn, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
+window.loopcake = { get beat() { return beatUi; }, get melodies() { return melodies; }, get engine() { return engine; }, get ctx() { return ctx; }, app, timeline, roll, input, steps, stepRec, mixer, midiLearn, startRecording: () => startRecording(), stopTransport: () => stopTransport() };     // for debugging and tests
 
 function setStatus(text, err = false) { $('status').textContent = text; $('status').className = err ? 'err' : ''; }
 // The load meter next to the MIDI devices; hidden while there is nothing true to show.
@@ -574,7 +635,9 @@ async function sync(song = history.current, keepVoices = false) {      // hand t
   if (song === history.current) { picker.reapply(); dock.reapply(); }   // an edit must not end the trying out of an instrument
 }
 // The Loop button repeats the highlighted clips (a section's clips: the section from its start to its end), else the whole song. A running loop keeps its clips when the highlight changes.
-let loopOn = false, loopSel = [], loopSent = '';
+const loop = new LoopClips();
+let loopSent = '';
+const loopUi = () => ({ sel: timeline.sel, armed: app.armed, headerPicked: timeline.headerPicked, pickedLane: timeline.pickedLane });
 // A range of its own (beat-number menu) or looped notes; both belong to the tab they were set in.
 let marks = noMarks(), noteLoop = false, loopTab = null;
 function redrawRulers() { timeline.redraw(); roll.redraw(); }
@@ -584,28 +647,58 @@ function dropLoopedMarks() {   // in every state of every song, so that an undo 
 // Looped notes end with Loop off: everything else comes back.
 function stopNoteLoop() {
   if (!noteLoop) return;
-  noteLoop = false; loopOn = false; $('loop').classList.remove('on');
+  noteLoop = false; loop.on = false;
   dropLoopedMarks(); sync(); updateLoop(); redrawRulers();
 }
 function updateLoop() {
   if (loopTab && loopTab !== projects.current) { stopNoteLoop(); marks = noMarks(); loopTab = null; }
   if (noteLoop && !noteRange(history.current)) stopNoteLoop();   // the looped notes are gone
-  if (!engine) return;
   let range = null;
+  if (!engine) { loop.follow(history.current, projects.current, timeline.sel); showLoop(loop.on); return; }
   if (rec?.loop) range = rec.loop;   // fixed while recording
-  else if (loopOn) {
-    if (!(playing && loopSent.startsWith('true'))) loopSel = timeline.sel.map((s) => [...s]);
-    range = chosenRange(history.current, loopSel, noteLoop, marks);
+  else {
+    loop.follow(history.current, projects.current, timeline.sel);
+    if (loop.on) range = chosenRange(history.current, loop.clips, noteLoop, marks, loop.tag !== 0);
   }
+  showLoop(!!range);
   const key = range ? `true ${range[0]} ${range[1]}` : 'false';
   if (key === loopSent) return;
   loopSent = key; engine.setLoop(!!range, ...(range ?? []));
   if (range && playing && !rec && engine.beats >= range[1]) engine.setPosition(range[0]);   // the loop changed under the play bar
 }
+// The LOOP labels on the clips the loop is taken from and in the header of a looped track or lane; the button's light.
+function showLoop(active) {
+  const fromClips = active && !noteLoop && !marksSet(marks), head = active && !noteLoop ? loop.trackOf(history.current) : -1;
+  const clips = fromClips && !rec ? loop.clips : [], lane = head >= 0 ? loop.lane : -1;
+  const key = JSON.stringify([clips, head, lane]);
+  if (key !== timeline.loopKey) {
+    timeline.loopKey = key; timeline.loopClips = clips; timeline.loopTrack = head; timeline.loopLane = lane; timeline.redraw();
+  }
+  $('loop').classList.toggle('on', rec ? loop.on : loop.lit(history.current, loopUi(), clips.length > 0));
+}
+function toggleLoopScope(t, lane) {
+  if (rec) return;
+  const h = history, r = loop.toggleScope(h.current, t, lane, [...h.past, h.current, ...h.future]);
+  if (!r) return;
+  if (r === 'on') {
+    stopNoteLoop(); loop.on = true;   // (stopNoteLoop switches Loop off)
+    marks = noMarks();   // replaces a range set by hand
+    timeline.headerPicked = false;   // (the Loop button now switches this off again)
+    timeline.setSelection(M.clipsOfLane(h.current, t, lane)); app.selectionChanged();
+  }
+  loopSent = ''; updateLoop(); redrawRulers();
+  const range = chosenRange(h.current, loop.clips, noteLoop, marks, loop.tag !== 0);
+  if (r === 'on' && !playing && range) app.seek(range[0]);
+}
 $('loop').onclick = () => {
   if (rec) return;
   if (noteLoop) stopNoteLoop();
-  else { loopOn = !loopOn; loopSent = ''; $('loop').classList.toggle('on', loopOn); updateLoop(); }
+  else {
+    loop.follow(history.current, projects.current, timeline.sel);
+    const r = loop.press(history.current, loopUi(), marksSet(marks));
+    if (r) toggleLoopScope(...r.scope);
+    else { loopSent = ''; updateLoop(); }
+  }
   $('loop').blur();
 };
 // ---- "Follow line" and "Follow clip"
@@ -630,7 +723,7 @@ function followPlayingClip() {
   followed = [t, i];
   // The highlight on the tracks moves along (not with Loop on: the loop is taken from it). On a phone, where a highlight
   // brings up the edit bar, only one that is there already moves.
-  const mark = !loopOn && (timeline.sel.length > 0 || !document.body.classList.contains('phone'));
+  const mark = !loop.on && (timeline.sel.length > 0 || !document.body.classList.contains('phone'));
   if (mark) timeline.setSelection([[t, i]]);
   if (shown === i) return;
   if (steps.isOpen) steps.show(t, i, mark);
@@ -717,6 +810,7 @@ async function boot() {
   engine.setArmed(app.armed); engine.setSoloTrack(app.solo);   // (chosen before the engine was started)
   engine.setMetronome($('metro').classList.contains('on'));
   engine.setClickStep(settings.clickStep);
+  drumsTo(engine);
   input.startMidi();
   updateLoop();
   await sync(); setStatus('Audio engine running.');
@@ -740,6 +834,7 @@ function stopTransport() {
   if (rec) finishRecording();
 }
 function togglePlay() {
+  if (beatUi?.isOpen) return beatUi.togglePlay();
   if (melodies?.recording) return melodies.recorderPlay();   // (the controller's transport works the recorder then)
   if (!ready) return whenReady(togglePlay);
   if (playing) return stopTransport();
@@ -752,14 +847,15 @@ function startRecording(silent = false) {
   if (punchIn && (!silent || rec)) return;
   if (app.armed < 0) return setStatus('Arm a track first (click its header).', true);
   let startBeat = Math.max(0, punchIn ? app.position() : Math.floor(app.position() * 4) / 4);
-  const loop = loopOn ? chosenRange(history.current, timeline.sel, noteLoop, marks) : null;
-  if (loop && (startBeat < loop[0] - 1e-9 || startBeat >= loop[1] - 1e-9)) startBeat = loop[0];   // recording starts inside the loop
-  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count, loop };
+  updateLoop();
+  const range = loop.on ? chosenRange(history.current, loop.clips, noteLoop, marks, loop.tag !== 0) : null;
+  if (range && (startBeat < range[0] - 1e-9 || startBeat >= range[1] - 1e-9)) startBeat = range[0];   // recording starts inside the loop
+  rec = { track: app.armed, startBeat, events: [], bpm: history.current.bpm, inputs: input.count, loop: range };
   roll.close(); updateLoop(); soundView.refresh();
-  const countIn = loop || punchIn || !settings.countIn ? 0 : 3;   // no count-in when recording over a loop
+  const countIn = range || punchIn || !settings.countIn ? 0 : 3;   // no count-in when recording over a loop
   engine.startRecording(startBeat, countIn, silent);
   playing = true; $('play').textContent = '\u25a0'; $('play').classList.add('on'); $('rec').classList.add('on');
-  setStatus('Recording on track ' + (rec.track + 1) + (loop ? ' over the loop: every pass becomes its own take.' : (countIn ? ' after a 3-beat count-in.' : '.') + ' Stop to keep the take.') + (silent ? ' The other clips are not played.' : ''));
+  setStatus('Recording on track ' + (rec.track + 1) + (range ? ' over the loop: every pass becomes its own take.' : (countIn ? ' after a 3-beat count-in.' : '.') + ' Stop to keep the take.') + (silent ? ' The other clips are not played.' : ''));
 }
 // How much later than the key press the engine stamps a recorded event, in seconds.
 function recordingOffset() {
@@ -830,6 +926,7 @@ $('rec').onclick = (e) => {
   recHeld = false;
   if (endsHold) return;
   dropRecordHold();
+  if (beatUi?.isOpen) return;
   if (melodies?.recording) return melodies.record();
   if (playing) stopTransport(); else if (steps.isOpen) toggleStepRecording(); else startRecording();
 };
@@ -968,9 +1065,9 @@ function exportSong(kind) {
     done('Exported ' + name + '.wav');
   };
   worker.onerror = (e) => done('WAV export failed: ' + (e.message || 'the worker did not start'), true);
-  worker.postMessage({ snapshot: writeSnapshot(song), song, wasmUrl: new URL('../host/engine.wasm', location.href).href });
+  worker.postMessage({ snapshot: writeSnapshot(song), song, kit: drumLibrary.sounds(), wasmUrl: new URL('../host/engine.wasm', location.href).href });
 }
-spaceBar(window, () => (melodies?.recording ? melodies.space() : stepRec.on ? stepRec.advance(1) : togglePlay()));   // Space: from anywhere in the app
+spaceBar(window, () => (beatUi?.isOpen ? beatUi.togglePlay() : melodies?.recording ? melodies.space() : stepRec.on ? stepRec.advance(1) : togglePlay()));   // Space: from anywhere in the app
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -1133,7 +1230,7 @@ $('tabkb').onclick = toggleKeyboard;
 $('tabnotes').onclick = toggleNotes;
 $('tabsteps').onclick = toggleSteps;
 $('tabmixer').onclick = toggleMixer;
-$('tabmelodies').onclick = (e) => { melodies.toggle(); e.currentTarget.blur(); };
+$('tabmelodies').onclick = (e) => { melodies.toggle(false); e.currentTarget.blur(); };
 for (const [id, key] of [['followline', 'followLine'], ['followclip', 'followClip']]) $(id).onclick = (e) => { app.setFollow(key, !settings[key]); e.currentTarget.blur(); };
 showFollow();
 $('sclose').onclick = closeSteps;
@@ -1267,13 +1364,15 @@ menuBar($('menubar'), [
     ['Add effect...', 'E', () => app.openSound({ t: app.armed }), armed], ['Arpeggiator...', '', () => app.openArp(app.armed, below()), armed], null,
     ['Rename', 'F2', () => renameTrack(app.armed), armed], ['Colour', '', { sub: () => colourItems() }, armed],
     ['Next track', 'Tab', () => app.arm((app.armed + 1) % history.current.tracks.length)], null, ['Chords', '', { sub: chordItems }]]],
-  ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', 'R', press('rec')], ['Loop', '', press('loop'), null, () => loopOn], null,
+  ['Transport', [['Play / stop', 'Space', togglePlay], ['Record', 'R', press('rec')], ['Loop', '', press('loop'), null, () => loop.on], null,
     ['Go to start', 'Home', () => goToEdge(false), armed], ['Go to end', 'End', () => goToEdge(true), armed], ['Show position line', 'J', showPlayhead], null,
     ['Metronome', '', { sub: metronomeItems }], ['Recording', '', { sub: recordingItems }]]],
   ['View', [['Piano roll', 'Enter', toggleNotes, () => roll.isOpen || hasClip(), () => roll.isOpen],
     ['Step sequencer', 'G', toggleSteps, null, () => steps.isOpen], ['Mixer', 'X', toggleMixer, null, () => mixer.isOpen],
     ['Keyboard', '', toggleKeyboard, null, () => $('kbwrap').style.display === 'flex'],
-    ['Melodies for inspiration', '', () => melodies.toggle(), null, () => melodies.isOpen], null,
+    ['Melodies for inspiration', '', () => melodies.toggle(false), null, () => melodies.isOpen && !melodies.beats],
+    ['Beats for inspiration', '', () => melodies.toggle(true), null, () => melodies.isOpen && melodies.beats],
+    ['Beat builder...', '', () => beatUi.open()], null,
     ['Zoom', '', { sub: [['In', press('zin'), { shortcut: '+' }], ['Out', press('zout'), { shortcut: '-' }], ['Reset', resetZoom, { shortcut: '0' }]] }],
     ['Appearance', '', { sub: appearanceItems }]]],
   ['Settings', [['MIDI input devices...', '', () => { input.startMidi(); const r = $('menubar').getBoundingClientRect(); midiMenu(r.left + r.width / 3, r.bottom + 2); }],
@@ -1323,21 +1422,46 @@ function showNothing() {
   steps.redraw();
 }
 app.drawn = () => { showNothing(); mobile.sync(); };
+// The bottom tab of the list that is showing: melodies or beats.
+function lightLists() {
+  $('tabmelodies').classList.toggle('on', !!settings.melodiesOpen && !settings.melodiesBeats);
+  $('tabbeats').classList.toggle('on', !!settings.melodiesOpen && !!settings.melodiesBeats);
+}
+// The app's drum kit, for an engine.
+function drumsTo(e) { drumLibrary.sounds().forEach((sound, pad) => e.setDrum?.(pad, sound)); }
 // ---- "Melodies for inspiration" (melody-ui.mjs)
 var melodies = new MelodyUi({
   app, timeline, api: cloudApi, box: $('melodies'), recorderBox: $('recorder'), settings, midiLatency: QUEUE_LATENCY,
-  set: (key, value) => { set(key, value); $('tabmelodies').classList.toggle('on', !!settings.melodiesOpen); },
+  set: (key, value) => { set(key, value); lightLists(); },
   layout: () => placeColumn(),
   status: (text, err) => setStatus(text, err),
   startAudio: () => startAudio(),
-  newEngine: () => EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' }),
+  newEngine: () => EngineClient.create(ctx, { wasmUrl: '../host/engine.wasm', workletUrl: '../host/worklet.js' }).then((e) => { drumsTo(e); return e; }),
   sampleRate: () => ctx.sampleRate,
   offset: () => recordingOffset(),
   quantize: () => +$('rq').value,
   prepareRecorder: () => { stopTransport(); stopStepRecording(); picker.cancel(); dock.restore(); input.releaseAll(); engine?.panic(); closePopup(); },
+  computerKeys: () => input.keysOn,
+  beatBuilder: () => beatUi.open(),
+  editBeat: (entry) => beatUi.editBeat(entry),
   phone: () => matchMedia(PHONE).matches,
 });
-$('tabmelodies').classList.toggle('on', !!settings.melodiesOpen);
+// ---- the Beat builder (beat-ui.mjs); it plays on the melodies' second engine
+var beatUi = new BeatUi({
+  app, timeline, box: $('beat'), midiLatency: QUEUE_LATENCY,
+  status: (text, err) => setStatus(text, err),
+  engine: () => melodies.engine(),
+  prepare: () => { melodies.stopPreview(); if (melodies.recording) melodies.closeRecorder(false); stopTransport(); stopStepRecording(); picker.cancel(); dock.restore(); input.releaseAll(); engine?.panic(); closePopup(); },
+  sampleRate: () => ctx.sampleRate,
+  offset: () => recordingOffset(),
+  clickStep: () => settings.clickStep,
+  keepBeat: (sound, id) => melodies.keepBeat(sound, id),
+  drumsChanged: () => { timeline.redraw(); steps.follow(); steps.redraw(); roll.redraw(); },
+});
+drumLibrary.onApply = () => { for (const e of [engine, melodies.side]) if (e?.setDrum) drumsTo(e); };
+$('tabbeatbuilder').onclick = (e) => { beatUi.open(); e.currentTarget.blur(); };
+$('tabbeats').onclick = (e) => { melodies.toggle(true); e.currentTarget.blur(); };
+lightLists();
 // The tabs of the last visit, the one in front as it was left.
 projects.tabs.forEach((tab) => views.seen(tab));
 if (projects.current.view) { showView(); timeline.view.clampScroll(); timeline.redraw(); }

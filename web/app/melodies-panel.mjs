@@ -10,21 +10,26 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const button = (textContent, title, onclick, className = '') => el('button', { type: 'button', textContent, title, className, onclick: (e) => { const b = e.currentTarget; onclick(e); b.blur(); } });
 
 export class MelodiesPanel {
-  // hooks: { close(), dock(), record(), preview(id), play(id), add(id), rename(id, x, y), newCategory(id, x, y), category(id, name),
+  // hooks: { close(), dock(), record(), open(id), preview(id), play(id), add(id), rename(id, x, y), newCategory(id, x, y), category(id, name),
   //   reorder(id, toId), remove(id, x, y), drag(id, x, y), drop(id, x, y), dragEnd() }
   constructor(box, hooks) {
     this.box = box; this.hooks = hooks; this.list = []; this.bar = 4; this.playing = null; this.position = -1; this.right = true;
     this.from = new Map();   // where listening starts, in beats into the clip; not saved
-    this.cards = new Map(); this.dragging = false; this.stale = false;
+    this.cards = new Map(); this.dragging = false; this.stale = false; this.beats = false;
     this.dockButton = button('', '', () => hooks.dock(), 'ml-icon');
     this.scroll = el('div', { className: 'ml-list' });
-    box.replaceChildren(el('div', { className: 'ml-top' }, el('b', { textContent: 'Melodies for inspiration' }),
-      button('Record', 'Record a melody', () => hooks.record()), this.dockButton, button('\u00d7', 'Close', () => hooks.close(), 'ml-icon')), this.scroll);
+    this.title = el('b'); this.recordButton = button('', '', () => hooks.record());
+    box.replaceChildren(el('div', { className: 'ml-top' }, this.title, this.recordButton, this.dockButton, button('\u00d7', 'Close', () => hooks.close(), 'ml-icon')), this.scroll);
     new ResizeObserver(() => this.drawAll()).observe(box);
   }
 
-  refresh(list = this.list, bar = this.bar, right = this.right) {
-    this.list = list; this.bar = bar; this.right = right;
+  // `list` is the whole collection; `beats`: show the beats of it, else the melodies.
+  refresh(list = this.list, bar = this.bar, right = this.right, beats = this.beats) {
+    this.list = list; this.bar = bar; this.right = right; this.beats = beats;
+    const title = beats ? 'Beats for inspiration' : 'Melodies for inspiration';
+    this.title.textContent = title; this.box.setAttribute('aria-label', title);
+    this.recordButton.textContent = beats ? 'Build' : 'Record';
+    this.recordButton.title = beats ? 'Open the Beat builder' : 'Record a melody';
     const kind = right ? 'bottom' : 'right';
     if (this.dockButton.dataset.kind !== kind) {
       this.dockButton.dataset.kind = kind; this.dockButton.innerHTML = dockIcon(kind);
@@ -34,8 +39,10 @@ export class MelodiesPanel {
     const scrolled = this.scroll.scrollTop;
     this.cards = new Map();
     const parts = [];
-    if (!list.length) parts.push(el('p', { textContent: 'Nothing here yet. Right-click a clip and choose "Add to Melodies for inspiration".' }));
-    for (const group of grouped(list)) {
+    const shown = this.shown();
+    if (!shown.length) parts.push(el('p', { textContent: beats ? 'Nothing here yet. Save a beat from the Beat builder, or right-click a drum clip.'
+      : 'Nothing here yet. Right-click a clip and choose "Add to Melodies for inspiration".' }));
+    for (const group of grouped(shown)) {
       if (group.headed) { const h = el('h4', { textContent: group.category || 'No category' }); h.dataset.category = group.category; parts.push(h); }
       parts.push(el('div', { className: 'ml-grid' }, ...group.items.map((m) => this.card(m))));
     }
@@ -43,6 +50,8 @@ export class MelodiesPanel {
     this.scroll.scrollTop = scrolled;
     this.drawAll();
   }
+
+  shown() { return this.list.filter((m) => !!m.beat === this.beats); }
 
   card(m) {
     const bars = m.clip.length / Math.max(1, this.bar), whole = Math.abs(bars - Math.round(bars)) < 0.01;
@@ -69,10 +78,11 @@ export class MelodiesPanel {
   }
 
   menu(m, x, y) {
-    const names = categoriesOf(this.list);
+    const names = categoriesOf(this.shown());
     popupMenu(x, y, [
       [m.id === this.playing ? 'Stop' : 'Listen', () => this.hooks.preview(m.id)],
       ['Add to the active track', () => this.hooks.add(m.id)],
+      ['Edit...', () => this.hooks.open(m.id)],
       ['Rename...', () => this.hooks.rename(m.id, x, y)],
       ['Category', { sub: [['No category', () => this.hooks.category(m.id, ''), { checked: !m.category }],
         ...names.map((n) => [n, () => this.hooks.category(m.id, n), { checked: m.category === n }]),

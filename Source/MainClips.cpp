@@ -85,22 +85,6 @@ void MainComponent::toggleMuteSelectedClips()
     timeline.repaint();
 }
 
-void MainComponent::toggleArpSelectedClips()
-{
-    const auto sel = timeline.allSelected();
-    if (tracksLocked() || sel.empty())
-        return;
-    bool allOn = true;
-    for (const auto& [t, i] : sel)
-        if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].arp)
-            allOn = false;
-    for (const auto& [t, i] : sel)
-        if (SongEdit::validClip(song, t, i))
-            song.tracks[(size_t) t].clips[(size_t) i].arp = !allOn;
-    publishSong();
-    timeline.repaint();
-}
-
 void MainComponent::showClipMenu()
 {
     const auto sel = timeline.allSelected();
@@ -121,14 +105,15 @@ void MainComponent::showClipMenu()
             if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].muted)
                 allMuted = false;
         m.addItem(193, allMuted ? "Unmute" : "Mute", true, allMuted);
-        bool allArp = true;
-        for (const auto& [t, i] : sel)
-            if (SongEdit::validClip(song, t, i) && !song.tracks[(size_t) t].clips[(size_t) i].arp)
-                allArp = false;
-        m.addItem(196, "Arpeggiate (ARP)", true, allArp);   // uses the ARP settings of the clip's lane / track
         m.addItem(198, "Override sound settings...", true, clipPanelOpen);
     }
     m.addItem(901, "Add to Melodies for inspiration");
+    if (SongEdit::validClip(song, timeline.selectedClipTrack, timeline.selectedClip)
+        && song.tracks[(size_t) timeline.selectedClipTrack].instrument == Instrument::drums)
+    {
+        m.addItem(904, "Edit in Beat builder", sel.size() == 1);
+        m.addItem(905, "Add to Beats for inspiration");
+    }
     m.addSeparator();
     m.addItem(13, "Duplicate");
     m.addItem(14, "Split at playhead");
@@ -360,6 +345,22 @@ void MainComponent::pasteClip()
         pasteClipAt(target, target == from ? lane : 0, held, true);
         return;
     }
+    // One clip copied and a different one highlighted: ask where it goes.
+    if (const int t = timeline.selectedClipTrack, i = timeline.selectedClip;
+        clipboardGroup.size() <= 1 && SongEdit::validClip(song, t, i)
+        && !SongEdit::sameNotes(clipboardClip, song.tracks[(size_t) t].clips[(size_t) i]))
+    {
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::AlertWindow::showYesNoCancelBox(juce::MessageBoxIconType::QuestionIcon, "Paste",
+            "Paste the copied notes into the highlighted clip, or paste the copied clip after it?",
+            "Into the clip", "After the clip", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe, t, i](int result)
+            {
+                if (safe != nullptr && (result == 1 || result == 2))
+                    safe->pasteAtClip(t, i, result == 1);
+            }));
+        return;
+    }
     if (clipboardProjectKey != activeProjectKey())   // copied in another project: same place, on the highlighted track
     {
         auto group = clipboardGroup;
@@ -415,6 +416,31 @@ void MainComponent::pasteClip()
         return;
     timeline.selectedClipTrack = r.track;
     timeline.selectedClip = r.clip;
+    publishSong();
+    showPasted({ { r.track, r.clip } });
+}
+
+// The answer to the question of pasteClip.
+void MainComponent::pasteAtClip(int t, int i, bool into)
+{
+    if (tracksLocked() || !haveClipboardClip || !SongEdit::validClip(song, t, i))
+        return;
+    const Clip marked = song.tracks[(size_t) t].clips[(size_t) i];
+    if (into)
+    {
+        const bool all = SongEdit::pasteNotesInto(song, clipboardClip, t, i);
+        refreshRollIfShowing(t, i);
+        publishSong();
+        timeline.repaint();
+        sayStatus(all ? "Notes pasted into the clip" : "Notes pasted into the clip; those past its end are silent (no room to make it longer)");
+        return;
+    }
+    const auto r = SongEdit::pasteClip(song, clipboardClip, t, marked.start + marked.length, marked.lane);
+    if (!r)
+        return;
+    timeline.selectedClipTrack = r.track;
+    timeline.selectedClip = r.clip;
+    timeline.extraSel.clear();
     publishSong();
     showPasted({ { r.track, r.clip } });
 }
@@ -518,7 +544,9 @@ bool MainComponent::loopRange(double& lo, double& hi) const
         hi = markTo;
         return true;
     }
-    if (const int k = SongEdit::sectionOfClips(song, lastSolo); k >= 0)
+    if (loopTag != 0 && lastSolo.empty())
+        return false;
+    if (const int k = loopTag != 0 ? -1 : SongEdit::sectionOfClips(song, lastSolo); k >= 0)
     {
         lo = song.sections[(size_t) k].start;
         hi = song.sections[(size_t) k].end;
@@ -544,6 +572,142 @@ bool MainComponent::loopRange(double& lo, double& hi) const
     lo = 0.0;
     hi = std::ceil(end / bar - 1.0e-9) * bar;
     return hi > lo + 0.25;
+}
+
+int MainComponent::loopedTrack() const
+{
+    if (loopTag != 0)
+        for (int t = 0; t < (int) song.tracks.size(); ++t)
+            if (song.tracks[(size_t) t].loopTag == loopTag)
+                return t;
+    return -1;
+}
+
+// The track the Loop button means as a whole; -1: none, it goes by the highlighted clips.
+int MainComponent::trackForLoop() const
+{
+    if (sequencer.isRecording())
+        return -1;
+    auto sel = timeline.allSelected();
+    std::sort(sel.begin(), sel.end());
+    if (trackActive && armedTrack >= 0 && armedTrack < (int) song.tracks.size() && (timeline.headerPicked || sel.empty())
+        && ! song.tracks[(size_t) armedTrack].clips.empty())
+        return armedTrack;
+    if (sel.size() >= 2 && sel == SongEdit::clipsOfLane(song, sel.front().first, -1))
+        return sel.front().first;
+    return -1;
+}
+
+int MainComponent::laneForLoop(int t) const
+{
+    const bool picked = trackActive && t == armedTrack && (timeline.headerPicked || timeline.allSelected().empty());
+    return picked && timeline.pickedLane >= 1 && ! SongEdit::clipsOfLane(song, t, timeline.pickedLane).empty() ? timeline.pickedLane : -1;
+}
+
+// The Loop button is lit when what is selected has the LOOP flag (or when the loop is not taken from clips at all).
+bool MainComponent::loopButtonLit() const
+{
+    if (! loopEnabled || noteLoop || timeline.loopClips.empty())
+        return loopEnabled;
+    auto sel = timeline.allSelected();
+    sel.erase(std::remove_if(sel.begin(), sel.end(), [this](const std::pair<int, int>& p) { return ! SongEdit::validClip(song, p.first, p.second); }), sel.end());
+    if (trackActive && armedTrack >= 0 && armedTrack < (int) song.tracks.size() && (timeline.headerPicked || sel.empty()))
+        return loopedTrack() == armedTrack && (loopTagLane < 0 || loopTagLane == timeline.pickedLane);
+    auto looped = lastSolo;
+    std::sort(looped.begin(), looped.end());
+    std::sort(sel.begin(), sel.end());
+    return std::includes(looped.begin(), looped.end(), sel.begin(), sel.end());
+}
+
+// "Loop track" / "Loop lane" in a track header's menu, and the LOOP chip there.
+void MainComponent::toggleLoopScope(int t, int lane)
+{
+    if (sequencer.isRecording() || t < 0 || t >= (int) song.tracks.size())
+        return;
+    if (loopEnabled && loopedTrack() == t && loopTagLane == lane)
+    {
+        loopEnabled = false;
+        loopButton.setToggleState(false, juce::dontSendNotification);
+        updateLoop();
+        return;
+    }
+    const auto clips = SongEdit::clipsOfLane(song, t, lane);
+    if (clips.empty())
+        return;
+    stopNoteLoop();
+    timeline.headerPicked = false;   // (the Loop button now switches this off again)
+    markFrom = markTo = -1.0;   // replaces a range set by hand
+    loopTag = ++lastLoopTag;
+    loopTagLane = lane;
+    const auto name = song.tracks[(size_t) t].name;
+    auto mark = [this, t, &name](Song& s)   // (also the undo states, so an undo keeps the loop)
+    {
+        if (t < (int) s.tracks.size() && s.tracks[(size_t) t].name == name)
+            s.tracks[(size_t) t].loopTag = loopTag;
+    };
+    mark(song);
+    mark(committed);
+    for (auto* stack : { &undoStack, &redoStack })
+        for (auto& s : *stack)
+            mark(s);
+    loopEnabled = true;
+    loopButton.setToggleState(true, juce::dontSendNotification);
+    timeline.highlight(clips);
+    lastSolo = clips;
+    updateLoop();
+    double lo = 0.0, hi = 0.0;
+    if (! sequencer.isPlaying() && loopRange(lo, hi))
+        seek(lo);
+}
+
+// Keeps lastSolo on the same clips while Loop is on, whatever happens to their numbers.
+void MainComponent::followLoopClips()
+{
+    if (loopTag != 0)
+    {
+        if (const int t = loopedTrack(); loopEnabled && t >= 0)
+        {
+            lastSolo = SongEdit::clipsOfLane(song, t, loopTagLane);   // whatever it holds now
+            loopMarks.clear();
+            loopMarked.clear();
+            loopMarkProject = activeProjectKey();
+            return;
+        }
+        loopTag = 0;
+        if (loopEnabled && loopMarkProject == activeProjectKey())   // the looped track is gone
+        {
+            loopEnabled = false;
+            loopButton.setToggleState(false, juce::dontSendNotification);
+            lastSolo.clear();
+        }
+    }
+    if (! loopEnabled || loopMarkProject != activeProjectKey())
+    {
+        if (loopEnabled && loopMarkProject >= 0)
+            lastSolo = timeline.allSelected();   // (another project: its own clips)
+        loopMarks.clear();
+        loopMarked.clear();
+        loopMarkProject = loopEnabled ? activeProjectKey() : -1;
+        if (! loopEnabled)
+            return;
+    }
+    if (lastSolo != loopMarked)   // switched on just now, or "Loop section" chose other clips
+    {
+        loopMarks.clear();
+        for (const auto& [t, i] : lastSolo)
+            if (SongEdit::validClip(song, t, i))
+                loopMarks.push_back({ t, i, song.tracks[(size_t) t].clips[(size_t) i] });
+    }
+    lastSolo.clear();
+    for (auto it = loopMarks.begin(); it != loopMarks.end();)
+        if (SongEdit::followClip(song, *it))
+        {
+            lastSolo.emplace_back(it->track, it->clip);
+            ++it;
+        }
+        else
+            it = loopMarks.erase(it);
+    loopMarked = lastSolo;
 }
 
 // From the first to the end of the last looped note. False when none is left (deleted, or another project).
@@ -638,6 +802,7 @@ void MainComponent::setLoopMark(double beat, int what)
         markFrom = markTo = -1.0;
     if (what != 2 && markFrom >= 0.0 && markTo > markFrom)   // both ends set: loop it
     {
+        loopTag = 0;
         loopEnabled = true;
         loopButton.setToggleState(true, juce::dontSendNotification);
         if (!sequencer.isPlaying())
@@ -652,6 +817,7 @@ void MainComponent::startNoteLoop(int track, int clip, const std::vector<int>& n
 {
     if (sequencer.isRecording() || !SongEdit::validClip(song, track, clip) || notes.empty())
         return;
+    loopTag = 0;
     dropLoopedMarks();
     for (auto* s : { &song, &committed })   // (also the undo baseline: undoing an edit made during the loop keeps it)
         if (SongEdit::validClip(*s, track, clip))
@@ -711,7 +877,22 @@ void MainComponent::updateLoop()
     if (noteLoop && !noteRange(lo, hi))   // the looped notes are gone
         stopNoteLoop();
     showLoopMarks();
+    followLoopClips();
     loopActive = loopEnabled && loopRange(lo, hi);
+    {
+        // The clips the loop is taken from get a LOOP label (not with a range set by hand, or looped notes).
+        const auto looped = loopActive && !noteLoop && !(markFrom >= 0.0 && markTo > markFrom) ? lastSolo : std::vector<std::pair<int, int>>();
+        const int headTrack = loopActive && !noteLoop ? loopedTrack() : -1;
+        const int headLane = headTrack >= 0 ? loopTagLane : -1;
+        if (looped != timeline.loopClips || headTrack != timeline.loopTrack || headLane != timeline.loopLane)
+        {
+            timeline.loopTrack = headTrack;
+            timeline.loopLane = headLane;
+            timeline.loopClips = looped;
+            timeline.repaint();
+        }
+    }
+    loopButton.setToggleState(loopButtonLit(), juce::dontSendNotification);
     sequencer.setLoop(loopActive, lo, hi);
     if (loopActive && sequencer.isPlaying() && !sequencer.isRecording())
     {
@@ -731,6 +912,7 @@ void MainComponent::loopSection(int i)
         return;
     stopNoteLoop();
     markFrom = markTo = -1.0;   // the section replaces a range set by hand
+    loopTag = 0;
     timeline.highlight(clips);
     lastSolo = clips;   // (also while another loop is running)
     loopEnabled = true;
@@ -746,6 +928,45 @@ void MainComponent::toggleLoop()
     {
         stopNoteLoop();   // switching Loop off brings everything else back
         return;
+    }
+    // A whole track is meant (its header was clicked, or all its clips are highlighted): Loop goes on or off for the track.
+    const int whole = trackForLoop(), lane = whole >= 0 ? laneForLoop(whole) : -1;
+    const bool wholeLooped = whole >= 0 && loopEnabled && loopedTrack() == whole && loopTagLane == lane;
+    if (lane >= 0 && loopEnabled && loopedTrack() == whole && loopTagLane < 0)   // a lane of a looped track: only it loses the flag
+    {
+        const auto all = SongEdit::clipsOfLane(song, whole, -1), mine = SongEdit::clipsOfLane(song, whole, lane);
+        std::vector<std::pair<int, int>> rest;
+        std::set_difference(all.begin(), all.end(), mine.begin(), mine.end(), std::back_inserter(rest));
+        loopTag = 0;
+        lastSolo = rest;
+        loopEnabled = ! rest.empty();
+        updateLoop();
+        return;
+    }
+    if (whole >= 0 && ! wholeLooped && (loopEnabled || ! (markFrom >= 0.0 && markTo > markFrom)))
+        return toggleLoopScope(whole, lane);
+    // With Loop on, highlighted clips that have it lose it, and the others keep it. A clip without it gets the loop instead.
+    if (! wholeLooped && loopEnabled && ! timeline.loopClips.empty())
+    {
+        auto wanted = timeline.allSelected();
+        wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [this](const std::pair<int, int>& p) { return ! SongEdit::validClip(song, p.first, p.second); }), wanted.end());
+        auto looped = lastSolo;
+        std::sort(looped.begin(), looped.end());
+        std::sort(wanted.begin(), wanted.end());
+        if (! wanted.empty() && wanted != looped)
+        {
+            std::vector<std::pair<int, int>> next = wanted;   // moves to the highlighted clips
+            if (std::includes(looped.begin(), looped.end(), wanted.begin(), wanted.end()))
+            {
+                next.clear();   // taken off them
+                std::set_difference(looped.begin(), looped.end(), wanted.begin(), wanted.end(), std::back_inserter(next));
+            }
+            loopTag = 0;   // (no longer a whole track or lane)
+            lastSolo = next;
+            loopButton.setToggleState(true, juce::dontSendNotification);
+            updateLoop();
+            return;
+        }
     }
     loopEnabled = !loopEnabled;
     loopButton.setToggleState(loopEnabled, juce::dontSendNotification);

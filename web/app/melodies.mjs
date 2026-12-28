@@ -14,11 +14,13 @@ export function readEntry(e) {
   const song = e?.melody && typeof e.melody === 'object' ? M.parseProject(e.melody) : null;
   const sound = song?.tracks[0];
   if (!sound?.clips.length) return null;
-  return { id: idOf(e), name: typeof e.name === 'string' ? e.name : 'Melody', category: typeof e.category === 'string' ? e.category : '', sound, clip: sound.clips[0] };
+  return { id: idOf(e), beat: !!e.beat, name: typeof e.name === 'string' ? e.name : 'Melody', category: typeof e.category === 'string' ? e.category : '', sound, clip: sound.clips[0] };
 }
 export const readAll = (doc) => doc.entries.map(readEntry).filter(Boolean);
 
-export const newEntry = (name, sound, now = Date.now(), id = newId()) => ({ id, name, changed: now, melody: M.projectToObject({ ...M.newSong(), tracks: [sound] }) });
+// `beat`: one of "Beats for inspiration" (the same collection, shown apart).
+export const newEntry = (name, sound, now = Date.now(), id = newId(), beat = false) =>
+  ({ id, name, changed: now, ...(beat ? { beat: true } : {}), melody: M.projectToObject({ ...M.newSong(), tracks: [sound] }) });
 
 // The sound and clip of clip i of a track, as a melody keeps them.
 export function melodySound(tr, i) {
@@ -29,9 +31,13 @@ export function melodySound(tr, i) {
 export const melodyName = (sound, number) => sound.clips[0]?.name || instrumentLabel(sound.instrument) + ' ' + number;
 
 // New ones go in front (the newest first), one after the other. `sounds`: tracks of one clip each.
-export function addMelodies(doc, sounds, now = Date.now()) {
+export function addMelodies(doc, sounds, now = Date.now(), beats = false) {
   const entries = [...doc.entries];
-  for (const sound of sounds) entries.unshift(newEntry(melodyName(sound, readAll({ entries }).length + 1), sound, now));
+  for (const sound of sounds) {
+    const number = readAll({ entries }).filter((m) => m.beat === beats).length + 1;
+    const name = beats ? sound.clips[0]?.name || 'Beat ' + number : melodyName(sound, number);
+    entries.unshift(newEntry(name, sound, now, newId(), beats));
+  }
   return document(entries, doc.deleted, doc.ordered);
 }
 
@@ -46,6 +52,14 @@ const change = (doc, id, fn, now) => {
 };
 export const renameMelody = (doc, id, name, now = Date.now()) => (name ? change(doc, id, (e) => { e.name = name; }, now) : null);
 export const setCategory = (doc, id, category, now = Date.now()) => change(doc, id, (e) => { if (category) e.category = category; else delete e.category; }, now);
+
+// An edited melody or beat takes the old one's place; null: it is not there (any more).
+export function replaceSound(doc, id, sound, now = Date.now()) {
+  const k = doc.entries.findIndex((e) => idOf(e) === id);
+  if (k < 0) return null;
+  const next = { ...doc.entries[k], id, changed: now, melody: M.projectToObject({ ...M.newSong(), tracks: [sound] }) };
+  return document(doc.entries.map((e, i) => (i === k ? next : e)), doc.deleted, doc.ordered);
+}
 
 // A card dropped on another takes its place, and its category.
 export function moveMelody(doc, id, toId, now = Date.now()) {

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "TrackEq.h"
 #include "Music.h"
 #include "MidiEvent.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,7 @@ struct Note
     int pitch = 60;
     float velocity = 0.8f; // 0..1
     bool muted = false;    // a muted note stays in the clip but is not played
+    std::uint64_t tone = 0;   // drums: this hit's own settings (see packDrumTone); 0: as its pad sounds
     int src = -1;          // only while several clips are edited together (ClipGroup): which clip of the group the note belongs to; never saved
     bool looped = false;   // only while single notes are looped on their own: this is one of them; never saved
 };
@@ -418,6 +421,7 @@ struct Track
     std::vector<std::vector<AutoPoint>> laneAuto;   // optional volume line per take lane (index = lane); a lane with a line is mixed on its own
     Arp arp;
     bool collapsed = false;               // shown as a slim row in the timeline
+    int loopTag = 0;                      // not saved: marks the track Loop is set on as a whole (or one of its lanes)
     std::vector<int> drumOrder;           // drum tracks: the pad shown on each row of the Notes / Steps view, lowest row first (empty = standard order)
     int minLanes = 1;                     // lanes added by hand stay, even without clips
     int autoSlot = -1;                    // saved: the palette slot this track was given for "different colour per track" (stays with the track)
@@ -425,6 +429,7 @@ struct Track
     int colour = -1;                      // colour swatch (see Palette); -1 = the default colour, the same for every track
     Env env;                              // envelope of the current instrument
     SoundPatch patch;
+    Eq eq;                                // the equalizer of the Sound view
     std::vector<std::pair<int, Env>> envStash;   // custom envelopes of the other instruments this track used (instrument id, env)
 };
 
@@ -559,10 +564,27 @@ inline bool arpAffects(const Track& t, int clip)
         return false;
     if (t.clips[(size_t) clip].arp)
         return true;
-    if (t.instrument == Instrument::vst)   // (lane arpeggiators don't reach a hosted plugin)
-        return t.arp.on;
     const auto cfg = slotCfg(t, clipSlot(t, clip));
     return cfg.ownArp ? cfg.arp.on : t.arp.on;
+}
+
+// The Windows app has no ARP switch on a clip any more (the clip's sound settings override the arpeggiator instead): a clip
+// saved with it becomes an override where it would otherwise stop being arpeggiated. An override that is already there wins.
+inline void clipArpToOverride(Track& t)
+{
+    for (auto& c : t.clips)
+    {
+        if (! c.arp)
+            continue;
+        c.arp = false;
+        const auto& lane = laneSettingsOf(t, c.lane);
+        const Arp& followed = lane.ownArp ? lane.arp : t.arp;
+        if (c.over.ownArp || followed.on)
+            continue;
+        c.over.ownArp = true;
+        c.over.arp = followed;
+        c.over.arp.on = true;
+    }
 }
 
 // ---- Takes: clips of one track that overlap in time sit on separate lanes.

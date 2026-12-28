@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "FloatWindow.h"
 #include "Sequencer.h"
 #include "../engine/Song.h"
 #include <functional>
@@ -16,6 +17,7 @@
 #include "MelodiesPanel.h"
 #include "MelodyPreview.h"
 #include "MelodyRecorderPanel.h"
+#include "BeatBuilderPanel.h"
 #include "MidiLearn.h"
 #include "MixerPanel.h"
 #include "EffectInfo.h"
@@ -152,7 +154,6 @@ private:
     void stopAll();
     void finalizeRecording();
     void toggleMuteSelectedClips();
-    void toggleArpSelectedClips();
     void selectAllClips();
     void openClipSoundPanel();       // side panel: tone / envelope / pan / ARP of the highlighted clips
     void closeClipSoundPanel();
@@ -186,7 +187,7 @@ private:
     void setTrackInstrument(int t, Instrument instrument);
     void openInstrumentPicker(int t);
     void showInstrumentList(InstrumentPicker& list, int t);   // fills `list` with the instruments for track t
-    void setInstrumentDock(bool on);                          // the instrument list stuck to the right side
+    void setInstrumentDock(bool on, bool bottom = false, bool floating = false);   // the instrument list at the right, the bottom, or in a window of its own
     void refreshInstrumentDock();
 
     // Effects
@@ -200,12 +201,38 @@ private:
     void layoutEffectsPopup();
     void toggleMixer();
     void toggleSound();                 // the knobs for the highlighted track
-    void pinSound(bool pin, bool right = false);            // docked at the bottom, or floating again
+    void pinSound(bool pin, bool right = false, bool floating = false);   // docked, in a window of its own, or a popup again (pin false)
+
+    // Undocked views as windows of their own (MainFloat.cpp).
+    void syncFloating();
+    void applyFloating();
+    void closeFloating();
+    juce::Rectangle<int> floatPlace(int which) const;   // 0 instruments, 1 Sound view, 2 Melodies / Beats
+    struct FloatKeys : juce::KeyListener   // keys pressed in those windows work as in the main one
+    {
+        explicit FloatKeys(MainComponent& o) : owner(o) {}
+        bool keyPressed(const juce::KeyPress& k, juce::Component*) override { return owner.keyPressed(k); }
+        bool keyStateChanged(bool down, juce::Component*) override          { return owner.keyStateChanged(down); }
+        MainComponent& owner;
+    };
+    FloatKeys floatKeys { *this };
+    bool listFloat = false, soundFloat = false, melodiesFloat = false, floatSyncPending = false;
+    juce::Rectangle<int> listPlace, soundPlace, melodyPlace;
+    std::unique_ptr<FloatWindow> listWindow, soundWindow, melodyWindow;
     void placeSoundPopup();
     void confirmDeleteTrack(int track);
     int defaultClipFor(int track) const;
     void showNotesForTrack(int track);
     void endInstrumentTrial();
+    void tryFavourite(const Track& sound, int t);   // the engine plays track t with this sound; the song stays as it is
+    void endFavouriteTrial();
+    bool favouriteTrial = false;
+    // A plugin favourite being tried sits in the track's instrument slot; the track's own instance waits here.
+    bool tryPlugin(const Track& sound, int t);   // false: it cannot be loaded
+    void endPluginTrial();
+    int trialPluginTrack = -1;
+    std::string trialPluginId, trialPluginState;
+    std::unique_ptr<juce::AudioPluginInstance> trialHeld;
     void openEffectPicker(int t, bool belowHeader = false, bool thenShowPanel = false, int lane = -1, bool pluginsOnly = false);
     void addEffect(int t, EffectType type, int lane = -1);
     void syncEffects();   // push every track's effect chain to the audio engine
@@ -238,6 +265,7 @@ private:
     void copySelectedClip();
     void cutSelectedClip();
     void pasteClip();
+    void pasteAtClip(int track, int clip, bool into);
     void pasteClipAt(int track, int lane, double beat, bool moveOthers = false);   // at a right-clicked place of a lane
     void moveTrack(int from, int to);
     void combineSelectedClips();
@@ -420,10 +448,10 @@ private:
     bool melodiesOpen = false, melodiesRight = true;
     int melodyW = 300, melodyWAtDragStart = 300;
     void showMelodies(bool open);
-    bool saveMelodies(const juce::StringArray& removed = {});   // false: not saved (the user was told)
+    bool saveMelodies(const juce::StringArray& removed = {}, const juce::StringArray& rewritten = {});   // false: not saved (the user was told)
     void reloadMelodies();                // the list as the file has it now; the start markers stay
     int melodyIndex(const juce::String& id) const;               // -1: not (or no longer) in the list
-    void addSelectionToMelodies();
+    void addSelectionToMelodies(bool asBeats = false);
     void addMelody(int index, int track, int lane, double beat);
     void renameMelody(int index);
     void setMelodyCategory(int index, const juce::String& category);
@@ -448,6 +476,26 @@ private:
     void recorderRecord(bool append = true);   // record (more of the take, or a new one), or stop
     void recorderPlay();     // play the take, or stop
     void saveRecordedMelody();
+    void editMelody(int index);           // in the recorder
+    void showMelodyRecorder(Track sound);
+    bool placeClip(const Track& sound, Clip clip, int track, int lane, double beat);
+    // The Beat builder (MainBeat.cpp).
+    BeatMaker beatMaker;
+    juce::AudioSourcePlayer beatPlayer;
+    BeatBuilderPanel beatPanel { beatMaker };
+    std::atomic<bool> beatOpen { false };
+    void openBeatBuilder();
+    bool showBeatBuilder(Track sound);
+    void beatShown(const juce::String& title, const juce::String& addTip);
+    void editBeatClip(int track, int clip);   // a drum clip of the project
+    void editBeat(int index);                 // one of "Beats for inspiration"
+    void keepBeat();
+    void toggleInspiration(bool beats);
+    int beatTrack = -1, beatClip = -1, beatSavedRevision = 0;
+    juce::String beatEditId;
+    void closeBeatBuilder(bool keepQuestion = true);
+    void addBeat();
+    juce::String recorderEditId;          // of the melody being edited
     void chooseRecorderInstrument(int id);
     static std::vector<InstrumentPicker::Item> builtInInstruments();
 
@@ -455,6 +503,9 @@ private:
     InstrumentPicker dock;            // the same list, docked
     int dockW = InstrumentPicker::dockWidth;   // dragged at its left edge
     bool instrumentDock = false;
+    bool instrumentDockBottom = false;   // docked at the bottom, not at the right
+    int dockH = 350, dockHAtDragStart = 350;
+    PanelGrip dockGrip;                  // at the top of the list docked at the bottom
     bool instrumentDockClosed = false;   // docked, but closed with its x: the instrument name or I brings it back
     void closeInstrumentDock();
     juce::String dockShown;           // what it was filled for
@@ -543,6 +594,18 @@ private:
     std::pair<int, int> clipSolo { -1, -1 };      // middle click on a clip: only that clip is played, until playback stops
     void clearClipSolo();
     std::vector<std::pair<int, int>> lastSolo;   // the highlighted clips (the Loop button repeats them); they do not affect playback
+    // With Loop on those are kept as they were when it was switched on, and followed through edits.
+    std::vector<SongEdit::ClipMark> loopMarks;
+    std::vector<std::pair<int, int>> loopMarked;   // lastSolo as the marks were last taken from it
+    int loopMarkProject = -1;
+    void followLoopClips();
+    // Loop set on a whole track (lane -1) or one take lane: it keeps repeating whatever clips that holds. 0: not set.
+    int loopTag = 0, loopTagLane = -1, lastLoopTag = 0;
+    int loopedTrack() const;
+    int trackForLoop() const;
+    int laneForLoop(int track) const;   // the take lane (from the second on) that is meant; -1: the whole track
+    bool loopButtonLit() const;
+    void toggleLoopScope(int track, int lane);
     double stopAtBeat = -1.0;          // playback stops here (end of the selected clip), -1 = off
     bool wasPlayingForStop = false;
     FlatLook flatLook;   // must outlive the controls that use it

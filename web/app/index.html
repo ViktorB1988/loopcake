@@ -77,7 +77,7 @@
  #arp label{display:flex;align-items:center;gap:8px;color:var(--dim)} #arp label span{width:64px} #arp select,#arp input[type=range]{flex:1}
  #arp input{accent-color:var(--accent)} #arp .hint{color:var(--dim);font-size:12px}
  #picker,#dock{display:none;position:fixed;left:8px;width:340px;max-width:calc(100vw / var(--ui,1) - 16px);flex-direction:column;background:var(--rowWhite);border:1px solid var(--accent);border-radius:8px;z-index:10;box-shadow:0 8px 24px #0008}
- .picker .top{display:flex;align-items:center;gap:4px;margin:8px} .picker .pin{margin-left:auto} .picker .pin,.picker .shut{flex:0 0 28px;height:22px;padding:0;display:flex;align-items:center;justify-content:center} .phone .picker input{flex:1} .picker input{flex:0 1 calc((100% - 60px) / 2);min-width:120px;box-sizing:border-box;height:30px;font:13px system-ui,sans-serif;line-height:normal;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
+ .picker .top{display:flex;align-items:center;gap:4px;margin:8px} .picker .pin{margin-left:auto} .picker .pin+.pin{margin-left:0} .picker .pin,.picker .shut{flex:0 0 28px;height:22px;padding:0;display:flex;align-items:center;justify-content:center} .phone .picker input{flex:1} .picker input{flex:0 1 calc((100% - 60px) / 2);min-width:120px;box-sizing:border-box;height:30px;font:13px system-ui,sans-serif;line-height:normal;background:var(--control);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px}
  .picker{--row:19px} .picker>*{flex:0 0 auto}
  .picker .list{flex:0 1 auto;min-height:0;overflow:auto;padding:6px 6px 0;color:var(--dim);border-top:1px solid color-mix(in srgb,var(--panelEdge) 60%,transparent)} .picker .list:focus{outline:none}
  .picker .grid{position:relative;margin-bottom:6px}
@@ -97,8 +97,9 @@
 @keyframes bars{to{height:12px}}
 @media (pointer:coarse){ .picker{--row:44px} .picker .top input{height:44px} }
  .phone .picker{--row:40px} .phone .pin{display:none}
+ body.docklow #dock{position:static;flex:0 0 var(--dockh,350px);width:auto;height:auto!important;top:auto!important;max-width:none;max-height:70%;margin:0 var(--melw) 0 0;margin-right:calc(var(--colw) + var(--melw));background-image:var(--gripx);background-size:35px 2px;background-repeat:no-repeat;background-position:center 1px} body.docklow #dock.sizing,body.docklow #dock.sizing *{cursor:ns-resize}
  #dock.sizing,#dock.sizing *,#soundview.sizing,#soundview.sizing *{cursor:ew-resize}
- body{--grip:repeating-linear-gradient(180deg,color-mix(in srgb,var(--dim) 60%,transparent) 0 3px,transparent 3px 8px)}
+ body{--grip:repeating-linear-gradient(180deg,color-mix(in srgb,var(--dim) 60%,transparent) 0 3px,transparent 3px 8px);--gripx:repeating-linear-gradient(90deg,color-mix(in srgb,var(--dim) 60%,transparent) 0 3px,transparent 3px 8px)}
  /* docked at the right: the instrument list and the Sound view share the width, the background and a plain square frame */
  #dock{left:auto;right:0;width:var(--dockw,310px);box-sizing:border-box;border:1px solid var(--panelEdge);border-radius:0;box-shadow:none;z-index:9} #dock .list{flex:1 1 0} #dock .hint{margin-top:auto}
  /* (14px: the clips and the highlighted track's lines do not stick to the panels; SIDE_GAP in column.mjs) */
@@ -123,15 +124,28 @@
  .ml-play::before{content:'';width:8px;height:9px;background:var(--text);clip-path:polygon(0 0,100% 50%,0 100%)} #melodies button.ml-play.on{background:var(--accentOn)} .ml-play.on::before{height:8px;clip-path:none}
  /* ---- the melody recorder */
  #recorder{display:none;position:fixed;inset:0;z-index:27;align-items:center;justify-content:center;background:#0007} html.scaled #recorder{width:calc(100vw / var(--ui,1));height:calc(100vh / var(--ui,1))}
- .rc-box{display:grid;grid-template-columns:minmax(0,1fr) min(520px,40%);grid-template-rows:auto minmax(0,1fr) auto;gap:8px 8px;width:min(1700px,calc(100vw / var(--ui,1) - 40px));height:min(600px,calc(100vh / var(--ui,1) - 40px));box-sizing:border-box;padding:10px 12px 12px;background:var(--rowWhite);border:1px solid var(--panelEdge);border-radius:10px}
- .rc-top{grid-column:1/-1;display:flex;align-items:center;gap:10px} .rc-top b{flex:1;font-size:14px} .rc-top button{height:22px;min-height:0;padding:0 10px;font-size:12px}
+ #beat{display:none;position:fixed;inset:0;z-index:27;align-items:center;justify-content:center;background:#0007} html.scaled #beat{width:calc(100vw / var(--ui,1));height:calc(100vh / var(--ui,1))}
+.bb-box{display:flex;flex-direction:column;gap:7px;width:min(1100px,calc(100vw / var(--ui,1) - 40px));height:min(690px,calc(100vh / var(--ui,1) - 40px));box-sizing:border-box;padding:10px 12px;background:var(--rowWhite);border:1px solid var(--panelEdge);border-radius:10px}
+#beat button{min-height:0;height:26px;padding:0 10px;font-size:12px} #beat button.on,#beat button.bb-add{background:#2f6fd6;color:#fff}
+.bb-top{display:flex;align-items:center;gap:6px 24px;flex-wrap:wrap} .bb-top b{min-width:92px;font-size:14px} .bb-top span{display:flex;gap:6px} .bb-top .bb-close{margin-left:auto}
+.bb-grid{position:relative;flex:1;min-height:150px} .bb-grid canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.bb-box>small{color:var(--dim);font-size:11px}
+.bb-pads{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+#beat button.bb-pad{display:flex;flex-direction:column;align-items:center;justify-content:center;height:40px;padding:2px 3px;gap:1px;background:var(--control);border:1px solid var(--panelEdge);border-radius:6px;touch-action:none;overflow:hidden}
+.bb-pad canvas{width:20px;height:20px;flex:none} .bb-pad span{font-size:11px;line-height:13px;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#beat button.bb-pad.used{background:color-mix(in srgb,#2f6fd6 35%,var(--control))} #beat button.bb-pad.on{background:#2f6fd6;color:#fff} #beat button.bb-pad.edited{background:#2f6fd6;color:#fff;border:2px solid #fff} #beat button.bb-pad.drop{outline:2px solid #2f6fd6;outline-offset:-2px}
+.bb-bottom{display:flex;align-items:center;gap:6px} .bb-bottom label{flex:1;min-width:0;display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim)} .bb-bottom input,.bb-editor input[type=range]{flex:1;min-width:20px;margin:0;accent-color:#2f6fd6} .bb-bottom output{flex:0 0 52px;color:var(--text);white-space:nowrap}
+.bb-editor{position:absolute;top:6px;right:6px;width:310px;display:flex;flex-direction:column;gap:6px;padding:8px 12px 10px;background:var(--rowWhite);border:2px solid #2f6fd6;border-radius:8px;box-shadow:0 8px 24px #0008} .bb-editor[hidden]{display:none} .bb-editor.left{right:auto;left:134px}
+.bb-editor label{display:flex;align-items:center;gap:6px;font-size:12px} .bb-editor label>span{flex:0 0 70px;color:var(--dim)} .bb-editor output{flex:0 0 86px;text-align:right;white-space:nowrap} .bb-editor input[type=text]{flex:1;min-width:0;font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--panelEdge);border-radius:6px;padding:2px 6px} .bb-editor>div{display:flex;gap:8px}
+.rc-box{display:grid;grid-template-columns:minmax(0,1fr) min(520px,40%);grid-template-rows:auto minmax(0,292px) minmax(auto,1fr);gap:8px 8px;width:min(1700px,calc(100vw / var(--ui,1) - 40px));height:min(600px,calc(100vh / var(--ui,1) - 40px));box-sizing:border-box;padding:10px 12px 12px;background:var(--rowWhite);border:1px solid var(--panelEdge);border-radius:10px}
+ .rc-top{grid-column:1/-1;display:flex;align-items:center;gap:10px} .rc-top b{font-size:14px;min-width:150px} .rc-top small{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dim);font-size:11px} .rc-top button{height:22px;min-height:0;padding:0 10px;font-size:12px}
  .rc-track{position:relative;grid-column:1;grid-row:2} .rc-track canvas{position:absolute;inset:0;width:100%;height:100%}
  .rc-overview{position:relative;grid-column:2;grid-row:2/4;overflow:auto;scrollbar-width:thin} .rc-overview .grid{position:relative}
  .rc-overview .block{--row:18px} .rc-overview .kind{height:var(--row);gap:3px;padding:0 1px 0 3px;font-size:inherit;letter-spacing:-.3px}
  .rc-overview button{display:block;width:100%;height:var(--row);min-height:0;padding:0 4px 0 7px;text-align:left;font-size:inherit;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none;border:0;border-radius:3px}
  .rc-overview button:hover:not(:disabled){background:color-mix(in srgb,var(--control) 45%,transparent)}
  .rc-overview button.on,.rc-overview button.on:hover:not(:disabled){color:var(--text);font-weight:bold;background:var(--control);box-shadow:inset 3px 0 var(--accent)}
- .rc-buttons{grid-column:1;grid-row:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+ .rc-buttons{grid-column:1;grid-row:3;align-self:start;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
  .rc-buttons button{display:flex;align-items:center;justify-content:center;width:44px;height:28px;min-height:28px;padding:0} .rc-buttons button.rc-save{margin-left:auto}
  .rc-buttons button.on{background:var(--accentOn);color:var(--text)} .rc-buttons button.recording{background:color-mix(in srgb,var(--recording) 35%,transparent)} .rc-buttons button[hidden]{display:none}
  .rc-tempo{display:flex;align-items:center;gap:3px;margin-left:8px;color:var(--dim)} .rc-buttons .rc-tempo button{width:28px}
@@ -195,6 +209,8 @@
 #soundview.pinned{position:static;flex:0 0 auto;max-height:45%;border-width:1px 0 0;border-radius:0;box-shadow:none}
 .sv-instrument{flex:0 1 840px;min-width:0;display:flex;flex-direction:column;gap:4px}
 .sv-chain{flex:1 1 400px;min-width:0;display:flex;flex-direction:column;gap:4px;margin-left:8px;padding-left:8px;border-left:1px solid var(--control)}
+.sv-eq{flex:1 1 220px;min-width:180px;max-width:340px;display:flex;flex-direction:column;gap:4px;margin-left:8px;padding-left:8px;border-left:1px solid var(--control)}
+.sv-eq canvas{flex:1;width:100%;min-height:120px;height:0;touch-action:none}
 .sv-head{display:flex;align-items:center;gap:4px;min-height:24px;color:var(--dim);font-size:11.5px} .sv-head span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .sv-instrument>.sv-head span{color:var(--text);font-size:13px;font-weight:bold}
 #soundview button{padding:1px 10px;font-size:12px;min-height:0}
 #soundview .sv-head button{box-sizing:border-box;height:22px;white-space:nowrap} #soundview .sv-head button.sv-icon{flex:0 0 28px;padding:0;display:flex;align-items:center;justify-content:center} #soundview .sv-head button[hidden]{display:none}
@@ -230,6 +246,9 @@
 #soundview.side .sv-instrument,#soundview.side .sv-chain{flex:0 0 auto}
 #soundview.side .sv-instrument>.sv-head{margin-right:calc(-1 * min(var(--sbw,0px),8px))}
 #soundview.side .sv-chain{margin:4px 0 0;padding:4px 0 0;border-left:0;border-top:1px solid var(--control)}
+#soundview.side .sv-eq{flex:0 0 150px;max-width:none;margin:4px 0 0;padding:4px 0 0;border-left:0;border-top:1px solid var(--control)}
+#soundview.side .sv-eq canvas{min-height:0}
+.phone #soundview .sv-eq{flex:1 1 100%;max-width:none;margin:8px 0 0;padding:0;border:0}
 #soundview.side .sv-rows:not([hidden]){display:block;column-gap:6px} #soundview.side .sv-row{display:contents}
 @container (min-width:392px){#soundview.side .sv-rows:not([hidden]){columns:2;column-rule:1px solid color-mix(in srgb,var(--panelEdge) 55%,transparent)}}
 #soundview.side .sv-box{margin:0 0 4px;break-inside:avoid;border-top:1px solid color-mix(in srgb,var(--panelEdge) 55%,transparent)}
@@ -337,11 +356,14 @@ body.phone{height:100dvh;overscroll-behavior:none;-webkit-user-select:none;user-
 </div>
 <aside id="melodies" aria-label="Melodies for inspiration"></aside>
 <div id="recorder" role="dialog" aria-label="Record a melody"></div>
+<div id="beat" role="dialog" aria-label="Beat builder"></div>
 <div id="tabs">
  <button id="tabnotes">Notes</button><button id="tabsteps" title="Step sequencer (G)">Steps</button>
  <span class="space"></span>
  <button id="tabkb">Keyboard</button>
  <label id="masterwrap" title="Master volume">Master <input id="master" type="range" min="0" max="1" step="0.01"></label>
+ <button id="tabbeatbuilder" title="Beat builder: make a drum loop">Beat builder</button>
+ <button id="tabbeats" title="Beats for inspiration">Beats</button>
  <button id="tabmelodies" title="Melodies for inspiration">Melodies</button>
  <button id="tabmixer" title="Mixer (X)">Mixer</button>
 </div>

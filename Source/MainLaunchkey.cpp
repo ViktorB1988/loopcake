@@ -27,6 +27,10 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     juce::String inId;
 
     bool shiftDown = false;
+    // A highlighted drum track: the pads are its drums, as in the Beat builder.
+    bool funcDown = false, funcUsed = false;   // Func held: a pad erases its drum (let go unused, it is the loop button)
+    bool drumsShown = false;
+    int padPlaying[Launchkey::pads] = {};      // the note each held pad sounds (0: none)
     bool stepsShown = false;
     juce::uint32 layoutSentMs = 0;   // when we last set up the pads (the keyboard may report that back)
     int sound = 0;        // step sequencer: which drum sound, or (other instruments) semitones above middle C
@@ -38,6 +42,7 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     int knobShown[Launchkey::knobs];
     juce::String screenShown[Launchkey::knobs];   // the three lines each knob's pop-up on the keyboard's screen holds
     int playShown = -1, recordShown = -1;
+    bool beatShown = false;
 
     explicit LaunchkeyDevice(MainComponent& o) : owner(o) { forget(); }
 
@@ -121,14 +126,18 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         // While a song is exported the export drives the engine: only Shift is still followed.
         if (owner.exporting && !(e.kind == Launchkey::Kind::button && e.index == Launchkey::shift))
             return;
+        if (owner.beatOpen.load())
+            return handleBeat(e);
         switch (e.kind)
         {
             case Launchkey::Kind::drumPad:
             case Launchkey::Kind::drumPadUp: break;
             case Launchkey::Kind::stepPad:
-                if (owner.stepsOpen) toggleStep(e.index);
-                else                 selectTrack(firstPadTrack() + e.index);
+                if (owner.stepsOpen)                 toggleStep(e.index);
+                else if (drumMode() && ! shiftDown)  drumPad(e.index, e.value);
+                else                                 selectTrack(firstPadTrack() + e.index);
                 break;
+            case Launchkey::Kind::stepPadUp: releasePad(e.index); break;
             case Launchkey::Kind::knob:      turn(e.index, (float) e.value / 127.0f);
                 // Not sent back to the knob being turned: pan's dead centre would pull it back again and again.
                 knobShown[e.index] = knobPosition(e.index);
@@ -148,6 +157,162 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
             case Launchkey::Kind::none: break;
         }
         update();
+    }
+
+    bool drumMode() const { return ! owner.stepsOpen && owner.trackActive && isDrumTrack(); }
+
+    void drumPad(int pad, int velocity)
+    {
+        const int drum = BeatBuilderPanel::padDrum(pad);
+        if (funcDown)
+        {
+            funcUsed = true;
+            return eraseDrum(drum);
+        }
+        releasePad(pad);
+        padPlaying[pad] = drumFirstNote + drum;
+        owner.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOn(1, padPlaying[pad], (juce::uint8) juce::jlimit(1, 127, velocity)));
+    }
+
+    void releasePad(int pad)
+    {
+        if (padPlaying[pad] > 0)
+            owner.handleIncomingMidiMessage(nullptr, juce::MidiMessage::noteOff(1, padPlaying[pad]));
+        padPlaying[pad] = 0;
+    }
+
+    // The clip of the drum track the pads go by: the one playing; stopped, the highlighted one, else the one at the position line.
+    int drumClip() const
+    {
+        const int t = owner.armedTrack;
+        const double at = owner.sequencer.getPositionBeats();
+        if (! owner.sequencer.isPlaying() && owner.timeline.selectedClipTrack == t && SongEdit::validClip(owner.song, t, owner.timeline.selectedClip))
+            return owner.timeline.selectedClip;
+        const auto& clips = owner.song.tracks[(size_t) t].clips;
+        for (int i = (int) clips.size(); --i >= 0;)
+            if (at >= clips[(size_t) i].start && at < clips[(size_t) i].start + clips[(size_t) i].length)
+                return i;
+        return -1;
+    }
+
+    void eraseDrum(int drum)
+    {
+        if (owner.tracksLocked())
+            return say("nothing can be erased while recording");
+        const int t = owner.armedTrack, i = drumClip();
+        if (i < 0)
+            return say("no clip to erase from");
+        auto& notes = owner.song.tracks[(size_t) t].clips[(size_t) i].notes;
+        const auto before = notes.size();
+        notes.erase(std::remove_if(notes.begin(), notes.end(), [drum](const Note& n) { return drumIndex(n.pitch) == drum; }), notes.end());
+        if (notes.size() == before)
+            return;
+        owner.refreshRollIfShowing(t, i);
+        owner.publishSong();
+        owner.timeline.repaint();
+        say(drumLibrary().name(drum) + " erased");
+    }
+
+    // As in the Beat builder: white when the drum sounds, the track's colour when the clip has it (red while Func is
+    // held: these can be erased), else a faint glow.
+    int drumColour(int pad) const
+    {
+        const int t = owner.armedTrack, drum = BeatBuilderPanel::padDrum(pad), shown = drumClip();
+        const auto& clips = owner.song.tracks[(size_t) t].clips;
+        const double now = owner.sequencer.getPositionBeats();
+        bool used = false, sounding = owner.sequencer.isNoteHeld(drumFirstNote + drum);
+        for (int i = 0; i < (int) clips.size(); ++i)
+        {
+            const auto& c = clips[(size_t) i];
+            if (shown >= 0 && i != shown)
+                continue;
+            forEachClipNote(c, [&](double start, double, const Note& n)
+            {
+                if (drumIndex(n.pitch) != drum)
+                    return;
+                used = true;
+                if (owner.sequencer.isPlaying() && ! c.muted && ! n.muted && now >= start && now < start + 0.2)
+                    sounding = true;
+            });
+        }
+        return sounding ? Launchkey::white : used ? (funcDown ? Launchkey::red : trackTint(t)) : Launchkey::faint;
+    }
+
+    // While the Beat builder is open the pads are its drums, knobs 1-3 its swing, feel and strength.
+    void handleBeat(const Launchkey::Event& e)
+    {
+        auto& panel = owner.beatPanel;
+        switch (e.kind)
+        {
+            case Launchkey::Kind::stepPad:
+            case Launchkey::Kind::drumPad:
+                panel.pad(e.index, (float) e.value / 127.0f);
+                panel.refresh();
+                break;
+            case Launchkey::Kind::knob:
+                if (e.index < 3)
+                {
+                    panel.setFeel(e.index, (float) e.value / 127.0f);
+                    knobShown[e.index] = e.value;
+                }
+                break;
+            case Launchkey::Kind::button:
+                if (e.index == Launchkey::shift)
+                    shiftDown = e.value > 0;
+                else if (e.index == Launchkey::func)
+                    panel.eraseHeld = e.value > 0;
+                else if (e.value > 0 && e.index == Launchkey::play)
+                    panel.togglePlay();
+                else if (e.value > 0 && e.index == Launchkey::record && shiftDown)
+                    panel.undoStep();
+                break;
+            case Launchkey::Kind::padLayout:   // the pads stay ours to light
+                if (e.index == Launchkey::drumLayout && juce::Time::getMillisecondCounter() - layoutSentMs > 500)
+                    sendLayout();
+                break;
+            default: break;
+        }
+        update();
+    }
+
+    // The pads in the Beat builder: white when the drum sounds, its colour with hits in the loop (red while Func is
+    // held: these can be erased), else a faint glow.
+    void updateBeat()
+    {
+        const auto& panel = owner.beatPanel;
+        const int tint = Launchkey::paletteColour(beatBlue.getARGB() & 0xffffff);   // the Beat builder is blue
+        for (int i = 0; i < Launchkey::pads; ++i)
+        {
+            const int drum = BeatBuilderPanel::padDrum(i);
+            const bool used = owner.beatMaker.hasDrum(drum);
+            const int colour = panel.isSounding(drum) ? Launchkey::white : drum == panel.editedDrum() ? tint : used ? (panel.eraseHeld ? Launchkey::red : tint) : Launchkey::faint;
+            const bool pulse = drum == panel.editedDrum() && ! panel.isSounding(drum);   // the edited drum pulses
+            if (const int look = colour + (pulse ? 256 : 0); look != padShown[i])
+            {
+                padShown[i] = look;
+                padRgbShown[i] = -1;
+                out->sendMessageNow(raw(pulse ? 0x92 : 0x90, Launchkey::stepPadNote(i), colour));
+            }
+        }
+        static const char* const names[3] = { "swing", "feel", "strength" };
+        for (int k = 0; k < 3; ++k)
+        {
+            const int v = juce::jlimit(0, 127, juce::roundToInt(panel.feel(k) * 127.0f));
+            if (v != knobShown[k])
+                out->sendMessageNow(raw(0xbf, Launchkey::firstKnobCc + k, knobShown[k] = v));
+            const int percent = juce::roundToInt(k == 2 ? owner.beatMaker.strength * 100.0f : panel.feel(k) * 100.0f);
+            const juce::String value = juce::String(percent) + " %", all = "beat\n" + juce::String(names[k]) + "\n" + value;
+            if (all != screenShown[k])
+            {
+                screenShown[k] = all;
+                sendScreenText(k, 0, "Beat builder");
+                sendScreenText(k, 1, names[k]);
+                sendScreenText(k, 2, value);
+            }
+        }
+        const int playing = owner.beatMaker.isRunning() ? 21 : 0;
+        if (playing != playShown)
+            out->sendMessageNow(raw(0xb0, Launchkey::play, playShown = playing));
     }
 
     void say(const juce::String& text)
@@ -218,7 +383,7 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     {
         sound = isDrumTrack() ? (sound + by + drumPads) % drumPads : juce::jlimit(-48, 48, sound + by);
         const int pitch = stepPitch();
-        say("steps of " + (isDrumTrack() ? juce::String(drumName(drumIndex(pitch))) : juce::MidiMessage::getMidiNoteName(pitch, true, true, 4)));
+        say("steps of " + (isDrumTrack() ? drumLibrary().name(drumIndex(pitch)) : juce::MidiMessage::getMidiNoteName(pitch, true, true, 4)));
     }
 
     // The end of the last clip of the song.
@@ -243,6 +408,15 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         {
             shiftDown = down;
             return;
+        }
+        if (button == func && (funcDown || (down && drumMode())))
+        {
+            if (down)
+                funcUsed = false;
+            funcDown = down;
+            if (down || funcUsed)
+                return;
+            down = true;   // let go without a pad: what the button does otherwise
         }
         if (!down)
             return;
@@ -524,6 +698,13 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
     // Called on every timer tick: follow the view, and send whatever changed (pad colours, knob positions, buttons).
     void update()
     {
+        if (beatShown != owner.beatOpen.load())   // the Beat builder opened or closed: send everything anew
+        {
+            beatShown = ! beatShown;
+            forget();
+        }
+        if (beatShown)
+            return updateBeat();
         if (stepsShown != owner.stepsOpen)   // opened or closed in the app: the keyboard follows
         {
             stepsShown = owner.stepsOpen;
@@ -574,6 +755,15 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
         const double phase = juce::Time::getMillisecondCounterHiRes() / 2000.0;
         const float breath = std::round((float) (0.5 - 0.5 * std::cos(juce::MathConstants<double>::twoPi * phase)) * 8.0f) / 8.0f;
 
+        const bool drums = drumMode() && ! shiftDown;   // (Shift shows the track pads again)
+        if (drums != drumsShown)
+        {
+            drumsShown = drums;
+            forget();
+            if (drums && ! shiftDown)
+                say("the pads play the drums (Shift + pad: pick a track)");
+        }
+
         for (int i = 0; i < Launchkey::pads; ++i)
         {
             Launchkey::Light light;
@@ -584,6 +774,8 @@ struct MainComponent::LaunchkeyDevice : private juce::MidiInputCallback
                 light = Launchkey::stepLight(step, count, step == playStep, armed,
                                              clip != nullptr && step < count && noteAt(*clip, step) >= 0, tint);
             }
+            else if (drums)
+                light.colour = drumColour(i);
             else if (const int k = firstPadTrack() + i; k < (int) owner.song.tracks.size())
             {
                 // One pad per track in its colour: the selected one bright, the others faint, muted ones grey.

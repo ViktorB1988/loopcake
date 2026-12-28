@@ -11,7 +11,7 @@
 // A button with a picture in place of words; the words are its tooltip.
 struct RecorderButton : juce::TextButton
 {
-    enum class Icon { record, more, play, stop, click, save };
+    enum class Icon { record, more, play, stop, click, save, cut, remove, undo, add };
 
     void set(Icon i, const juce::String& tip)
     {
@@ -55,6 +55,39 @@ struct RecorderButton : juce::TextButton
             g.strokePath(p, juce::PathStrokeType(1.4f));
             g.drawLine(r.getCentreX(), r.getBottom() - 4.0f, r.getRight(), r.getY() + 2.0f, 1.6f);
             g.fillRect(r.getX() + 3.0f, r.getBottom() - 4.5f, r.getWidth() - 6.0f, 1.4f);
+        }
+        else if (icon == Icon::cut)   // scissors
+        {
+            g.drawLine(r.getX() + 3.0f, r.getY(), r.getRight() - 4.0f, r.getBottom() - 5.0f, 1.5f);
+            g.drawLine(r.getRight() - 3.0f, r.getY(), r.getX() + 4.0f, r.getBottom() - 5.0f, 1.5f);
+            g.drawEllipse(r.getX() + 0.5f, r.getBottom() - 6.0f, 5.0f, 5.0f, 1.3f);
+            g.drawEllipse(r.getRight() - 5.5f, r.getBottom() - 6.0f, 5.0f, 5.0f, 1.3f);
+        }
+        else if (icon == Icon::remove)   // a bin
+        {
+            g.fillRect(r.getX() + 1.0f, r.getY() + 2.0f, r.getWidth() - 2.0f, 1.6f);
+            g.fillRect(r.getCentreX() - 2.5f, r.getY(), 5.0f, 2.0f);
+            g.drawRect(r.getX() + 3.0f, r.getY() + 4.5f, r.getWidth() - 6.0f, r.getHeight() - 5.0f, 1.4f);
+            g.fillRect(r.getCentreX() - 0.7f, r.getY() + 7.0f, 1.4f, 6.0f);
+        }
+        else if (icon == Icon::undo)   // an arrow going back
+        {
+            juce::Path p;
+            p.startNewSubPath(r.getX() + 3.0f, r.getY() + 5.0f);
+            p.lineTo(r.getX() + 10.0f, r.getY() + 5.0f);
+            p.cubicTo(r.getRight() + 1.0f, r.getY() + 5.0f, r.getRight() + 1.0f, r.getBottom() - 1.0f, r.getX() + 8.0f, r.getBottom() - 1.0f);
+            g.strokePath(p, juce::PathStrokeType(1.6f));
+            juce::Path head;
+            head.addTriangle(r.getX(), r.getY() + 5.0f, r.getX() + 5.0f, r.getY() + 1.0f, r.getX() + 5.0f, r.getY() + 9.0f);
+            g.fillPath(head);
+        }
+        else if (icon == Icon::add)   // onto a track: an arrow down into a lane
+        {
+            g.fillRect(r.getCentreX() - 1.0f, r.getY(), 2.0f, 8.0f);
+            juce::Path head;
+            head.addTriangle(r.getCentreX() - 4.5f, r.getY() + 6.0f, r.getCentreX() + 4.5f, r.getY() + 6.0f, r.getCentreX(), r.getY() + 11.0f);
+            g.fillPath(head);
+            g.drawRoundedRectangle(r.getX(), r.getBottom() - 3.5f, r.getWidth(), 3.5f, 1.0f, 1.2f);
         }
         else   // a disk
         {
@@ -241,6 +274,12 @@ public:
                 onTempoSet();
         };
         addAndMakeVisible(tempo);
+        cut.onClick = [this] { cutAtBar(); };
+        remove.onClick = [this] { removeSelected(); };
+        undo.onClick = [this] { undoStep(false); };
+        cut.set(RecorderButton::Icon::cut, "Cut at the position bar (S)");
+        remove.set(RecorderButton::Icon::remove, "Remove the selected clip (Del)");
+        undo.set(RecorderButton::Icon::undo, "Undo (Ctrl+Z)");
         click.onClick = [this] { clickOn = ! clickOn; recorder.setMetronome(clickOn); refresh(); };
         more.set(RecorderButton::Icon::more, "Continue recording");
         save.set(RecorderButton::Icon::save, "Save to melodies");
@@ -256,8 +295,84 @@ public:
         setMouseClickGrabsKeyboardFocus(false);
     }
 
+    // The position bar: where playing starts and where S cuts.
+    double barAt() const { return recorder.isPlaying() ? recorder.position() : cursor; }
+    void setBar(double beat) { cursor = juce::jlimit(0.0, recorder.length(), beat); }
+    void cutAtBar()
+    {
+        if (recorder.cut(barAt()))
+        {
+            selected = -1;
+            refresh();
+        }
+    }
+    void removeSelected()
+    {
+        if (recorder.remove(selected))
+        {
+            selected = -1;
+            setBar(cursor);
+            refresh();
+        }
+    }
+    void undoStep(bool redo)
+    {
+        if (redo ? recorder.redo() : recorder.undo())
+        {
+            selected = -1;
+            setBar(cursor);
+            refresh();
+        }
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        dragging = false;
+        const auto track = trackArea();
+        if (recorder.isRecording() || recorder.clips().empty()
+            || ! track.withTop(track.getY() - rulerH).contains(e.getPosition()))
+            return;
+        dragging = true;
+        moveBar(e.x);
+        if (e.y >= track.getY())
+        {
+            selected = -1;
+            const double beat = beatAt(e.x);
+            const auto& clips = recorder.clips();
+            for (int i = 0; i < (int) clips.size(); ++i)
+                if (beat >= clips[(size_t) i].start && beat < clips[(size_t) i].start + clips[(size_t) i].length)
+                    selected = i;
+        }
+        refresh();
+        if (e.mods.isPopupMenu() && selected >= 0)
+        {
+            dragging = false;
+            juce::PopupMenu m;
+            m.addItem(1, "Cut here (S)");
+            m.addItem(2, "Remove clip (Del)");
+            m.showMenuAsync(juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<MelodyRecorderPanel>(this)](int id)
+            {
+                if (safe == nullptr || ! safe->isVisible())
+                    return;
+                if (id == 1) safe->cutAtBar();
+                if (id == 2) safe->removeSelected();
+            });
+        }
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (dragging && ! recorder.isRecording())
+        {
+            moveBar(e.x);
+            repaint();
+        }
+    }
+
     void opened()
     {
+        cursor = 0.0;
+        selected = -1;
+        dragging = false;
         tempo.setValue(recorder.bpm(), juce::dontSendNotification);
         recorder.setMetronome(clickOn);
         refresh();
@@ -273,8 +388,13 @@ public:
         more.setVisible(! recorder.isRecording() && recorder.hasTake());
         play.set(recorder.isPlaying() ? RecorderButton::Icon::stop : RecorderButton::Icon::play, recorder.isPlaying() ? "Stop" : "Play");
         click.set(RecorderButton::Icon::click, clickOn ? "Click is on" : "Click is off");
+        if (selected >= (int) recorder.clips().size() || recorder.isRecording())
+            selected = -1;
         play.setEnabled(! recorder.isRecording() && recorder.hasTake());
-        save.setEnabled(! recorder.isRecording() && recorder.hasTake());
+        save.setEnabled(! recorder.isRecording() && recorder.hasTake() && recorder.changed());
+        cut.setEnabled(! recorder.isRecording() && ! recorder.clips().empty());
+        remove.setEnabled(selected >= 0);
+        undo.setEnabled(! recorder.isRecording() && recorder.canUndo());
         overview.setEnabled(! recorder.isRecording());
         overview.select((int) recorder.sound().instrument);
         tempo.setEnabled(! recorder.isRecording() && ! recorder.isPlaying());
@@ -299,7 +419,7 @@ public:
         const auto b = box();
         close.setBounds(b.getRight() - 36, b.getY() + 10, 26, 22);
         overview.setBounds(b.getRight() - listW() - 8, b.getY() + 42, listW(), b.getHeight() - 50);
-        const int y = b.getBottom() - 40;
+        const int y = trackArea().getBottom() + 12;   // right under the track
         int x = b.getX() + 12;
         for (auto* button : { &record, &more, &play, &click })
             if (button != &more || (! recorder.isRecording() && recorder.hasTake()))
@@ -308,6 +428,12 @@ public:
                 x += 52;
             }
         tempo.setBounds(x + 8, y, 148, 28);
+        x += 8 + 148 + 16;
+        for (auto* button : { &cut, &remove, &undo })
+        {
+            button->setBounds(x, y, 44, 28);
+            x += 52;
+        }
         save.setBounds(trackArea().getRight() - 44, y, 44, 28);
     }
 
@@ -321,7 +447,14 @@ public:
         g.drawRoundedRectangle(b, 10.0f, 1.0f);
         g.setColour(Palette::text);
         g.setFont(juce::Font(juce::FontOptions(Palette::fs(14.0f), juce::Font::bold)));
-        g.drawText("Record a melody", box().getX() + 12, box().getY() + 12, 220, 18, juce::Justification::left);
+        g.drawText(recorder.isEditing() ? "Edit melody" : "Record a melody", box().getX() + 12, box().getY() + 12, 150, 18,
+                   juce::Justification::left);
+        g.setColour(Palette::dim);
+        g.setFont(Palette::fs(11.0f));
+        g.drawFittedText(recorder.keepsPlugin() ? "Plugin sound: heard here as Synth, kept when saved"
+                                                : "S cuts at the position bar. Click a clip and press Del to remove it.",
+                         box().getX() + 168, box().getY() + 12, juce::jmax(10, trackArea().getRight() - box().getX() - 168), 18,
+                         juce::Justification::centredLeft, 1);
 
         const auto track = trackArea();
         g.setColour(Palette::bg);
@@ -335,6 +468,8 @@ public:
             end = juce::jmax(end, n.start + n.length);
         if (recorder.isRecording())
             end = juce::jmax(end, position);
+        if (! recorder.clips().empty())
+            end = juce::jmax(end, recorder.length());
         const double shown = juce::jmax(1.0, std::ceil(end / (bar * 4.0))) * bar * 4.0;
         const auto xAt = [&](double beat) { return (float) track.getX() + (float) (beat / shown) * (float) track.getWidth(); };
         // the ruler: bar numbers, and below them the beats within each bar
@@ -362,27 +497,71 @@ public:
             g.setColour(Palette::panelEdge.withAlpha(barLine ? 0.8f : 0.25f));
             g.fillRect(xAt(k), (float) track.getY(), 1.0f, (float) track.getHeight());
         }
-        int lo = 60, hi = 72;   // an octave at least; wider as the notes need
-        if (! notes.empty())
+        // clips and notes as on the tracks
+        const auto tc = Palette::trackColour(effectiveColour(recorder.sound()));
+        const auto& clips = recorder.clips();
+        for (int i = 0; i < (int) clips.size(); ++i)
         {
-            lo = 127;
-            hi = 0;
-            for (const auto& n : notes)
-            {
-                lo = juce::jmin(lo, n.pitch);
-                hi = juce::jmax(hi, n.pitch);
-            }
+            const auto& c = clips[(size_t) i];
+            const bool chosen = i == selected;
+            const juce::Rectangle<float> r(xAt(c.start), (float) track.getY() + 2.0f,
+                                           juce::jmax(3.0f, xAt(c.start + c.length) - xAt(c.start) - 1.0f), (float) track.getHeight() - 4.0f);
+            g.setColour(tc.withAlpha(chosen ? 0.42f : 0.12f));
+            g.fillRoundedRectangle(r, 4.0f);
+            g.setColour(chosen ? Palette::text : tc.withAlpha(0.85f));
+            g.drawRoundedRectangle(chosen ? r.reduced(1.25f) : r, 4.0f, chosen ? 2.0f : 1.0f);
+            const auto title = r.withHeight(13.0f);
+            juce::Path strip;
+            strip.addRoundedRectangle(title.getX(), title.getY(), title.getWidth(), title.getHeight(), 4.0f, 4.0f, true, true, false, false);
+            g.setColour(tc.withAlpha(0.45f));
+            g.fillPath(strip);
+            g.setColour(Palette::text.withAlpha(0.95f));
+            g.setFont(juce::Font(juce::FontOptions(Palette::fs(10.5f), juce::Font::bold)));
+            if (title.getWidth() > 25.0f)
+                g.drawText(c.name.empty() ? "Clip " + juce::String(i + 1) : juce::String(c.name), (int) title.getX() + 5, (int) title.getY(),
+                           (int) title.getWidth() - 8, 13, juce::Justification::centredLeft);
         }
-        const float rows = (float) juce::jmax(12, hi - lo + 3), rowH = (float) track.getHeight() / rows;
-        const float base = (float) track.getBottom() - (rows - (float) (hi - lo + 1)) * 0.5f * rowH;
-        g.setColour(Palette::accent);
+        // whole octaves, at least three, so that a note a bit higher or lower does not change the picture
+        int lo = 127, hi = 0;
         for (const auto& n : notes)
-            g.fillRect(xAt(n.start), base - (float) (n.pitch - lo + 1) * rowH,
-                       juce::jmax(3.0f, xAt(n.start + n.length) - xAt(n.start) - 1.0f), juce::jmax(3.0f, rowH - 1.0f));
-        if ((recorder.isRecording() && position >= recorder.recordingFrom()) || (recorder.isPlaying() && position <= shown))
         {
+            lo = juce::jmin(lo, n.pitch);
+            hi = juce::jmax(hi, n.pitch);
+        }
+        if (hi < lo)
+        {
+            lo = 48;
+            hi = 83;
+        }
+        lo = lo / 12 * 12;
+        hi = hi / 12 * 12 + 11;
+        for (bool down = true; hi - lo + 1 < 36; down = ! down)
+        {
+            if (down && lo >= 12) lo -= 12;
+            else if (hi <= 115) hi += 12;
+            else lo -= 12;
+        }
+        const float top = (float) track.getY() + 19.0f, height = (float) track.getHeight() - 38.0f;
+        for (const auto& n : notes)
+        {
+            const float thick = 3.0f + 3.0f * n.velocity;   // louder = chunkier
+            const float y = top + height * (1.0f - (float) (n.pitch - lo) / (float) (hi - lo + 1));
+            const float w = juce::jmax(3.0f, xAt(n.start + n.length) - xAt(n.start));
+            auto colour = Palette::pitchColour(n.pitch).withAlpha(n.muted ? 0.4f : 0.9f);
+            if (recorder.isPlaying() && ! n.muted && position >= n.start && position < n.start + n.length)
+                colour = colour.interpolatedWith(colour.interpolatedWith(Palette::soundingNote, 0.55f), 1.0f);
+            g.setColour(colour);
+            g.fillRoundedRectangle(xAt(n.start), y - thick * 0.5f + 2.0f, w, thick, juce::jmin(thick, w) * 0.5f);
+        }
+        if (recorder.isRecording() ? position >= recorder.recordingFrom() : ! clips.empty())
+        {
+            const double at = recorder.isRecording() || recorder.isPlaying() ? juce::jlimit(0.0, shown, position) : cursor;
+            const float x = xAt(at);
             g.setColour(Palette::playhead);
-            g.fillRect(xAt(juce::jmax(0.0, position)) - 1.0f, (float) track.getY(), 2.0f, (float) track.getHeight());
+            g.fillRect(x - 1.0f, (float) track.getY(), 2.0f, (float) track.getHeight());
+            juce::Path handle;
+            handle.addTriangle(x - 5.0f, (float) track.getY() - 6.0f, x + 5.0f, (float) track.getY() - 6.0f, x, (float) track.getY() + 1.0f);
+            g.fillPath(handle);
         }
         if (recorder.isRecording() && position < recorder.recordingFrom())   // the count-in
         {
@@ -406,12 +585,28 @@ private:
         return getLocalBounds().withSizeKeepingCentre(juce::jmin(1700, getWidth() - 40), juce::jmin(600, getHeight() - 40));
     }
     // The instruments, at the right; narrower in a small window, so that the buttons under the track keep their room.
-    int listW() const { return juce::jmin(520, box().getWidth() * 2 / 5, juce::jmax(130, box().getWidth() - 440)); }
+    int listW() const { return juce::jmin(520, box().getWidth() * 2 / 5, juce::jmax(130, box().getWidth() - 620)); }
     juce::Rectangle<int> trackArea() const
     {
-        return box().reduced(12, 0).withTrimmedTop(42 + rulerH).withTrimmedBottom(52).withTrimmedRight(listW() + 4);
+        const auto r = box().reduced(12, 0).withTrimmedTop(42 + rulerH).withTrimmedBottom(52).withTrimmedRight(listW() + 4);
+        return r.withHeight(juce::jmin(r.getHeight(), maxTrackH));
     }
-    static constexpr int rulerH = 32;
+    static constexpr int rulerH = 32, maxTrackH = 260;
+    double shownBeats() const
+    {
+        const double bar = barShape().barBeats();
+        return juce::jmax(1.0, std::ceil(recorder.length() / (bar * 4.0) - 1.0e-9)) * bar * 4.0;
+    }
+    double beatAt(int x) const
+    {
+        const auto track = trackArea();
+        return (double) (x - track.getX()) / (double) juce::jmax(1, track.getWidth()) * shownBeats();
+    }
+    void moveBar(int x)   // to a quarter beat
+    {
+        setBar(std::round(beatAt(x) * 4.0) / 4.0);
+        recorder.seek(cursor);
+    }
     Song barShape() const
     {
         Song s;
@@ -419,13 +614,14 @@ private:
         s.timeSigDen = timeDen;
         return s;
     }
-    std::vector<juce::TextButton*> buttons() { return { &record, &more, &play, &click, &save, &close }; }
+    std::vector<juce::TextButton*> buttons() { return { &record, &more, &play, &click, &cut, &remove, &undo, &save, &close }; }
     void timerCallback() override
     {
         recorder.collect();
         if (recorder.playedToEnd())
         {
             recorder.stop();
+            cursor = 0.0;
             refresh();
         }
         if (recorder.isRecording() || recorder.isPlaying())
@@ -433,10 +629,12 @@ private:
     }
 
     MelodyRecorder& recorder;
-    RecorderButton record, more, play, click, save;
+    RecorderButton record, more, play, click, save, cut, remove, undo;
     juce::TextButton close;
     juce::Slider tempo;
     InstrumentOverview overview;
-    bool clickOn = false;
+    bool clickOn = false, dragging = false;
+    double cursor = 0.0;
+    int selected = -1;
     int timeNum = 4, timeDen = 4;
 };

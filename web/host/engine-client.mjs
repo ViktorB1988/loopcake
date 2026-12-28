@@ -10,6 +10,7 @@
 //   { type: 'solo', clips: [[track, clip], ...] }
 //   { type: 'midi', at, status, d1, d2 }   (at = audio-clock seconds)
 //   { type: 'panic' }
+//   { type: 'drum', pad, base, tune, length, bright, click, level }
 //   { type: 'loop', on, start, end }                          { type: 'passes', passes }   (answer to recording: false)
 //                                                             { type: 'load', load }       (once a second: percent of the audio deadline, or null)
 
@@ -76,6 +77,8 @@ export class EngineClient {
   setSoloTrack(track) { this.#send({ type: 'set', soloTrack: track }); }  // -1: all tracks
   setSoloClips(clips) { this.#send({ type: 'solo', clips }); }
   setMidiLatency(seconds) { this.#send({ type: 'set', midiLatency: seconds }); }
+  // What a drum pad sounds like: { base (-1: its own), tune, length, bright, click, level }.
+  setDrum(pad, sound) { this.#send({ type: 'drum', pad, ...sound }); }
   setPosition(beats) { this.#send({ type: 'position', beats }); }
   panic() { this.#send({ type: 'panic' }); }
   setLoop(on, start = 0, end = 0) { this.#send({ type: 'loop', on: !!on, start, end }); }
@@ -102,12 +105,12 @@ export class EngineClient {
   // Live note events. `timeStamp` is the DOMHighResTimeStamp of the input event (performance.now() scale); default: now.
   // `at` is on the clock the worklet renders on, which runs ahead of `getOutputTimestamp().contextTime` (the heard clock) by the output
   // latency; stamping with the heard clock would make every note arrive "late" and play at the next block, jittering by up to a block.
-  midi(status, d1, d2, timeStamp = performance.now()) {
+  midi(status, d1, d2, timeStamp = performance.now(), tone = 0) {
     let at = this.ctx.currentTime;
     const ts = this.ctx.getOutputTimestamp?.();
     if (ts && ts.performanceTime > 0) at = ts.contextTime + (timeStamp - ts.performanceTime) / 1000 + this.outputLatency;
     else at += (timeStamp - performance.now()) / 1000;
-    this.#send({ type: 'midi', at, status, d1, d2 });
+    this.#send({ type: 'midi', at, status, d1, d2, ...(tone && { tone }) });
   }
   noteOn(note, velocity = 100, timeStamp) { this.midi(0x90, note, velocity, timeStamp); }
   noteOff(note, timeStamp) { this.midi(0x80, note, 0, timeStamp); }

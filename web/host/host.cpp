@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 #include "../../engine/Core.h"
+#include "../../engine/DrumKit.h"
 #include "../../engine/LiveQueue.h"
 #include "../../engine/SongSnapshot.h"
 
@@ -61,6 +62,11 @@ extern "C"
     void host_set_click_step(double b)  { core->setClickStep(b); }
     void host_set_count_in_end(double b){ core->setCountInEnd(b); }
     void host_set_position(double beats){ core->setPositionBeats(beats); }
+    // What a drum pad sounds like (engine/DrumKit.h); base -1: the pad's own drum. One kit for the whole app.
+    void host_set_drum(int pad, int base, float tune, float length, float bright, float click, float level)
+    {
+        if (pad >= 0 && pad < drumPads) drumkit::set(pad, { base, tune, length, bright, click, level });
+    }
     void host_set_master(float v)       { core->masterVolume = v; }
     void host_set_armed(int track)      { core->setArmedTrack(track); }
     void host_set_solo_track(int track) { core->setSoloTrack(track); }
@@ -74,9 +80,10 @@ extern "C"
     void host_solo_commit()             { core->setSolo(soloClips); }
 
     // --- live MIDI: `at` in seconds on the audio clock (event time), a latency is added by the queue
-    void host_midi(double at, int status, int d1, int d2)
+    // `tone`: a drum hit with settings of its own (see packDrumTone), 0: as its pad sounds.
+    void host_midi(double at, int status, int d1, int d2, double tone)
     {
-        const engine::MidiEvent e { 0, (std::uint8_t) status, (std::uint8_t) d1, (std::uint8_t) d2 };
+        const engine::MidiEvent e { 0, (std::uint8_t) status, (std::uint8_t) d1, (std::uint8_t) d2, (std::uint64_t) tone };
         core->trackKey(e);
         queue.push(at, e);
     }

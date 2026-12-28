@@ -65,6 +65,15 @@ int main(int argc, char** argv)
     check(names(MelodySync::merge(doc({}, object({ { "a", 9 } })), doc({ entry("a", "a", 1), entry("b", "b", 1) }))) == "b", "removed stays removed");
     check(names(MelodySync::merge(doc({ entry("b", "b", 1), entry("a", "a", 1) }, {}, 7), doc({ entry("a", "a", 1), entry("b", "b", 1) }))) == "b a", "my new order");
     check(names(MelodySync::merge(doc({ entry("b", "b", 1), entry("a", "a", 1) }), doc({ entry("a", "a", 1), entry("b", "b", 1) }, {}, 7))) == "a b", "their new order");
+    {
+        const auto with = [&](const char* melody) { auto e = entry("a", "a", 1); e.getDynamicObject()->setProperty("melody", melody); return e; };
+        const auto stored = doc({ with("old") });
+        const auto first = [](const juce::var& d) { return (*d.getProperty("entries", {}).getArray())[0]; };
+        check(first(MelodySync::edited(stored, { with("new") }, {}, 9)).getProperty("melody", {}).toString() == "old", "notes stay as stored");
+        const auto cut = MelodySync::edited(stored, { with("new") }, {}, 9, { "a" });
+        check(first(cut).getProperty("melody", {}).toString() == "new" && MelodySync::changedAt(first(cut)) == 9, "edited notes are stored");
+        check(first(MelodySync::merge(stored, cut)).getProperty("melody", {}).toString() == "new", "and win over the old ones");
+    }
     const auto once = MelodySync::merge(doc({ entry("a", "a", 1) }, object({ { "z", 4 } })), {});
     check(MelodySync::same(MelodySync::merge(once, once), once), "merging again changes nothing");
 

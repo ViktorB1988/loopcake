@@ -25,7 +25,7 @@ namespace Launchkey
         return notes[i];
     }
 
-    enum class Kind { none, stepPad, drumPad, drumPadUp, knob, button, padLayout };
+    enum class Kind { none, stepPad, stepPadUp, drumPad, drumPadUp, knob, button, padLayout };
     struct Event
     {
         Kind kind = Kind::none;
@@ -42,7 +42,7 @@ namespace Launchkey
             for (int i = 0; i < pads; ++i)
             {
                 if (channel == 1 && d1 == stepPadNote(i))
-                    return down ? Event { Kind::stepPad, i, d2 } : Event {};
+                    return { down ? Kind::stepPad : Kind::stepPadUp, i, down ? d2 : 0 };
                 if (channel == 10 && d1 == drumPadNote(i))
                     return { down ? Kind::drumPad : Kind::drumPadUp, i, down ? d2 : 0 };
             }

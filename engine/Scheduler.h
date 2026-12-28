@@ -102,10 +102,15 @@ namespace engine
                         return;
                     velocity = std::clamp((int) std::lround((float) velocity * fader), 1, 127);
                 }
+                auto on = [&](int at)
+                {
+                    out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, at));
+                    out.back().tone = note.tone;
+                };
                 if (start >= b0 && start < b1)
-                    out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, offsetOf(start)));
+                    on(offsetOf(start));
                 else if (restartInside && start < b0 && start + length > b0)
-                    out.push_back(MidiEvent::noteOn(clip.arp ? 2 : 1, note.pitch, velocity, 0));   // playback starts inside this note
+                    on(0);   // playback starts inside this note
             });
         }
     }

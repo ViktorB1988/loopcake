@@ -217,7 +217,7 @@ console.log('features ok');
 {
   const run = (t, moveTo) => {
     let changed = 0;
-    const view = { headerW: 100, hitMarker: () => -1, hitSection: () => null, hitClip: () => null, trackAt: () => t, clipsIn: () => [[1, 0]] };
+    const view = { headerW: 100, hitMarker: () => -1, hitSection: () => null, hitClip: () => null, trackAt: () => t, isCollapsed: () => false, laneCount: () => 1, laneAt: () => 0, clipsIn: () => [[1, 0]] };
     const tl = Object.assign(Object.create(Timeline.prototype), { view, sel: [[0, 0]], autoModes: [], redraw() {}, setSong() {},
       pos: (e) => e, canvas: { setPointerCapture() {}, focus() {} }, app: { history: { current: M.newSong() }, selectionChanged: () => ++changed } });
     tl.down({ x: 300, y: 500, button: 0, pointerId: 1 });

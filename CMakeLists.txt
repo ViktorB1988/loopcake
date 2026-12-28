@@ -41,6 +41,10 @@ target_sources(CustomDAW PRIVATE
     Source/MainCommon.h
     Source/MainClips.cpp
     Source/MainMelodies.cpp
+    Source/MainBeat.cpp
+    Source/MainFloat.cpp
+    Source/BeatMaker.h
+    Source/BeatBuilderPanel.h
     Source/DemoSong.h
     Source/MainCloud.cpp
     Source/Cloud.cpp

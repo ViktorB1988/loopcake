@@ -137,6 +137,7 @@ void MainComponent::exportMidi()
 
 void MainComponent::exportWav()
 {
+    endInstrumentTrial();   // (the song is rendered with its own sounds)
     if (songEndBeat() <= 0.0)
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export WAV", "There is nothing to export yet. Record or draw some notes first.");

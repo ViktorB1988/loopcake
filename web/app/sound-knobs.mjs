@@ -92,6 +92,15 @@ export const GROUPS = [
   { title: 'Output', row: 1, knobs: [{ id: 'volume', name: 'Volume', works: () => true, get: (tr) => M.gainToFader(tr.volume), standard: () => M.gainToFader(M.newTrack().volume), set: (tr, v) => { tr.volume = f(M.faderToGain(v)); }, text: (v) => dbText(M.faderToGain(v)) }] },
 ];
 
+// What has nothing to work on is left out: the envelope of an instrument without one; on drums everything about a pitch.
+export const groupShown = (group, tr) => {
+  if (group.special) return !!extrasOf(tr).length;
+  if (!tr) return true;
+  if (group.graphic === 'curve') return enveloped(tr);
+  return M.INSTRUMENTS[tr.instrument] !== 'drums' || !['Pitch LFO', 'Oscillator 2', 'Unison'].includes(group.title);
+};
+export const knobShown = (knob, tr) => !(tr && knob.id === 'patch.glide' && M.INSTRUMENTS[tr.instrument] === 'drums');
+
 // Outside the synth, cutoff and resonance are the instrument's tone and decay.
 export const groupTitle = (group, tr) => (group.special && tr ? instrumentName(tr) : group.title === 'Filter' && tr && M.INSTRUMENTS[tr.instrument] !== 'synth' ? 'Tone' : group.title);
 // A setting that does nothing as it stands (drawn paler, so that what shapes the sound shows at a glance).

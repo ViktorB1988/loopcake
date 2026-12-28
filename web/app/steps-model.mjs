@@ -1,6 +1,7 @@
 // The step sequencer's rules without any drawing (port of Source/StepSequencer.cpp): which rows a clip shows and what a cell does.
 // A "step" is one column of `unit` beats. The functions that edit take a clip and change it in place (the caller works on a clone).
 import * as M from '../model.mjs';
+import { drumName } from './drum-kit.mjs';
 
 export const UNITS = [0.125, 0.25, 0.5, 1];
 export const UNIT_NAMES = ['1/32', '1/16', '1/8', '1/4'];
@@ -32,7 +33,7 @@ export function buildRows(song, track, clip) {
     const rows = [];
     for (let slot = DRUM_PADS - 1; slot >= 0; --slot) {
       const pad = track.drumOrder?.length === DRUM_PADS ? track.drumOrder[slot] : slot;
-      rows.push({ pitch: DRUM_FIRST + pad, label: DRUM_NAMES[pad], drum: true });
+      rows.push({ pitch: DRUM_FIRST + pad, label: drumName(pad), drum: true });
     }
     return rows;
   }

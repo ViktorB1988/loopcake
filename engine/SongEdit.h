@@ -213,6 +213,103 @@ namespace SongEdit
         return { true, track, (int) clips.size() - 1 };
     }
 
+    // A clip that is remembered while the song is edited (clips have no id): where it is and what it holds.
+    struct ClipMark
+    {
+        int track = -1, clip = -1;
+        Clip was;
+    };
+    // The clips Loop repeats when it is set on a whole track (lane -1) or on one take lane of it.
+    inline std::vector<std::pair<int, int>> clipsOfLane(const Song& s, int track, int lane)
+    {
+        std::vector<std::pair<int, int>> found;
+        if (track >= 0 && track < (int) s.tracks.size())
+            for (int i = 0; i < (int) s.tracks[(size_t) track].clips.size(); ++i)
+                if (lane < 0 || s.tracks[(size_t) track].clips[(size_t) i].lane == lane)
+                    found.emplace_back(track, i);
+        return found;
+    }
+
+    // Finds the marked clip again after edits, moves and deletions of other clips. False: it is gone.
+    inline bool followClip(const Song& s, ClipMark& m)
+    {
+        const auto sameContent = [&m](const Clip& c)
+        {
+            if (std::abs(c.length - m.was.length) > 1.0e-9 || c.notes.size() != m.was.notes.size())
+                return false;
+            for (size_t i = 0; i < c.notes.size(); ++i)
+                if (c.notes[i].pitch != m.was.notes[i].pitch || std::abs(c.notes[i].start - m.was.notes[i].start) > 1.0e-9)
+                    return false;
+            return true;
+        };
+        const auto samePlace = [&m](const Clip& c) { return c.lane == m.was.lane && std::abs(c.start - m.was.start) < 1.0e-9; };
+        const auto found = [&](int t, int i) { m = { t, i, s.tracks[(size_t) t].clips[(size_t) i] }; return true; };
+        const auto search = [&](int t, auto&& fits)
+        {
+            if (validTrack(s, t))
+                for (int i = 0; i < (int) s.tracks[(size_t) t].clips.size(); ++i)
+                    if (fits(s.tracks[(size_t) t].clips[(size_t) i]))
+                        return i;
+            return -1;
+        };
+        const bool there = validClip(s, m.track, m.clip);
+        const Clip* now = there ? &s.tracks[(size_t) m.track].clips[(size_t) m.clip] : nullptr;
+        if (there && samePlace(*now) && sameContent(*now))
+            return found(m.track, m.clip);
+        if (const int i = search(m.track, [&](const Clip& c) { return samePlace(c) && sameContent(c); }); i >= 0)
+            return found(m.track, i);   // (another clip number)
+        if (there && (samePlace(*now) || sameContent(*now)))
+            return found(m.track, m.clip);   // (edited, or moved)
+        if (const int i = search(m.track, samePlace); i >= 0)
+            return found(m.track, i);
+        for (int t = 0; t < (int) s.tracks.size(); ++t)   // moved to another place or track
+            if (const int i = search(t, sameContent); i >= 0)
+                return found(t, i);
+        return false;
+    }
+
+    // Would pasting `source` into `target` add nothing (the clip itself, or a copy of it)?
+    inline bool sameNotes(const Clip& source, const Clip& target)
+    {
+        auto list = [](const Clip& c)
+        {
+            std::vector<std::pair<double, int>> v;
+            forEachClipNote(c, [&](double at, double, const Note& n) { v.emplace_back(at - c.start, n.pitch); });
+            std::sort(v.begin(), v.end());
+            return v;
+        };
+        return list(source) == list(target);
+    }
+
+    // The notes of `source` join the clip, at the same places counted from the clip's start. A shorter clip grows when
+    // the room behind it is free (else the notes past its end stay silent). A note that is already there is not doubled.
+    // Returns false when some notes ended up past the end.
+    inline bool pasteNotesInto(Song& s, const Clip& source, int track, int clip)
+    {
+        if (!validClip(s, track, clip))
+            return true;
+        auto& clips = s.tracks[(size_t) track].clips;
+        auto& target = clips[(size_t) clip];
+        bakeLoop(target);
+        if (source.length > target.length + 1.0e-9
+            && freeClipStart(clips, target.start, source.length, clip, true, target.lane) <= target.start + 1.0e-9)
+            target.length = source.length;
+        bool all = true;
+        forEachClipNote(source, [&](double at, double length, const Note& n)
+        {
+            Note copy = n;
+            copy.start = at - source.start;
+            copy.length = length;
+            copy.looped = false;
+            for (const auto& old : target.notes)
+                if (old.pitch == copy.pitch && std::abs(old.start - copy.start) < 1.0e-6)
+                    return;
+            all = all && copy.start < target.length - 1.0e-9;
+            target.notes.push_back(copy);
+        });
+        return all;
+    }
+
     // Puts copies of several clips (each with the track it came from) back with the same distances between them and on their own
     // lanes, starting at `beat`; when that would run into clips on the same lane, the whole group moves on to just behind them.
     // Returns where the copies are (track, clip index), in the order given.

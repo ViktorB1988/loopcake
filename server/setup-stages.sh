@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Creates the QA and LIVE sites: loopcake-qa.stackframeapps.com (password) and loopcake.stackframeapps.com.
+# Creates the QA and LIVE sites: loopcake-qa.stackframeapps.com and loopcake.stackframeapps.com,
+# both behind the same password. It rewrites the whole Caddyfile: other sites on the server would be lost.
 # Needs the DNS records for both. Run on the server: sudo bash setup-stages.sh
 set -euo pipefail
 
@@ -15,8 +16,8 @@ for d in "$LIVE" "$QA"; do
   getent hosts "$d" >/dev/null || { echo "$d does not resolve yet. Add the DNS record and wait a bit."; exit 1; }
 done
 
-read -rp "Username for the QA site: " QAUSER
-read -rsp "Password for the QA site: " PASS; echo
+read -rp "Username for both sites: " QAUSER
+read -rsp "Password for both sites: " PASS; echo
 read -rsp "Repeat the password: " PASS2; echo
 [[ $QAUSER =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Use only letters, digits, - and _ in the username."; exit 1; }
 [ -n "$PASS" ] && [ "$PASS" = "$PASS2" ] || { echo "Passwords are empty or differ."; exit 1; }
@@ -69,7 +70,10 @@ git.stackframeapps.com {
     reverse_proxy 127.0.0.1:3000
 }
 EOF
-  site "$LIVE" live ""
+  site "$LIVE" live "    @pages not path /api/* /legal/*
+    $1 @pages {
+        $QAUSER $HASH
+    }"
   site "$QA" qa "    $1 {
         $QAUSER $HASH
     }"
