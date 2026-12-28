@@ -49,6 +49,7 @@ jobs:
           set -e
           node web/test_host.mjs
           node web/test_instruments.mjs   # again: with the engine built it also listens to the sounds
+          node web/test_melodies.mjs      # again: with the engine built it also records from the first note
           node web/test_export.mjs
       - name: Publish
         run: |

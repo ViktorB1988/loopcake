@@ -215,8 +215,8 @@ assert.deepEqual(noteLabels([], () => 0), []);
   assert.ok(!ui.recorder.take.recording, 'not when there is a clip already');
 }
 
-// with the real engine: the note that starts the recording is heard and recorded
-{
+// with the real engine (when it is built): the note that starts the recording is heard and recorded
+if (fs.existsSync(new URL('./host/engine.wasm', import.meta.url))) {
   const wasm = new WebAssembly.Module(fs.readFileSync(new URL('./host/engine.wasm', import.meta.url)));
   const e = new WebAssembly.Instance(wasm, { env: { emscripten_notify_memory_growth() {} }, wasi_snapshot_preview1: { clock_time_get: () => 0 } }).exports;
   e._initialize?.();
