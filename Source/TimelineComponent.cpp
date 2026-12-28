@@ -354,8 +354,10 @@ void TimelineComponent::tickPlayhead()
 
 bool TimelineComponent::needsFullRepaint()
 {
-    if (!sequencer.isPlaying() || sequencer.isRecording() || showLive || countdown > 0)
-        return true;   // stopped: as before; recording: the take grows
+    if (sequencer.isRecording() || showLive || countdown > 0)
+        return true;   // recording: the take grows
+    if (!sequencer.isPlaying())   // stopped: often, but a slow redraw must leave time for the mouse and keys
+        return juce::Time::getMillisecondCounterHiRes() - paintEndMs >= 3.0 * paintMs;
     for (int p = 0; p < 128; ++p)
         if (sequencer.isNoteHeld(p))
             return true;   // a held key grows a note
@@ -408,11 +410,16 @@ void TimelineComponent::paint(juce::Graphics& g)
     }
     if (!dirty.isEmpty())
     {
-        juce::Graphics cg(cache);
-        cg.addTransform(juce::AffineTransform::scale(scale));
-        cg.reduceClipRegion(dirty);
-        dirty.clear();
-        paintContent(cg);
+        const double began = juce::Time::getMillisecondCounterHiRes();   // (only redraws count, not copying the image)
+        {
+            juce::Graphics cg(cache);
+            cg.addTransform(juce::AffineTransform::scale(scale));
+            cg.reduceClipRegion(dirty);
+            dirty.clear();
+            paintContent(cg);
+        }
+        paintEndMs = juce::Time::getMillisecondCounterHiRes();
+        paintMs = paintEndMs - began;
     }
     g.drawImage(cache, 0, 0, getWidth(), getHeight(), 0, 0, pw, ph);
     if (headerDragging && headerDownT >= 0 && headerDownT < numTracks() && headerDropIdx >= 0)

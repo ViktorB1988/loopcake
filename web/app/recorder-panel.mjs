@@ -2,6 +2,7 @@
 // window, so that the project cannot be touched by mouse while it is open; the box in the middle is what is seen.
 import { C, alpha, trackColour, pitchColour, blend } from './palette.mjs';
 import { popupMenu } from './popup.mjs';
+import { noteLabels } from './melody-take.mjs';
 import { pointIn } from './scale.mjs';
 import { ITEMS } from './instruments.mjs';
 import { fitBlocks, familyColour } from './category-blocks.mjs';
@@ -66,6 +67,7 @@ class Overview {
 }
 
 const RULER_H = 32;   // bar numbers, and below them the beats within each bar
+const NAMES_W = 56;   // the note names, left of the track (two columns)
 
 export class RecorderPanel {
   // hooks: { close(), save(), record(), more(), play(), click(), instrument(index), tempo(bpm), seek(beat, select), cut(), remove(), undo() }
@@ -120,13 +122,14 @@ export class RecorderPanel {
     if (view.recording) end = Math.max(end, view.position);
     return Math.max(1, Math.ceil(end / (view.bar * 4) - 1e-9)) * view.bar * 4;
   }
-  beatAt(x) { return x / Math.max(1, this.canvas.offsetWidth) * this.shown(); }
+  beatAt(x) { return (x - NAMES_W) / Math.max(1, this.canvas.offsetWidth - NAMES_W) * this.shown(); }
   // Ruler or track: the position bar goes there and follows a drag; in the track the clip there is selected.
   down(e) {
     const view = this.view;
     this.dragging = false;
     if (!view || view.recording || !view.clips.length) return;
     const { x, y } = pointIn(this.canvas, e), beat = this.beatAt(x);
+    if (x < NAMES_W) return;   // (on the names)
     if (!this.hooks.seek(beat, y >= RULER_H ? beat : undefined)) return;
     if (e.button === 2) {
       if (this.view.selected >= 0) popupMenu(e.clientX, e.clientY, [['Cut here (S)', () => this.hooks.cut()], ['Remove clip (Del)', () => this.hooks.remove()]]);
@@ -157,11 +160,12 @@ export class RecorderPanel {
   // view: { notes, clips, sound, bar, position, from, selected, recording, playing }
   draw(view = this.view) {
     this.view = view;
-    const canvas = this.canvas, w = canvas.offsetWidth, full = canvas.offsetHeight, h = Math.min(260, full - RULER_H), dpr = 2;
-    if (!view || !w || h <= 0) return;
-    if (canvas.width !== w * dpr || canvas.height !== full * dpr) { canvas.width = w * dpr; canvas.height = full * dpr; }
+    const canvas = this.canvas, cw = canvas.offsetWidth, w = cw - NAMES_W, full = canvas.offsetHeight, h = Math.min(260, full - RULER_H), dpr = 2;
+    if (!view || w <= 0 || h <= 0) return;
+    if (canvas.width !== cw * dpr || canvas.height !== full * dpr) { canvas.width = cw * dpr; canvas.height = full * dpr; }
     const ctx = canvas.getContext('2d'), { notes, clips, sound, bar, position, from, selected, recording, playing } = view;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, full);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cw, full);
+    ctx.translate(NAMES_W, 0);   // from here on: beat 0 is at x = 0, the names are left of it
     const shown = this.shown(view), xAt = (beat) => beat / shown * w;
     const beatsInBar = Math.max(1, Math.round(bar)), roomForBeats = w / shown >= 12;
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -180,13 +184,13 @@ export class RecorderPanel {
     // clips and notes as on the tracks
     const colour = trackColour(sound);
     clips.forEach((c, i) => {
-      const x = xAt(c.start), cw = Math.max(3, xAt(c.start + c.length) - x - 1), chosen = i === selected;
-      ctx.fillStyle = alpha(colour, chosen ? 0.42 : 0.12); box(x, 2, cw, h - 4, 4); ctx.fill();
+      const x = xAt(c.start), wide = Math.max(3, xAt(c.start + c.length) - x - 1), chosen = i === selected;
+      ctx.fillStyle = alpha(colour, chosen ? 0.42 : 0.12); box(x, 2, wide, h - 4, 4); ctx.fill();
       ctx.strokeStyle = chosen ? C.text : alpha(colour, 0.85); ctx.lineWidth = chosen ? 2 : 1;
-      box(chosen ? x + 1 : x, chosen ? 3 : 2, chosen ? cw - 2 : cw, chosen ? h - 6 : h - 4, 4); ctx.stroke();
-      ctx.fillStyle = alpha(colour, 0.45); box(x, 2, cw, 13, [4, 4, 0, 0]); ctx.fill();
-      if (cw > 25) {
-        ctx.save(); ctx.beginPath(); ctx.rect(x, 2, cw - 3, 13); ctx.clip();
+      box(chosen ? x + 1 : x, chosen ? 3 : 2, chosen ? wide - 2 : wide, chosen ? h - 6 : h - 4, 4); ctx.stroke();
+      ctx.fillStyle = alpha(colour, 0.45); box(x, 2, wide, 13, [4, 4, 0, 0]); ctx.fill();
+      if (wide > 25) {
+        ctx.save(); ctx.beginPath(); ctx.rect(x, 2, wide - 3, 13); ctx.clip();
         ctx.fillStyle = C.text; ctx.font = 'bold 10.5px system-ui, sans-serif'; ctx.fillText(c.name || 'Clip ' + (i + 1), x + 5, 9);
         ctx.restore();
       }
@@ -198,12 +202,18 @@ export class RecorderPanel {
       if (down && lo >= 12) lo -= 12; else if (hi <= 115) hi += 12; else lo -= 12;
     }
     const top = 19, high = h - 38;
+    const yOf = (pitch) => top + high * (1 - (pitch - lo) / (hi - lo + 1));
     for (const n of notes) {
-      const thick = 3 + 3 * n.velocity, y = top + high * (1 - (n.pitch - lo) / (hi - lo + 1));   // louder = chunkier
+      const thick = 3 + 3 * n.velocity, y = yOf(n.pitch);   // louder = chunkier
       const x = xAt(n.start), nw = Math.max(3, xAt(n.start + n.length) - x), base = pitchColour(n.pitch);
       const sounding = playing && !n.muted && position >= n.start && position < n.start + n.length;
       ctx.fillStyle = sounding ? blend(base, 1, C.soundingNote, 0.55) : alpha(base, n.muted ? 0.4 : 0.9);
       box(x, y - thick / 2 + 2, nw, thick, Math.min(thick, nw) / 2); ctx.fill();
+    }
+    // the names of the notes that are there, left of the track
+    ctx.textAlign = 'right'; ctx.font = '10.5px system-ui, sans-serif';
+    for (const l of noteLabels(notes, (p) => yOf(p) + 2)) {
+      ctx.fillStyle = pitchColour(l.pitch); ctx.fillText(l.name, -6 - l.column * NAMES_W / 2, l.y);
     }
     if (recording ? position >= from : clips.length) {   // the position bar
       const x = xAt(Math.max(0, Math.min(shown, position)));

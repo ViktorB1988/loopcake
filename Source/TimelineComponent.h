@@ -313,6 +313,7 @@ private:
     void markDirty() { dirty.clear(); dirty.add(getLocalBounds()); }
     void markDirty(juce::Rectangle<int> r) { dirty.add(r); }
     juce::Image cache;
+    double paintMs = 0.0, paintEndMs = 0.0;   // how long the last redraw took, and when it ended
     float cacheScale = 1.0f;
     juce::RectangleList<int> dirty;
     void paintPlayhead(juce::Graphics&);

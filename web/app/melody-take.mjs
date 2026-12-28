@@ -2,6 +2,7 @@
 // appended behind the last bar, whole bars long; they can be cut, removed and undone. The engine only plays and reports; no DOM here: tested by web/test_melodies.mjs.
 import * as M from '../model.mjs';
 import { notesFromEvents } from './record.mjs';
+import { pitchName } from './roll-geometry.mjs';
 
 export const COUNT_BEATS = 3;   // three clicks before the take, as in the project
 
@@ -99,6 +100,19 @@ export class Take {
     clip.notes = this.clips.flatMap((c) => c.notes.map((n) => ({ ...n, start: n.start + c.start - first })));
     return { ...sound, clips: [clip] };
   }
+}
+
+// The names of the notes that are there, each once, from the lowest up: { pitch, name, y, column }. Where two would
+// overlap, one goes to column 1, further from the track, and a third is left out. yOf(pitch): where the note is drawn.
+// Named as in the piano roll (middle C is C4).
+export function noteLabels(notes, yOf) {
+  const taken = [Infinity, Infinity];   // the lowest free edge of each column, going up
+  return [...new Set(notes.map((n) => n.pitch))].sort((a, b) => a - b).flatMap((pitch) => {
+    const y = yOf(pitch), column = taken.findIndex((edge) => y + 6 <= edge);
+    if (column < 0) return [];
+    taken[column] = y - 6;
+    return [{ pitch, name: pitchName(pitch), y, column }];
+  });
 }
 
 // The sound the recorder starts with: that of a track, without what belongs to its place in the song.

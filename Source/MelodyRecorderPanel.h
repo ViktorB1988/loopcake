@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <set>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "CategoryBlocks.h"
 #include "InstrumentPicker.h"
@@ -553,6 +554,23 @@ public:
             g.setColour(colour);
             g.fillRoundedRectangle(xAt(n.start), y - thick * 0.5f + 2.0f, w, thick, juce::jmin(thick, w) * 0.5f);
         }
+        // the names of the notes that are there, left of the track; where two would overlap, one moves a column further out, and a third is left out
+        std::set<int> used;
+        for (const auto& n : notes)
+            used.insert(n.pitch);
+        g.setFont(Palette::fs(10.5f));
+        float taken[2] = { 1.0e6f, 1.0e6f };   // the lowest free edge of each column, going up
+        for (const int p : used)
+        {
+            const float y = top + height * (1.0f - (float) (p - lo) / (float) (hi - lo + 1)) + 2.0f;
+            const int column = y + 6.0f <= taken[0] ? 0 : y + 6.0f <= taken[1] ? 1 : -1;
+            if (column < 0)
+                continue;
+            taken[column] = y - 6.0f;
+            g.setColour(Palette::pitchColour(p));
+            g.drawText(juce::MidiMessage::getMidiNoteName(p, true, true, 3), track.getX() - 6 - (column + 1) * namesW / 2, (int) y - 7,
+                       namesW / 2, 14, juce::Justification::centredRight);
+        }
         if (recorder.isRecording() ? position >= recorder.recordingFrom() : ! clips.empty())
         {
             const double at = recorder.isRecording() || recorder.isPlaying() ? juce::jlimit(0.0, shown, position) : cursor;
@@ -588,10 +606,11 @@ private:
     int listW() const { return juce::jmin(520, box().getWidth() * 2 / 5, juce::jmax(130, box().getWidth() - 620)); }
     juce::Rectangle<int> trackArea() const
     {
-        const auto r = box().reduced(12, 0).withTrimmedTop(42 + rulerH).withTrimmedBottom(52).withTrimmedRight(listW() + 4);
+        const auto r = box().reduced(12, 0).withTrimmedTop(42 + rulerH).withTrimmedBottom(52).withTrimmedRight(listW() + 4)
+                           .withTrimmedLeft(namesW);
         return r.withHeight(juce::jmin(r.getHeight(), maxTrackH));
     }
-    static constexpr int rulerH = 32, maxTrackH = 260;
+    static constexpr int rulerH = 32, maxTrackH = 260, namesW = 56;   // (namesW: the note names, left of the track)
     double shownBeats() const
     {
         const double bar = barShape().barBeats();

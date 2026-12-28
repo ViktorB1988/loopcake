@@ -7,7 +7,7 @@ import path from 'node:path';
 import * as M from './model.mjs';
 import { document as doc, merge, same, idOf, run, syncStore } from './app/melody-sync.mjs';
 import * as Mel from './app/melodies.mjs';
-import { Take, recorderSound, clampBpm } from './app/melody-take.mjs';
+import { Take, recorderSound, clampBpm, noteLabels } from './app/melody-take.mjs';
 import { CloudApi } from './app/cloud-api.mjs';
 import { Store } from '../server/store.mjs';
 import { createServer } from '../server/cloud.mjs';
@@ -145,5 +145,11 @@ assert.deepEqual([withClip.clips.length, withClip.clips[0].length, withClip.volu
 take.start(false, options);
 assert.equal(take.has, false, 'a new take starts empty');
 assert.equal(recorderSound({ ...track, instrument: M.INSTRUMENT_VST, vstId: 'x' }).instrument, 0);
+
+// the names left of the recorder's track: each note once, a second column where they would overlap
+const labels = noteLabels([62, 60, 60, 61, 72].map((pitch) => ({ pitch })), (p) => (100 - p) * 5);
+assert.deepEqual(labels.map((l) => [l.name, l.column]), [['C4', 0], ['C#4', 1], ['C5', 0]]);
+assert.deepEqual(noteLabels([{ pitch: 60 }, { pitch: 63 }], (p) => (100 - p) * 5).map((l) => l.column), [0, 0]);
+assert.deepEqual(noteLabels([], () => 0), []);
 
 console.log('melodies: ok');
