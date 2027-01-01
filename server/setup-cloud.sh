@@ -8,7 +8,8 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 APP=/opt/loopcake-cloud
 DATA=/var/lib/loopcake-cloud
 CONF=/etc/loopcake-cloud
-CADDY=/etc/caddy/Caddyfile
+CADDY=/etc/caddy/sites/loopcake.caddy
+[ -f "$CADDY" ] || CADDY=/etc/caddy/Caddyfile   # a server where setup-stages.sh has not yet moved the sites out
 declare -A DOMAIN=([live]=loopcake.stackframeapps.com [qa]=loopcake-qa.stackframeapps.com)
 declare -A PORT=([live]=8790 [qa]=8791)
 

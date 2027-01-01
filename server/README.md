@@ -11,8 +11,8 @@ this folder changes. Copy the folder to the server, then run the script there:
     scp -r server <you>@<server>:loopcake-cloud-setup
     sudo bash loopcake-cloud-setup/setup-cloud.sh
 
-Run `setup-stages.sh` first if it has not been run. Running it again later rewrites the web server configuration
-without `/api/`, so run `setup-cloud.sh` after it.
+Run `setup-stages.sh` first if it has not been run. Running it again later rewrites Loopcake's web server file
+(`/etc/caddy/sites/loopcake.caddy`) without `/api/`, so run `setup-cloud.sh` after it.
 
 ## Accounts
 

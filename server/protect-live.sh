@@ -4,7 +4,8 @@
 #   sudo bash protect-live.sh
 set -euo pipefail
 
-CADDY=${CADDY:-/etc/caddy/Caddyfile}
+CADDY=${CADDY:-/etc/caddy/sites/loopcake.caddy}
+[ -f "$CADDY" ] || CADDY=/etc/caddy/Caddyfile   # a server where setup-stages.sh has not yet moved the sites out
 LIVE=loopcake.stackframeapps.com
 QA=loopcake-qa.stackframeapps.com
 

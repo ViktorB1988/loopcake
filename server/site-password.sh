@@ -3,7 +3,8 @@
 # the web server configuration stay. Run on the server:  sudo bash site-password.sh
 set -euo pipefail
 
-CADDY=${CADDY:-/etc/caddy/Caddyfile}
+CADDY=${CADDY:-/etc/caddy/sites/loopcake.caddy}
+[ -f "$CADDY" ] || CADDY=/etc/caddy/Caddyfile   # a server where setup-stages.sh has not yet moved the sites out
 [ -n "${DRYRUN:-}" ] || [ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
 
 read -rsp "New password for the Loopcake sites: " PASS; echo

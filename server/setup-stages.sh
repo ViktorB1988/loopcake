@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Creates the QA and LIVE sites: loopcake-qa.stackframeapps.com and loopcake.stackframeapps.com,
-# both behind the same password. It rewrites the whole Caddyfile: other sites on the server would be lost.
+# both behind the same password. Their configuration is its own file, /etc/caddy/sites/loopcake.caddy, which the
+# Caddyfile imports. Other sites stay as they are. (Loopcake blocks still in the Caddyfile are moved out of it.)
 # Needs the DNS records for both. Run on the server: sudo bash setup-stages.sh
 set -euo pipefail
 
@@ -8,7 +9,8 @@ LIVE=loopcake.stackframeapps.com
 QA=loopcake-qa.stackframeapps.com
 BASE=/var/www/loopcake
 OLD=/var/www/site/loopcake
-CADDY=/etc/caddy/Caddyfile
+MAIN=/etc/caddy/Caddyfile
+CADDY=/etc/caddy/sites/loopcake.caddy
 RUNNER=/home/runner/runner-config.yml
 
 [ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
@@ -56,20 +58,6 @@ $3
 EOF
 }
 write_caddy() { # name of the password directive
-  cat <<EOF
-stackframeapps.com {
-    redir /loopcake* https://$LIVE/app/
-    respond 404
-}
-
-www.stackframeapps.com {
-    redir https://stackframeapps.com{uri}
-}
-
-git.stackframeapps.com {
-    reverse_proxy 127.0.0.1:3000
-}
-EOF
   site "$LIVE" live "    @pages not path /api/* /legal/*
     $1 @pages {
         $QAUSER $HASH
@@ -83,10 +71,29 @@ write_caddy basic_auth > "$NEW"
 # older Caddy versions call it basicauth
 caddy validate --config "$NEW" --adapter caddyfile >/dev/null 2>&1 || write_caddy basicauth > "$NEW"
 caddy validate --config "$NEW" --adapter caddyfile >/dev/null || { echo "Caddy rejects the new configuration; nothing changed."; exit 1; }
-cp "$CADDY" "$CADDY.bak"
+
+# The Caddyfile: without the two Loopcake blocks (an earlier version of this script put them there), with the import.
+NEWMAIN=$(mktemp)
+awk -v live="$LIVE {" -v qa="$QA {" '
+  $0 == live || $0 == qa { skip = 1 }
+  !skip { print }
+  skip && /^}/ { skip = 0 }
+' "$MAIN" > "$NEWMAIN"
+grep -qF "import /etc/caddy/sites/*.caddy" "$NEWMAIN" || printf '\nimport /etc/caddy/sites/*.caddy\n' >> "$NEWMAIN"
+
+install -d -m 755 "$(dirname "$CADDY")"
+HAD=
+[ -f "$CADDY" ] && { HAD=1; cp "$CADDY" "$CADDY.bak"; }
+cp "$MAIN" "$MAIN.before-loopcake"
+restore() {
+  install -m 644 "$MAIN.before-loopcake" "$MAIN"
+  if [ -n "$HAD" ]; then install -m 644 "$CADDY.bak" "$CADDY"; else rm -f "$CADDY"; fi
+}
 install -m 644 "$NEW" "$CADDY"
-rm -f "$NEW"
-systemctl reload caddy
+install -m 644 "$NEWMAIN" "$MAIN"
+rm -f "$NEW" "$NEWMAIN"
+caddy validate --config "$MAIN" --adapter caddyfile >/dev/null || { restore; echo "Caddy rejects the configuration as a whole; put back as it was."; exit 1; }
+systemctl reload caddy || { restore; systemctl reload caddy || true; echo "Caddy did not reload; configuration put back as it was."; exit 1; }
 
 echo "== Runner: allow jobs to write the stage folders"
 if ! grep -q "^container:" "$RUNNER"; then
