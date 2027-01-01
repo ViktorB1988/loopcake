@@ -34,7 +34,10 @@ for s in live qa; do
     cp -r "$OLD/app" "$OLD/host" "$OLD/model.mjs" "$OLD/snapshot.mjs" "$BASE/stages/$s/"
   fi
 done
-[ -d "$OLD/legal" ] && cp -r "$OLD/legal/." "$BASE/legal/"
+# Legal pages from the earlier place: only those that are not there yet (the current ones may be newer).
+for f in "$OLD"/legal/*; do
+  if [ -e "$f" ] && [ ! -e "$BASE/legal/${f##*/}" ]; then cp -r "$f" "$BASE/legal/"; fi
+done
 chown -R viktor:viktor "$BASE/legal"
 chmod -R a+rX "$BASE"
 
